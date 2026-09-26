@@ -27,6 +27,9 @@ pub fn all() -> Vec<Scenario> {
         indoor_20_plants(),
         faults(),
         sensor_outage_heatwave(true),
+        hub_restart(),
+        stem_unreachable(),
+        forecast_wrong(),
     ]
 }
 
@@ -87,26 +90,24 @@ fn zones_for(beds: &[Bed], pulse: Secs) -> Vec<ZoneConfig> {
         .collect()
 }
 
-/// Two weeks of Seoul-like summer on a south-facing balcony.
+/// Two weeks of hot, humid summer on a south-facing balcony.
 fn summer_weather() -> Weather {
-    Weather {
-        days: vec![
-            DayWeather::dry(22.0, 30.0),
-            DayWeather::dry(22.0, 30.0),
-            DayWeather::dry(23.0, 31.0),
-            DayWeather::dry(22.0, 28.0).rain(14, 3, 5.0),
-            DayWeather::dry(23.0, 31.0),
-            DayWeather::dry(26.0, 35.0),
-            DayWeather::dry(27.0, 36.0),
-            DayWeather::dry(26.0, 35.0),
-            DayWeather::dry(24.0, 31.0),
-            DayWeather::dry(23.0, 30.0),
-            DayWeather::dry(21.0, 26.0).rain(2, 4, 6.0),
-            DayWeather::dry(22.0, 28.0),
-            DayWeather::dry(22.0, 29.0).rain(18, 1, 3.0),
-            DayWeather::dry(23.0, 31.0),
-        ],
-    }
+    Weather::new(vec![
+        DayWeather::dry(22.0, 30.0),
+        DayWeather::dry(22.0, 30.0),
+        DayWeather::dry(23.0, 31.0),
+        DayWeather::dry(22.0, 28.0).rain(14, 3, 5.0),
+        DayWeather::dry(23.0, 31.0),
+        DayWeather::dry(26.0, 35.0),
+        DayWeather::dry(27.0, 36.0),
+        DayWeather::dry(26.0, 35.0),
+        DayWeather::dry(24.0, 31.0),
+        DayWeather::dry(23.0, 30.0),
+        DayWeather::dry(21.0, 26.0).rain(2, 4, 6.0),
+        DayWeather::dry(22.0, 28.0),
+        DayWeather::dry(22.0, 29.0).rain(18, 1, 3.0),
+        DayWeather::dry(23.0, 31.0),
+    ])
 }
 
 fn balcony_summer() -> Scenario {
@@ -310,9 +311,7 @@ fn faults() -> Scenario {
         days: 10,
         zones: zones_for(&beds, 5 * MINUTE),
         beds,
-        weather: Weather {
-            days: summer_weather().days.into_iter().take(10).collect(),
-        },
+        weather: Weather::new(summer_weather().days.into_iter().take(10).collect()),
         supply: SupplyKind::MainsWithMaster,
         frost_guard_c: None,
         faults: vec![
@@ -382,9 +381,7 @@ pub fn sensor_outage_heatwave(fallback: bool) -> Scenario {
         days: 10,
         zones,
         beds,
-        weather: Weather {
-            days: summer_weather().days.into_iter().take(10).collect(),
-        },
+        weather: Weather::new(summer_weather().days.into_iter().take(10).collect()),
         supply: SupplyKind::MainsWithMaster,
         frost_guard_c: None,
         faults: vec![Fault::SensorDropout {
@@ -392,6 +389,134 @@ pub fn sensor_outage_heatwave(fallback: bool) -> Scenario {
             from: at(4, 6),
             to: at(8, 6),
         }],
+        baseline_hour: 6,
+    }
+}
+
+fn balcony_three(days: u64) -> (Vec<Bed>, Vec<ZoneConfig>, Weather) {
+    let beds = vec![
+        bed(
+            "Basil (4 pots)",
+            "basil",
+            true,
+            4.0,
+            0.05,
+            200.0,
+            4.0,
+            36.0,
+            10,
+            1,
+        ),
+        bed(
+            "Tomato (2 large pots)",
+            "tomato",
+            true,
+            2.0,
+            0.12,
+            300.0,
+            8.0,
+            38.0,
+            15,
+            2,
+        ),
+        bed(
+            "Strawberry (4 pots)",
+            "strawberry",
+            true,
+            4.0,
+            0.05,
+            180.0,
+            4.0,
+            36.0,
+            10,
+            3,
+        ),
+    ];
+    let zones = zones_for(&beds, 5 * MINUTE);
+    let days_take = usize::try_from(days).unwrap_or(usize::MAX);
+    let weather = Weather::new(summer_weather().days.into_iter().take(days_take).collect());
+    (beds, zones, weather)
+}
+
+/// The hub crashes twice: once in the middle of a watering run, and once while
+/// a leak lockout is active. Safety state must survive both.
+fn hub_restart() -> Scenario {
+    let (beds, zones, weather) = balcony_three(7);
+    let at = |day: u64, hour: u64| Ts(day * DAY + hour * HOUR);
+    Scenario {
+        key: "hub-restart",
+        title: "Hub restarts (balcony)",
+        description: "The hub crashes for 10 minutes in the middle of a watering run on day 1, \
+                      and again for 20 minutes an hour into a leak lockout (burst fitting on the \
+                      tomato line from day 2).",
+        days: 7,
+        zones,
+        beds,
+        weather,
+        supply: SupplyKind::MainsWithMaster,
+        frost_guard_c: None,
+        faults: vec![
+            Fault::HubRestartWhileWatering {
+                after: at(1, 0),
+                down_s: 10 * MINUTE,
+            },
+            Fault::Leak {
+                bed: 1,
+                at: at(2, 0),
+            },
+            Fault::HubRestartDuringLockout {
+                delay_s: HOUR,
+                down_s: 20 * MINUTE,
+            },
+        ],
+        baseline_hour: 6,
+    }
+}
+
+/// The Stem drops off Wi-Fi for 2 hours in the middle of a watering run.
+fn stem_unreachable() -> Scenario {
+    let (beds, zones, weather) = balcony_three(5);
+    Scenario {
+        key: "stem-unreachable",
+        title: "Stem unreachable (balcony)",
+        description: "The valve controller drops off the network for 2 hours in the middle of a \
+                      watering run on day 1. Its lease closes the valve on its own.",
+        days: 5,
+        zones,
+        beds,
+        weather,
+        supply: SupplyKind::MainsWithMaster,
+        frost_guard_c: None,
+        faults: vec![Fault::StemOfflineWhileWatering {
+            after: Ts(DAY),
+            duration_s: 2 * HOUR,
+        }],
+        baseline_hour: 6,
+    }
+}
+
+/// Every forecast from day 3 to day 8 promises rain that never falls, right
+/// through the heatwave.
+fn forecast_wrong() -> Scenario {
+    let (beds, zones, mut weather) = balcony_three(10);
+    for day in 3..=8 {
+        // Rain "expected" at 14:00 and 02:00: every watering window sees
+        // at least 4 mm in its next 12 hours.
+        weather.phantom_rain.push((day, 14, 8.0));
+        weather.phantom_rain.push((day + 1, 2, 8.0));
+    }
+    Scenario {
+        key: "forecast-wrong",
+        title: "Wrong rain forecasts during a heatwave (balcony)",
+        description: "From day 3 to day 8 every forecast promises 8 mm of rain within 12 hours, \
+                      but none falls, across the 3-day heatwave.",
+        days: 10,
+        zones,
+        beds,
+        weather,
+        supply: SupplyKind::MainsWithMaster,
+        frost_guard_c: None,
+        faults: vec![],
         baseline_hour: 6,
     }
 }

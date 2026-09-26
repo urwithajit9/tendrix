@@ -11,8 +11,8 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 
 | Crate | Codename | What it does |
 |---|---|---|
-| `crates/seed` | **Seed** | Shared domain logic: plant profiles (Almanac), zones, modes (Watch / Ask / Auto), and the watering decision (cycle-and-soak, heat boost, rain skip, windows, daily budget). Pure functions, no I/O. |
-| `crates/heartwood` | **Heartwood** | Safety supervisor with final say over every valve and the water supply: run-time and daily limits, leak lockout, stuck-valve detection, no-flow, pump dry-run protection, frost guard, engine watchdog. |
+| `crates/seed` | **Seed** | Shared domain logic: plant profiles (Almanac), zones, modes (Watch / Ask / Auto), and the watering decision (cycle-and-soak, heat boost, bounded rain skip, windows, daily budget, stale-sensor fallback). Pure functions, no I/O, `no_std + alloc` capable. |
+| `crates/heartwood` | **Heartwood** | Safety supervisor with final say over every valve and the water supply: run-time and daily limits, leak lockout, stuck-valve detection, no-flow, pump dry-run protection, frost guard, engine watchdog, restart safety (snapshot/restore), Guard and Stem liveness. |
 | `crates/cambium` | **Cambium** | Rules engine: runs Seed's decision per zone, sends commands to Heartwood, keeps zone state in sync, deduplicates notifications. |
 | `crates/terrarium` | **Terrarium** | Garden simulator: soil water balance, weather, plumbing and injected faults. Runs Cambium + Heartwood against a fixed irrigation timer. |
 | `genome/` | **Genome** | Protobuf message contracts (draft v1). |
@@ -28,7 +28,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 43 tests, incl. randomized safety invariants
+cargo test --workspace                      # 62 tests, incl. randomized safety invariants
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list
 cargo run --release -p tendrix-terrarium -- faults --out /tmp/t
@@ -43,6 +43,10 @@ Values are *Tendrix / fixed daily timer* on identical virtual gardens.
 | Balcony, 12 pots, 14 summer days incl. heatwave | 44 / 135 | 0 / 70 | 0 / 0 | — |
 | Indoor, 20 pots, 5 zones, pump + 15 L tank | 18 / 34 | 0 / 2.7 | 0 / 0 | — |
 | Faults: burst fitting, sensor dropout, stuck valve | 40.5 / 100 | 0 / 40.5 | 0 / 0 | 1.5 / 22.5 |
+| Sensor offline 96 h across a heatwave (capped fallback) | 26.7 / 66.7 | 1.3 / 25.8 | 0 / 0 | — |
+| Hub crashes mid-run and during a leak lockout | 23.5 / 65.3 | 0 / 21.8 | 0 / 0 | 1.5 / 22.5 |
+| Valve controller offline 2 h mid-run | 17.9 / 46.7 | 0 / 12.9 | 0 / 0 | — |
+| Six days of wrong rain forecasts in a heatwave | 38.7 / 93.3 | 0 / 34.6 | 0.1 / 0 | — |
 
 The timer baseline is a generous but typical schedule, and most of the saving
 comes from not overwatering, so a leaner timer would narrow the gap. The soil

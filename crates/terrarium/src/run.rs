@@ -4,12 +4,12 @@
 use std::fmt::Write as _;
 
 use tendrix_cambium::{Cambium, Notification, SiteConfig};
-use tendrix_heartwood::{Config as SafetyConfig, Event, Heartwood, Supply};
+use tendrix_heartwood::{Config as SafetyConfig, Event, Heartwood, SafetySnapshot, Supply};
 use tendrix_seed::msg::{Action, Alarm, Command, RejectReason};
 use tendrix_seed::time::{Secs, Ts, DAY, HOUR, MINUTE};
 use tendrix_seed::{Almanac, ValveId};
 
-use crate::model::{BedStats, SupplyKind, World};
+use crate::model::{BedStats, Fault, SupplyKind, World};
 use crate::scenarios::Scenario;
 
 pub const STEP_S: Secs = MINUTE;
@@ -32,6 +32,10 @@ pub struct RunResult {
     /// Hourly moisture per bed.
     pub hourly: Vec<(Ts, Vec<f32>)>,
     pub alerts: usize,
+    /// Longest continuous physical valve opening.
+    pub longest_open_s: Secs,
+    /// Longest time an output stayed on after the Stem lost its link.
+    pub longest_open_after_link_loss_s: Secs,
 }
 
 impl RunResult {
@@ -101,7 +105,7 @@ pub fn run_tendrix(sc: &Scenario) -> RunResult {
         .zip(&sc.beds)
         .map(|(v, b)| (*v, b.drip_lpm))
         .collect();
-    let mut heartwood = Heartwood::new(safety_cfg);
+    let mut heartwood = Heartwood::new(safety_cfg.clone());
 
     let bed_of = |v: ValveId| valves.iter().position(|x| *x == v);
     let mut noise = Noise(0x5eed_1234_abcd_ef01);
@@ -113,15 +117,119 @@ pub fn run_tendrix(sc: &Scenario) -> RunResult {
     let mut repair_at: Option<Ts> = None;
     let mut refill_at: Option<Ts> = None;
 
+    // Hub crashes and Stem outages.
+    let mut fired = vec![false; sc.faults.len()];
+    let mut hub_down_until: Option<Ts> = None;
+    let mut snapshot = SafetySnapshot::default();
+    let mut stem_offline_until: Option<Ts> = None;
+    let mut lockout_since: Option<Ts> = None;
+
     let end = Ts(sc.days * DAY);
     let mut now = Ts(0);
     while now < end {
         world.step(now, STEP_S);
+        if now.0 % HOUR == 0 {
+            hourly.push((now, world.moisture.clone()));
+        }
+
+        // --- hub down: nothing runs on the hub; the Stem lease does its job ---
+        if let Some(until) = hub_down_until {
+            if now < until {
+                now = now + STEP_S;
+                continue;
+            }
+            let (restored, acts) = Heartwood::restore(safety_cfg.clone(), &snapshot, now);
+            heartwood = restored;
+            hub_down_until = None;
+            if stem_offline_until.is_none() {
+                world.restore_link();
+            }
+            log.push(format!(
+                "{}  [hub] restarted (lockout: {})",
+                fmt_ts(now),
+                if heartwood.lockout().is_some() {
+                    "kept"
+                } else {
+                    "none"
+                }
+            ));
+            let mut notes = Vec::new();
+            apply(
+                &mut world,
+                &mut cambium,
+                &bed_of,
+                now,
+                &acts,
+                &mut notes,
+                &mut log,
+            );
+        }
+
+        let mut link_events = Vec::new();
+        if heartwood.lockout().is_some() {
+            lockout_since.get_or_insert(now);
+        }
+        let mut crash = None;
+        for (k, f) in sc.faults.iter().enumerate() {
+            if fired[k] {
+                continue;
+            }
+            match *f {
+                Fault::HubRestart { at, down_s } if now >= at => crash = Some((k, down_s, "")),
+                Fault::HubRestartWhileWatering { after, down_s }
+                    if now >= after && world.any_valve_open() =>
+                {
+                    crash = Some((k, down_s, " while watering"));
+                }
+                Fault::HubRestartDuringLockout { delay_s, down_s }
+                    if lockout_since.is_some_and(|t| now >= t + delay_s) =>
+                {
+                    crash = Some((k, down_s, " during a lockout"));
+                }
+                Fault::StemOfflineWhileWatering { after, duration_s }
+                    if now >= after && world.any_valve_open() =>
+                {
+                    fired[k] = true;
+                    stem_offline_until = Some(now + duration_s);
+                    world.lose_link(now);
+                    log.push(format!("{}  [stem] went offline", fmt_ts(now)));
+                    // The service notices missing ACKs within seconds (HUB-007).
+                    for v in &valves {
+                        link_events.push(Event::ValveLink {
+                            valve: *v,
+                            reachable: false,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((k, down_s, why)) = crash {
+            fired[k] = true;
+            snapshot = heartwood.snapshot(now);
+            world.lose_link(now);
+            hub_down_until = Some(now + down_s);
+            log.push(format!("{}  [hub] crashed{why}", fmt_ts(now)));
+            now = now + STEP_S;
+            continue;
+        }
+        if stem_offline_until.is_some_and(|t| now >= t) {
+            stem_offline_until = None;
+            world.restore_link();
+            log.push(format!("{}  [stem] back online", fmt_ts(now)));
+            for v in &valves {
+                link_events.push(Event::ValveLink {
+                    valve: *v,
+                    reachable: true,
+                });
+            }
+        }
 
         // --- sensors -> Cambium / Heartwood ---
-        let mut events = vec![Event::Flow {
+        let mut events = link_events;
+        events.push(Event::Flow {
             lpm: world.flow_lpm(),
-        }];
+        });
         if now.0 % SENSOR_EVERY_S == 0 {
             for (i, z) in sc.zones.iter().enumerate() {
                 if world.sensor_online(i, now) {
@@ -232,14 +340,13 @@ pub fn run_tendrix(sc: &Scenario) -> RunResult {
             }
         }
 
-        if now.0 % HOUR == 0 {
-            hourly.push((now, world.moisture.clone()));
-        }
         now = now + STEP_S;
     }
 
     RunResult {
         controller: "Tendrix",
+        longest_open_s: world.longest_open_s,
+        longest_open_after_link_loss_s: world.longest_open_after_link_loss_s,
         beds: world.stats.clone(),
         leaked_l: world.leaked_l,
         pump_dry_run_s: world.pump_dry_run_s,
@@ -402,6 +509,8 @@ pub fn run_baseline(sc: &Scenario) -> RunResult {
 
     RunResult {
         controller: "Fixed timer",
+        longest_open_s: world.longest_open_s,
+        longest_open_after_link_loss_s: 0,
         beds: world.stats.clone(),
         leaked_l: world.leaked_l,
         pump_dry_run_s: world.pump_dry_run_s,

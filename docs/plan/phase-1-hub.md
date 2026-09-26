@@ -128,11 +128,12 @@ driven by simulated devices, with the safety core in charge.
   - [ ] `flow-test` against devsim sets expected flow within ±5 %
   - [ ] `bundle` output contains no secrets (test with planted secrets)
 
-### P1-T14 — New Terrarium scenarios ⬜
+### P1-T14 — New Terrarium scenarios ✅
 - **Spec:** 10 §10.2 · **Depends on:** P1-T02, P1-T03 · **Size:** M · 🤖
 - **Do:** `hub-restart`, `stem-unreachable`, `forecast-wrong` (library-level, using snapshot/restore and a lease model in `World`).
 - **Done when:**
-  - [ ] All three scenarios have regression tests in `crates/terrarium/tests`
+  - [x] All three scenarios have regression tests in `crates/terrarium/tests`
+- **Result:** `World` now models Stem leases (outputs off 90 s after the link is lost). `hub-restart`: crash mid-run and during a leak lockout; lockout kept, no watering until repaired. `stem-unreachable`: valve physically closed within the lease; watering resumes when the Stem returns. `forecast-wrong` **found a design flaw**: repeated wrong rain forecasts left plants 79 h too dry. Fixed in Seed with `RAIN_SKIP_MAX_DEFICIT` (3 points): waiting for rain is allowed only while moisture is at most 3 points below the low end (now 0.1 h, and real-rain scenarios unchanged). Noted: one `StemUnreachable` notification per valve — grouping is a Cambium follow-up.
 
 ### P1-T15 — End-to-end harness and packaging ⬜
 - **Spec:** 02 §2.5, SEC-006 · **Depends on:** P1-T07…T12 · **Size:** L · 🤖

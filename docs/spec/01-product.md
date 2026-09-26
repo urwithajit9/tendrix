@@ -44,7 +44,7 @@ Tendrix **Pro** (commercial) is out of scope for v1.
 | PRD-003 | Three modes per zone: Watch, Ask, Auto; changeable at any time | M | ✅ core |
 | PRD-004 | Auto watering uses cycle-and-soak pulses until the profile's target is reached | M | ✅ core |
 | PRD-005 | Watering windows per zone (outdoor default 05–09 and 18–21; indoor 08–20) | M | ✅ core |
-| PRD-006 | Skip starting a cycle when ≥ 4 mm rain is forecast in 12 h (outdoor zones) | M | ✅ core |
+| PRD-006 | Skip starting a cycle when ≥ 4 mm rain is forecast in 12 h (outdoor zones), but only while moisture is at most 3 points below the profile's low end (DEC-020) | M | ✅ core |
 | PRD-007 | Water earlier (trigger +5 VWC points) when forecast max ≥ 30 °C | M | ✅ core |
 | PRD-008 | Critical dryness (≥ 10 points below the low end) overrides windows and rain skip | M | ✅ core |
 | PRD-009 | Per-zone daily watering budget (default 30 min) | M | ✅ core |

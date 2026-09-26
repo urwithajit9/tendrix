@@ -41,6 +41,9 @@ impl DayWeather {
 #[derive(Debug, Clone)]
 pub struct Weather {
     pub days: Vec<DayWeather>,
+    /// Rain that the *forecast* predicts but that never falls:
+    /// (day, hour, mm). Used to test wrong forecasts.
+    pub phantom_rain: Vec<(u64, u8, f32)>,
 }
 
 impl Weather {
@@ -79,8 +82,27 @@ impl Weather {
     }
 
     /// A perfect forecast, straight from the scenario.
+    pub fn new(days: Vec<DayWeather>) -> Self {
+        Self {
+            days,
+            phantom_rain: Vec::new(),
+        }
+    }
+
+    fn phantom_mm_h(&self, t: Ts) -> f32 {
+        let (day, hour) = (t.0 / DAY, ((t.0 % DAY) / HOUR) as u8);
+        self.phantom_rain
+            .iter()
+            .filter(|(d, h, _)| *d == day && *h == hour)
+            .map(|(_, _, mm)| mm)
+            .sum()
+    }
+
+    /// The forecast: real rain plus any phantom rain, straight from the scenario.
     pub fn outlook(&self, now: Ts) -> tendrix_seed::WeatherOutlook {
-        let rain: f32 = (0..12).map(|h| self.rain_mm_h(now + h * HOUR)).sum();
+        let rain: f32 = (0..12)
+            .map(|h| self.rain_mm_h(now + h * HOUR) + self.phantom_mm_h(now + h * HOUR))
+            .sum();
         let max_t = (0..24)
             .map(|h| self.temp_c(now + h * HOUR))
             .fold(f32::MIN, f32::max);
@@ -149,7 +171,19 @@ pub enum Fault {
     SensorDropout { bed: usize, from: Ts, to: Ts },
     /// `bed`'s valve sticks open the next time it is told to close.
     StuckValve { bed: usize, at: Ts },
+    /// The hub crashes at `at` and is down for `down_s`.
+    HubRestart { at: Ts, down_s: Secs },
+    /// The hub crashes at the first moment after `after` when a valve is open.
+    HubRestartWhileWatering { after: Ts, down_s: Secs },
+    /// The hub crashes `delay_s` after the first safety lockout.
+    HubRestartDuringLockout { delay_s: Secs, down_s: Secs },
+    /// The Stem stops answering at the first moment after `after` when a valve
+    /// is open, for `duration_s`.
+    StemOfflineWhileWatering { after: Ts, duration_s: Secs },
 }
+
+/// How long a Stem keeps a valve open without a lease renewal (PRO-023).
+pub const LEASE_S: Secs = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SupplyKind {
@@ -186,6 +220,15 @@ pub struct World {
     pub leaked_l: f32,
     pub pump_dry_run_s: Secs,
     last_flow_lpm: f32,
+
+    /// Set while the Stem can't be reached (hub down or Stem offline): its
+    /// outputs hold until the lease runs out, then switch off.
+    link_lost_at: Option<Ts>,
+    /// When each valve physically opened, and the longest continuous run seen.
+    phys_open_since: Vec<Option<Ts>>,
+    pub longest_open_s: Secs,
+    /// Longest time any output stayed on after the link was lost.
+    pub longest_open_after_link_loss_s: Secs,
 }
 
 impl World {
@@ -214,10 +257,17 @@ impl World {
             leaked_l: 0.0,
             pump_dry_run_s: 0,
             last_flow_lpm: 0.0,
+            link_lost_at: None,
+            phys_open_since: vec![None; n],
+            longest_open_s: 0,
+            longest_open_after_link_loss_s: 0,
         }
     }
 
     pub fn set_valve(&mut self, bed: usize, open: bool) {
+        if self.link_lost_at.is_some() {
+            return; // the command never reaches the Stem
+        }
         self.valve_cmd[bed] = open;
         if open || !self.stuck[bed] {
             self.valve_phys[bed] = open;
@@ -225,7 +275,29 @@ impl World {
     }
 
     pub fn set_supply(&mut self, on: bool) {
+        if self.link_lost_at.is_some() {
+            return;
+        }
         self.supply_cmd = on;
+    }
+
+    pub fn any_valve_open(&self) -> bool {
+        self.valve_phys.iter().any(|o| *o)
+    }
+
+    /// The Stem stops hearing from Heartwood (hub crash or Stem offline).
+    pub fn lose_link(&mut self, now: Ts) {
+        self.link_lost_at.get_or_insert(now);
+    }
+
+    /// The Stem hears from Heartwood again. Its outputs are whatever the lease
+    /// logic left them at (off, after a lease expiry).
+    pub fn restore_link(&mut self) {
+        self.link_lost_at = None;
+    }
+
+    pub fn link_lost(&self) -> bool {
+        self.link_lost_at.is_some()
     }
 
     pub fn tank_pct(&self) -> f32 {
@@ -293,6 +365,31 @@ impl World {
 
     /// Advances the world by `dt` seconds.
     pub fn step(&mut self, now: Ts, dt: Secs) {
+        // Stem leases: with no renewal, outputs switch off after LEASE_S
+        // (a stuck valve stays open; that is what the master valve is for).
+        if let Some(lost) = self.link_lost_at {
+            let on = self.any_valve_open() || self.supply_cmd;
+            if on {
+                self.longest_open_after_link_loss_s =
+                    self.longest_open_after_link_loss_s.max(now.since(lost));
+            }
+            if now.since(lost) >= LEASE_S {
+                for i in 0..self.beds.len() {
+                    self.valve_cmd[i] = false;
+                    if !self.stuck[i] {
+                        self.valve_phys[i] = false;
+                    }
+                }
+                self.supply_cmd = false;
+            }
+        }
+        for i in 0..self.beds.len() {
+            match (self.valve_phys[i], self.phys_open_since[i]) {
+                (true, None) => self.phys_open_since[i] = Some(now),
+                (true, Some(t)) => self.longest_open_s = self.longest_open_s.max(now.since(t)),
+                (false, _) => self.phys_open_since[i] = None,
+            }
+        }
         // Faults becoming active.
         for f in self.faults.clone() {
             match f {
@@ -412,9 +509,7 @@ mod tests {
 
     #[test]
     fn temperature_peaks_mid_afternoon() {
-        let w = Weather {
-            days: vec![DayWeather::dry(20.0, 30.0)],
-        };
+        let w = Weather::new(vec![DayWeather::dry(20.0, 30.0)]);
         assert!((w.temp_c(Ts(15 * HOUR)) - 30.0).abs() < 0.01);
         assert!((w.temp_c(Ts(3 * HOUR)) - 20.0).abs() < 0.01);
     }

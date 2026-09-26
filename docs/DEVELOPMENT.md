@@ -49,6 +49,14 @@ choices:
    was harmless either way; 96–144 h outages left basil too dry for 17–60 h
    without the fallback, 0 h with it, at 1–3 L of extra drainage.
 
+10. **Wrong forecasts can starve plants.** (P1-T14, `forecast-wrong`.) Six
+    days of rain forecasts that never came, across a heatwave, left zones
+    79 h too dry: rain skip kept postponing until the critical level. Rain
+    skip is now bounded to 3 VWC points below the low end (DEC-020): 0.1 h.
+11. **Stem leases work as designed in simulation.** (P1-T14.) A hub crash
+    mid-run or a Stem dropping off the network leaves an output on for at
+    most the 90 s lease (plus one 60 s simulation step).
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

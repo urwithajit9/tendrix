@@ -29,6 +29,12 @@ pub const WATERLOGGED_MARGIN: f32 = 15.0;
 /// Moisture this far below the profile's low end is critical: water even
 /// outside windows or when rain is forecast (the plant may not survive waiting).
 pub const CRITICAL_MARGIN: f32 = 10.0;
+/// Waiting for forecast rain is allowed only while moisture is at most this
+/// far below the profile's low end. Forecasts can be wrong repeatedly; this
+/// bounds how dry a plant gets while waiting (found in Terrarium
+/// `forecast-wrong`: 79 h of dry stress without the bound, 4 h at 5 points,
+/// 0 h at 3 points).
+pub const RAIN_SKIP_MAX_DEFICIT: f32 = 3.0;
 /// Minimum time between two fallback pulses for a zone with a stale sensor.
 /// Six hours allows at most one pulse per default window (05–09, 18–21).
 pub const FALLBACK_MIN_INTERVAL_S: Secs = 6 * crate::time::HOUR;
@@ -174,7 +180,8 @@ pub fn decide_watering(
     //    when the plant is critically dry.
     let critical = pct < profile.moisture_low - CRITICAL_MARGIN;
     if !state.in_cycle && !critical {
-        if zone.outdoor && weather.rain_next_12h_mm >= zone.rain_skip_mm {
+        let can_wait_for_rain = pct >= profile.moisture_low - RAIN_SKIP_MAX_DEFICIT;
+        if zone.outdoor && weather.rain_next_12h_mm >= zone.rain_skip_mm && can_wait_for_rain {
             return Decision::hold(HoldReason::RainExpected);
         }
         if !zone.in_window(now.local_hour(utc_offset_s)) {
@@ -373,7 +380,7 @@ mod tests {
             rain_next_12h_mm: 8.0,
             max_temp_next_24h_c: None,
         };
-        let s = state_with(25.0, SEVEN_AM);
+        let s = state_with(28.0, SEVEN_AM);
         assert_eq!(
             decide(&z, &p, &s, &rain, SEVEN_AM),
             Decision::Hold {
@@ -589,5 +596,30 @@ mod tests {
             &rain,
             SEVEN_AM
         )));
+    }
+
+    #[test]
+    fn rain_skip_does_not_let_plants_get_too_dry() {
+        let (z, p) = basil_zone();
+        let rain = WeatherOutlook {
+            rain_next_12h_mm: 8.0,
+            max_temp_next_24h_c: None,
+        };
+        // 28 %: 2 points below basil's low end — waiting for rain is fine.
+        assert!(matches!(
+            decide(&z, &p, &state_with(28.0, SEVEN_AM), &rain, SEVEN_AM),
+            Decision::Hold {
+                reason: HoldReason::RainExpected,
+                ..
+            }
+        ));
+        // 26 %: more than RAIN_SKIP_MAX_DEFICIT below — water despite the forecast.
+        assert!(matches!(
+            decide(&z, &p, &state_with(26.0, SEVEN_AM), &rain, SEVEN_AM),
+            Decision::Water {
+                emergency: false,
+                ..
+            }
+        ));
     }
 }

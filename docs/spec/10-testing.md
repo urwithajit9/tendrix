@@ -23,10 +23,10 @@
 | `indoor-20-plants` | Same, plus no pump dry-run | ✅ |
 | `faults` | Leak, sensor dropout and stuck valve all reported; spill < 3 L | ✅ |
 | `sensor-outage-heatwave` | Stale-sensor fallback keeps basil out of dry stress during a 96 h outage across a heatwave, within 50 % budget; without fallback basil is dry ≥ 1 h | ✅ |
-| `hub-restart` | Hub restarts mid-watering; no valve exceeds its limits; lockout state preserved | ⬜ (P1) |
-| `stem-unreachable` | Stem drops off Wi-Fi mid-run; lease closes the valve; alarm raised | ⬜ (P1) |
+| `hub-restart` | Hub restarts mid-watering and during a lockout; no valve exceeds its limits; lockout kept; no watering until repaired | ✅ |
+| `stem-unreachable` | Stem drops off Wi-Fi mid-run; lease closes the valve within 90 s; alarm raised; watering resumes | ✅ |
 | `solo-sprout` | Sprout topology with Solo Stem, 2 zones, tank | ⬜ (P2) |
-| `forecast-wrong` | Rain forecast that doesn't come; plants still OK | ⬜ (P1) |
+| `forecast-wrong` | Rain forecast every day of a heatwave that never comes; ≤ 1 h dry stress in total | ✅ |
 
 ## 10.3 Nursery (hardware-in-the-loop)
 
