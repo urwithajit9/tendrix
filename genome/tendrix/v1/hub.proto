@@ -104,6 +104,8 @@ enum CloseReason {
   CLOSE_REASON_TANK_LOW = 7;
   CLOSE_REASON_ENGINE_SILENT = 8;
   CLOSE_REASON_FROST = 9;
+  CLOSE_REASON_UNREACHABLE = 10;
+  CLOSE_REASON_RESTART = 11;
 }
 
 enum RejectReason {
@@ -118,6 +120,8 @@ enum RejectReason {
   REJECT_REASON_ZERO_DURATION = 8;
   REJECT_REASON_ALREADY_OPEN = 9;
   REJECT_REASON_VALVE_FAULT = 10;
+  REJECT_REASON_VALVE_UNREACHABLE = 11;
+  REJECT_REASON_LEAK_SENSING_OFFLINE = 12;
 }
 
 message Alarm {
@@ -128,6 +132,9 @@ message Alarm {
     float tank_low_pct = 4;
     bool engine_silent = 5;
     float frost_temp_c = 6;
+    ValveId stem_unreachable = 7;
+    SensorId guard_offline = 8;
+    bool state_lost = 9;
   }
   bool locks_out = 10;
 }

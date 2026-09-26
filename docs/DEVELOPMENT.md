@@ -37,6 +37,18 @@ choices:
    detected on day 4, the next time that line ran. Detection is fast
    (minutes) once water flows, and spilled 1.5 L vs 22.5 L for the timer.
 
+7. **Restarts must remember wet leak sensors.** (P1-T03, found by the
+   randomized invariant test with injected restarts.) Restoring only the
+   lockout let a person clear it right after a restart while a sensor was still
+   wet. The snapshot now carries wet sensors.
+8. **After a restart the frost guard was blind.** (P1-T03, same test.) With no
+   air temperature yet, watering was allowed. With the frost guard on, an
+   unknown or > 1 h old temperature now blocks new watering (not an alarm).
+9. **A stale-sensor fallback that waits is not enough, and one that waters
+   costs a little.** (P1-T02.) A 72 h outage right after a heat-boost cycle
+   was harmless either way; 96–144 h outages left basil too dry for 17–60 h
+   without the fallback, 0 h with it, at 1–3 L of extra drainage.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

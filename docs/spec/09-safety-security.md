@@ -18,7 +18,7 @@ Any change touching them needs a test that fails without the change.
 | SAF-007 | Stem closes a valve when its lease expires (≤ 120 s) and never keeps one open > 20 min | Stem firmware (FW-050/051) | ⬜ |
 | SAF-008 | Stem hardware watchdog resets the MCU (all outputs off) if firmware hangs | Hardware (HW-034) | ⬜ |
 | SAF-009 | Heartwood closes everything if Cambium is silent > 5 min | Heartwood | ✅ |
-| SAF-010 | Heartwood safety state survives restarts; unreadable state ⇒ start locked out | heartwood-svc (HUB-012) | ⬜ |
+| SAF-010 | Heartwood safety state (lockout, wet leak sensors, faults, daily usage) survives restarts; unreadable state ⇒ start locked out | Heartwood library ✅; file persistence in heartwood-svc (HUB-012) ⬜ | 🟡 |
 
 ### Leaks and flow
 
@@ -30,7 +30,7 @@ Any change touching them needs a test that fails without the change.
 | SAF-023 | Close verification detects a stuck valve on master-valve sites | Heartwood | ✅ |
 | SAF-024 | No flow with valves open ⇒ close, alarm, latch the valve until confirmed | Heartwood | ✅ |
 | SAF-025 | Flow thresholds scale with the expected zone flow; zones below the meter minimum are not flow-checked | Heartwood | ✅ |
-| SAF-026 | All Guards offline ⇒ new opens rejected (HUB-009) | heartwood-svc | ⬜ |
+| SAF-026 | All Guards offline ⇒ new opens rejected (HUB-009) | Heartwood | ✅ |
 
 ### Pump, frost, fallback
 
@@ -38,7 +38,7 @@ Any change touching them needs a test that fails without the change.
 |---|---|---|---|
 | SAF-030 | Pump runs only with a tank reading < 1 h old and ≥ `tank_min_pct` | Heartwood | ✅ |
 | SAF-031 | Stale-sensor fallback never exceeds 50 % of the zone's daily budget (DEC-011) | Seed | ✅ |
-| SAF-032 | Frost guard (optional per site) blocks and stops watering below the set air temperature | Heartwood | ✅ |
+| SAF-032 | Frost guard (optional per site) blocks and stops watering below the set air temperature; with the guard on, an unknown or > 1 h old temperature blocks new watering | Heartwood | ✅ |
 | SAF-033 | Remote commands are subject to exactly the same limits as automation | Heartwood | ✅ |
 
 ## 9.2 Security requirements

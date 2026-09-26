@@ -45,6 +45,11 @@ pub enum CloseReason {
     TankLow,
     EngineSilent,
     Frost,
+    /// The Stem driving this valve stopped answering (its lease closes the
+    /// valve physically).
+    Unreachable,
+    /// Heartwood restarted while the valve was open.
+    Restart,
 }
 
 /// Why Heartwood refused a command.
@@ -64,6 +69,10 @@ pub enum RejectReason {
     AlreadyOpen,
     /// This valve had a no-flow fault; the user must confirm it is fixed.
     ValveFault,
+    /// The Stem driving this valve is not answering.
+    ValveUnreachable,
+    /// Every leak sensor (Guard) of the site is offline: no new watering.
+    LeakSensingOffline,
 }
 
 /// A safety condition that needs the user's attention.
@@ -81,13 +90,23 @@ pub enum Alarm {
     EngineSilent,
     /// Too cold to water safely (lines may freeze).
     Frost { temp_c: f32 },
+    /// A Stem stopped answering; the valve is treated as closed.
+    StemUnreachable { valve: ValveId },
+    /// A leak sensor missed its heartbeats.
+    GuardOffline { sensor: SensorId },
+    /// Heartwood could not read its saved safety state and started locked
+    /// out. The user must check the garden and reset.
+    StateLost,
 }
 
 impl Alarm {
     /// Alarms that lock out all watering until the user resets them.
     #[must_use]
     pub fn locks_out(&self) -> bool {
-        matches!(self, Alarm::Leak { .. } | Alarm::UnexpectedFlow { .. })
+        matches!(
+            self,
+            Alarm::Leak { .. } | Alarm::UnexpectedFlow { .. } | Alarm::StateLost
+        )
     }
 }
 

@@ -29,6 +29,15 @@
 //! 9. **Engine watchdog** — if Cambium goes silent, open valves are closed.
 //! 10. **Supply ordering** — the supply turns on before the first valve opens
 //!     and off after the last one closes.
+//! 12. **Restart safety** — [`Heartwood::snapshot`] / [`Heartwood::restore`]
+//!     carry lockouts, valve faults and daily usage across restarts; a valve
+//!     that was open is charged and reported closed. If the saved state is
+//!     lost, [`Heartwood::start_locked`] starts in a `StateLost` lockout.
+//! 13. **Leak sensing required** — if every configured Guard misses its
+//!     heartbeats, new watering is refused.
+//! 14. **Unreachable Stems** — a valve whose Stem stops answering is closed for
+//!     accounting (its lease closes it physically) and refused until reachable.
+//!
 //! 11. **Close verification** — with a master valve and flow meter, after a
 //!     normal close the master stays open for up to `close_verify_s` to confirm
 //!     the flow stops. If it doesn't, a zone valve is stuck open: Heartwood
@@ -43,6 +52,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tendrix_seed::msg::{Action, Alarm, CloseReason, Command, RejectReason};
 use tendrix_seed::time::{Secs, Ts, HOUR, MINUTE};
 use tendrix_seed::{SensorId, ValveId};
+
+/// With a frost guard, an air temperature older than this counts as unknown.
+pub const AIR_TEMP_STALE_S: Secs = HOUR;
 
 /// How water reaches the zone valves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +105,11 @@ pub struct Config {
     pub tank_stale_s: Secs,
     /// No watering below this air temperature (°C). `None` disables the guard.
     pub frost_guard_c: Option<f32>,
+    /// The site's leak sensors (Guards). Empty = leak sensing not required.
+    pub guards: Vec<SensorId>,
+    /// A Guard not heard from for this long is offline (3 missed hourly
+    /// heartbeats plus margin).
+    pub guard_timeout_s: Secs,
 }
 
 impl Config {
@@ -117,6 +134,8 @@ impl Config {
             tank_min_pct: 10.0,
             tank_stale_s: HOUR,
             frost_guard_c: None,
+            guards: Vec::new(),
+            guard_timeout_s: 3 * HOUR + 10 * MINUTE,
         }
     }
 }
@@ -143,6 +162,15 @@ pub enum Event {
     },
     AirTemp {
         c: f32,
+    },
+    /// A Guard reported in (heartbeat). Leak events also count.
+    GuardHeartbeat {
+        sensor: SensorId,
+    },
+    /// The driver's view of whether the Stem behind a valve answers.
+    ValveLink {
+        valve: ValveId,
+        reachable: bool,
     },
 }
 
@@ -172,6 +200,38 @@ impl ValveState {
     }
 }
 
+/// Heartwood's persistent safety state (guarantee 12). The hub service writes
+/// it to disk atomically after every change and restores it on start.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SafetySnapshot {
+    pub taken_at: Ts,
+    pub lockout: Option<Alarm>,
+    /// Leak sensors last reported wet. Persisted so a lockout cannot be
+    /// cleared after a restart while a sensor is still wet.
+    pub wet_sensors: Vec<SensorId>,
+    pub faulted: Vec<ValveId>,
+    pub usage: Vec<ValveUsage>,
+    /// Valves open when the snapshot was taken.
+    pub open: Vec<OpenRecord>,
+    pub supply_on: bool,
+}
+
+/// Watering time already used by a valve on a local day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValveUsage {
+    pub valve: ValveId,
+    pub day: i64,
+    pub used_s: Secs,
+}
+
+/// A valve that was open at snapshot time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenRecord {
+    pub valve: ValveId,
+    pub since: Ts,
+    pub until: Ts,
+}
+
 /// The safety supervisor. See the crate docs for its guarantees.
 #[derive(Debug, Clone)]
 pub struct Heartwood {
@@ -191,9 +251,15 @@ pub struct Heartwood {
     unexpected_flow_since: Option<Ts>,
     no_flow_since: Option<Ts>,
     tank: Option<(f32, Ts)>,
-    air_temp_c: Option<f32>,
+    air_temp: Option<(f32, Ts)>,
     /// Valves latched by a no-flow alarm.
     faulted: BTreeSet<ValveId>,
+    /// Valves whose Stem is not answering.
+    unreachable: BTreeSet<ValveId>,
+    /// First event time since start (grace period for Guards).
+    started_at: Option<Ts>,
+    guard_seen: BTreeMap<SensorId, Ts>,
+    guards_alarmed: BTreeSet<SensorId>,
     // Alarms that are raised once per occurrence.
     engine_alarmed: bool,
     frost_alarmed: bool,
@@ -223,12 +289,106 @@ impl Heartwood {
             unexpected_flow_since: None,
             no_flow_since: None,
             tank: None,
-            air_temp_c: None,
+            air_temp: None,
             faulted: BTreeSet::new(),
+            unreachable: BTreeSet::new(),
+            started_at: None,
+            guard_seen: BTreeMap::new(),
+            guards_alarmed: BTreeSet::new(),
             engine_alarmed: false,
             frost_alarmed: false,
             tank_alarmed: false,
         }
+    }
+
+    /// Starts with a `StateLost` lockout, for when the saved safety state
+    /// cannot be read. Returns the alarm to publish.
+    #[must_use]
+    pub fn start_locked(cfg: Config) -> (Self, Vec<Action>) {
+        let mut h = Self::new(cfg);
+        h.lockout = Some(Alarm::StateLost);
+        (h, vec![Action::Alarm(Alarm::StateLost)])
+    }
+
+    /// Captures everything that must survive a restart.
+    #[must_use]
+    pub fn snapshot(&self, now: Ts) -> SafetySnapshot {
+        SafetySnapshot {
+            taken_at: now,
+            lockout: self.lockout,
+            wet_sensors: self.wet_sensors.iter().copied().collect(),
+            faulted: self.faulted.iter().copied().collect(),
+            usage: self
+                .valves
+                .iter()
+                .filter(|(_, s)| s.used_s > 0)
+                .map(|(v, s)| ValveUsage {
+                    valve: *v,
+                    day: s.day,
+                    used_s: s.used_s,
+                })
+                .collect(),
+            open: self
+                .valves
+                .iter()
+                .filter_map(|(v, s)| {
+                    s.open.map(|o| OpenRecord {
+                        valve: *v,
+                        since: o.since,
+                        until: o.until,
+                    })
+                })
+                .collect(),
+            supply_on: self.supply_on,
+        }
+    }
+
+    /// Rebuilds Heartwood after a restart at `now`.
+    ///
+    /// Nothing is reopened. Valves that were open are charged up to
+    /// `min(now, until)` (their Stem lease closed them physically) and reported
+    /// closed with [`CloseReason::Restart`]; the supply is reported off. The
+    /// returned actions must be applied like any others. Entries for valves no
+    /// longer in `cfg` are ignored.
+    #[must_use]
+    pub fn restore(cfg: Config, snap: &SafetySnapshot, now: Ts) -> (Self, Vec<Action>) {
+        let mut h = Self::new(cfg);
+        let mut out = Vec::new();
+        h.lockout = snap.lockout;
+        h.wet_sensors = snap.wet_sensors.iter().copied().collect();
+        h.faulted = snap
+            .faulted
+            .iter()
+            .copied()
+            .filter(|v| h.valves.contains_key(v))
+            .collect();
+        for u in &snap.usage {
+            if let Some(s) = h.valves.get_mut(&u.valve) {
+                s.day = u.day;
+                s.used_s = u.used_s;
+            }
+        }
+        for o in &snap.open {
+            let offset = h.cfg.utc_offset_s;
+            if let Some(s) = h.valves.get_mut(&o.valve) {
+                let ran_s = now.min(o.until).since(o.since);
+                let day = o.since.local_day(offset);
+                if s.day != day {
+                    s.day = day;
+                    s.used_s = 0;
+                }
+                s.used_s = s.used_s.saturating_add(ran_s);
+                out.push(Action::CloseValve {
+                    valve: o.valve,
+                    reason: CloseReason::Restart,
+                    ran_s,
+                });
+            }
+        }
+        if snap.supply_on || !snap.open.is_empty() {
+            out.push(Action::SupplyOff);
+        }
+        (h, out)
     }
 
     #[must_use]
@@ -264,6 +424,7 @@ impl Heartwood {
     /// Processes one event and returns the actions to apply, in order.
     pub fn handle(&mut self, now: Ts, event: Event) -> Vec<Action> {
         let mut out = Vec::new();
+        self.started_at.get_or_insert(now);
         match event {
             Event::Tick => {}
             Event::EngineHeartbeat => self.heartbeat(now),
@@ -272,6 +433,7 @@ impl Heartwood {
                 self.command(now, cmd, &mut out);
             }
             Event::Leak { sensor, wet } => {
+                self.guard_seen.insert(sensor, now);
                 if wet {
                     self.wet_sensors.insert(sensor);
                     self.trip_lockout(now, Alarm::Leak { sensor }, &mut out);
@@ -284,7 +446,19 @@ impl Heartwood {
                 self.flow_at = Some(now);
             }
             Event::TankLevel { pct } => self.tank = Some((pct, now)),
-            Event::AirTemp { c } => self.air_temp_c = Some(c),
+            Event::AirTemp { c } => self.air_temp = Some((c, now)),
+            Event::GuardHeartbeat { sensor } => {
+                self.guard_seen.insert(sensor, now);
+            }
+            Event::ValveLink { valve, reachable } if self.valves.contains_key(&valve) => {
+                if reachable {
+                    self.unreachable.remove(&valve);
+                } else if self.unreachable.insert(valve) {
+                    out.push(Action::Alarm(Alarm::StemUnreachable { valve }));
+                    self.close(now, valve, CloseReason::Unreachable, &mut out);
+                }
+            }
+            Event::ValveLink { .. } => {}
         }
         self.enforce(now, &mut out);
         out
@@ -353,7 +527,13 @@ impl Heartwood {
         if self.faulted.contains(&valve) {
             return Err(RejectReason::ValveFault);
         }
-        if self.frost_active() {
+        if self.unreachable.contains(&valve) {
+            return Err(RejectReason::ValveUnreachable);
+        }
+        if self.all_guards_offline(now) {
+            return Err(RejectReason::LeakSensingOffline);
+        }
+        if self.frost_blocks(now) {
             return Err(RejectReason::Frost);
         }
         self.tank_ok(now)?;
@@ -424,7 +604,9 @@ impl Heartwood {
             | CloseReason::NoFlow
             | CloseReason::TankLow
             | CloseReason::EngineSilent
-            | CloseReason::Frost => self.force_supply_off = true,
+            | CloseReason::Frost
+            | CloseReason::Unreachable
+            | CloseReason::Restart => self.force_supply_off = true,
         }
         out.push(Action::CloseValve {
             valve,
@@ -480,12 +662,12 @@ impl Heartwood {
             }
         }
 
-        // 8. Frost guard.
-        if self.frost_active() {
+        // 8. Frost guard: close on a known frost reading.
+        if self.frost_known(now) {
             if !self.frost_alarmed && any_open {
                 self.frost_alarmed = true;
                 out.push(Action::Alarm(Alarm::Frost {
-                    temp_c: self.air_temp_c.unwrap_or(0.0),
+                    temp_c: self.air_temp.map_or(0.0, |(c, _)| c),
                 }));
             }
             self.close_all(now, CloseReason::Frost, out);
@@ -506,6 +688,17 @@ impl Heartwood {
                     }
                     self.close_all(now, CloseReason::TankLow, out);
                 }
+            }
+        }
+
+        // 13. Guards going offline (alarm once per outage).
+        for g in self.cfg.guards.clone() {
+            if self.guard_offline(g, now) {
+                if self.guards_alarmed.insert(g) {
+                    out.push(Action::Alarm(Alarm::GuardOffline { sensor: g }));
+                }
+            } else {
+                self.guards_alarmed.remove(&g);
             }
         }
 
@@ -592,6 +785,16 @@ impl Heartwood {
 
     // ---- helpers -----------------------------------------------------------
 
+    fn guard_offline(&self, g: SensorId, now: Ts) -> bool {
+        // Never heard from since start: offline only after the grace period.
+        let last = self.guard_seen.get(&g).copied().or(self.started_at);
+        last.map_or(true, |t| now.since(t) > self.cfg.guard_timeout_s)
+    }
+
+    fn all_guards_offline(&self, now: Ts) -> bool {
+        !self.cfg.guards.is_empty() && self.cfg.guards.iter().all(|g| self.guard_offline(*g, now))
+    }
+
     /// Flow (L/min) above which water is moving that shouldn't be.
     fn unexpected_threshold(&self) -> f32 {
         let smallest = self
@@ -622,8 +825,22 @@ impl Heartwood {
         }
     }
 
-    fn frost_active(&self) -> bool {
-        matches!((self.cfg.frost_guard_c, self.air_temp_c), (Some(g), Some(t)) if t < g)
+    /// A fresh air temperature reading is below the frost guard.
+    fn frost_known(&self, now: Ts) -> bool {
+        match (self.cfg.frost_guard_c, self.air_temp) {
+            (Some(g), Some((t, at))) => now.since(at) <= AIR_TEMP_STALE_S && t < g,
+            _ => false,
+        }
+    }
+
+    /// New watering is blocked by frost, or by an unknown/stale temperature
+    /// when the frost guard is on (e.g. just after a restart).
+    fn frost_blocks(&self, now: Ts) -> bool {
+        match (self.cfg.frost_guard_c, self.air_temp) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(g), Some((t, at))) => now.since(at) > AIR_TEMP_STALE_S || t < g,
+        }
     }
 
     fn tank_ok(&self, now: Ts) -> Result<(), RejectReason> {

@@ -37,7 +37,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Terrarium scenario: basil 0 h dry stress; fallback water ≤ 50 % of budget per day
   - [x] All existing tests still pass
 
-### P1-T03 — Heartwood additions for the service ⬜
+### P1-T03 — Heartwood additions for the service ✅
 - **Spec:** HUB-007, HUB-009, HUB-012, SAF-010, SAF-026 · **Depends on:** P1-T01 · **Size:** L · 🤖
 - **Do:**
   - `Alarm::StemUnreachable { valve }`, `Alarm::StateLost`, `RejectReason::LeakSensingOffline`.
@@ -46,8 +46,9 @@ driven by simulated devices, with the safety core in charge.
   - `Heartwood::start_locked(cfg, Alarm::StateLost)` for corrupt state.
   - Extend invariant tests: random snapshot/restore mid-sequence must preserve lockout and budgets.
 - **Done when:**
-  - [ ] Invariants hold with restarts injected
-  - [ ] Unit tests for each new variant
+  - [x] Invariants hold with restarts injected
+  - [x] Unit tests for each new variant
+- **Result:** `SafetySnapshot` also carries wet leak sensors (found by the invariant test: without them a lockout could be cleared after a restart while a sensor was still wet). With a frost guard, an unknown or > 1 h old air temperature now blocks new watering (also found by the invariant test: after a restart the frost guard was blind). `Event::ValveLink` handles unreachable Stems. Serialization of the snapshot waits for serde (P1-T01); the struct is plain data. Invariant test now injects ~1,900 restarts per config across 40 seeds; mutation checks on restore and Guard logic each fail ≥ 2 tests.
 
 ### P1-T04 — `no_std + alloc` core ⬜
 - **Spec:** DEC-012, FW-060, FW-063 · **Depends on:** P1-T01 · **Size:** M · 🤖

@@ -28,12 +28,12 @@ actions, and drives the Stem valves with leases.
 | HUB-004 | Only Heartwood may publish to `dev/<stem>/cmd` (enforced by Vein ACL, PRO-030) | M | ⬜ |
 | HUB-005 | Valve driver: on `OpenValve` send `ValveCommand{open, lease_s: 90}`; renew every 30 s while open; on `CloseValve` send close and stop renewing | M | ⬜ |
 | HUB-006 | Supply driver: `SupplyOn`/`SupplyOff` map to the master valve output (mains) or pump output (pump sites) on the configured Stem | M | ⬜ |
-| HUB-007 | If a Stem does not ACK a command within 3 s: retry twice, then raise `Alarm::StemUnreachable` and treat the valve as closed for accounting (the lease closes it physically) | M | ⬜ |
+| HUB-007 | If a Stem does not ACK a command within 3 s: retry twice, then send `Event::ValveLink{reachable:false}` → Heartwood raises `Alarm::StemUnreachable` and treats the valve as closed for accounting (the lease closes it physically) | M | 🟡 library |
 | HUB-008 | Internal tick every 1 s (`Event::Tick`) | M | ⬜ |
-| HUB-009 | A Guard that misses 3 heartbeats is reported as offline; watering continues but a notification is sent. If **all** Guards of a site are offline, new opens are rejected (`RejectReason::LeakSensingOffline`) | M | ⬜ |
+| HUB-009 | A Guard that misses 3 heartbeats is reported as offline; watering continues but a notification is sent. If **all** Guards of a site are offline, new opens are rejected (`RejectReason::LeakSensingOffline`) | M | ✅ library |
 | HUB-010 | Config reload on SIGHUP: validate, apply only if valid, never while a valve is open (deferred until all closed) | S | ⬜ |
 | HUB-011 | Local alarm output: buzzer pattern + red LED on any lockout | M | ⬜ |
-| HUB-012 | Persist lockout, faults and daily usage atomically on change; restore on start; on corrupt state file start **locked out** with `Alarm::StateLost` | M | ⬜ |
+| HUB-012 | Persist lockout, wet leak sensors, faults and daily usage atomically on change; restore on start; on corrupt state file start **locked out** with `Alarm::StateLost` | M | 🟡 library (`snapshot`/`restore`/`start_locked`) |
 | HUB-013 | Engine watchdog uses Cambium heartbeats (every 10 s) | M | ✅ library |
 
 `heartwood.toml` example:
