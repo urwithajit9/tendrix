@@ -1,0 +1,90 @@
+# Phase 2 — Firmware and hardware bring-up
+
+**Goal:** Root, Leaf, Guard, Stem and the Grove radio run Rust firmware on
+ESP32-C6 dev boards and work with the Phase 1 hub; Sprout Solo runs on a Stem.
+
+**Duration:** ~10 weeks (weeks 3–12). **Milestone:** M2.
+
+**Hardware to buy first (👤):** 6× ESP32-C6-DevKitC-1, 2× capacitive soil probes,
+SHT45 and VEML7700 breakouts, 2× 12 V NC solenoid valves, MOSFET driver board
+or relay-free low-side driver, 12 V 2 A supply, water-level pressure sensor,
+2–3 candidate low-flow meters, a USB power profiler (e.g. Nordic PPK2 or
+Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
+
+**Exit criteria**
+- [ ] Dev-board Root, Guard and Stem ran 7 days on the bench with the hub: no missed leak, no lease violation, readings ≥ 99 % delivered
+- [ ] Root average current measured ≤ 20 µA at 10-min interval (or a documented plan to reach it)
+- [ ] Sprout Solo waters two pots from a tank on the bench for 7 days without the hub
+- [ ] Low-flow meter chosen (or flow checks formally disabled for Sprout, with the spec updated)
+
+---
+
+### P2-T01 — Firmware workspace and CI ⬜
+- **Spec:** 04 §4.1 · **Depends on:** — · **Size:** M · 🤖
+- **Do:** `firmware/` workspace (`riscv32imac-unknown-none-elf`), `esp-hal` + `embassy`, `probe-rs` runner config, `defmt` logging, one binary per device, CI build job (build only, no hardware).
+- **Done when:** [ ] all firmware binaries build in CI; [ ] `cargo run` flashes a dev board (verified by 👤)
+
+### P2-T02 — Spike: deep-sleep current 👤🤖 ⬜
+- **Spec:** FW-001, NFR-007 · **Depends on:** P2-T01 · **Size:** M
+- **Do:** 🤖 minimal wake–measure–ESP-NOW-send–sleep firmware; 👤 measure with a power profiler.
+- **Done when:** [ ] awake time and average current recorded in DEVELOPMENT.md; [ ] decision: stay on `esp-hal` or fall back to `esp-idf-svc` for the radio (DEC-016)
+
+### P2-T03 — Spike: ESP-NOW + Wi-Fi coexistence ⬜
+- **Spec:** DEC-013, FW-059 · **Depends on:** P2-T01 · **Size:** M · 🤖 + 👤 (2 boards)
+- **Do:** Stem-role board connected to Wi-Fi receives ESP-NOW frames from a node on the AP's channel; test channel change handling.
+- **Done when:** [ ] 1,000 frames, ≥ 99.5 % delivered with Wi-Fi traffic running
+
+### P2-T04 — `fw-common` ⬜
+- **Spec:** FW-004, FW-005, FW-008…010 · **Depends on:** P2-T01 · **Size:** L · 🤖
+- **Do:** flash storage (`sequential-storage`), device ID and key generation, LED and button handling, battery measurement, A/B OTA skeleton with health confirmation.
+- **Done when:** [ ] OTA to a new image and automatic rollback on a deliberately failing image, verified on a board
+
+### P2-T05 — ESP-NOW link and pairing ⬜
+- **Spec:** FW-020…022, PRO-040…041 · **Depends on:** P1-T05, P2-T03, P2-T04 · **Size:** L · 🤖
+- **Do:** frame format, `micropb` Genome payloads, pairing window and key exchange, ACK/retry, RTC-memory backlog, coordinator rescan.
+- **Done when:** [ ] unit tests for framing on host; [ ] pairing + encrypted traffic verified on boards; [ ] unencrypted frames rejected outside pairing
+
+### P2-T06 — `fw-root` ⬜
+- **Spec:** FW-030…032, HW-002, HW-003, HW-008 · **Depends on:** P2-T05 · **Size:** M · 🤖 + 👤 calibration
+- **Do:** probe power switching, median sampling, two-point calibration flow (air / water) via button + app later, VWC conversion.
+- **Done when:** [ ] 👤 readings in a pot track a reference (weighing method) within ±3 VWC points over a wet–dry cycle
+
+### P2-T07 — `fw-guard` ⬜
+- **Spec:** FW-040…042, HW-021…023 · **Depends on:** P2-T05 · **Size:** M · 🤖
+- **Done when:** [ ] wet → hub receives `LeakReading{wet:true}` < 1 s after contact (measured); [ ] beeps with no coordinator present
+
+### P2-T08 — `fw-leaf` ⬜
+- **Spec:** HW-010, HW-011 · **Depends on:** P2-T05 · **Size:** S · 🤖
+- **Done when:** [ ] SHT45 and VEML7700 readings delivered every 10 min
+
+### P2-T09 — `fw-stem` ⬜
+- **Spec:** FW-050…058, HW-031…037, PRO-020…023 · **Depends on:** P2-T04 · **Size:** XL · 🤖 + 👤 bench
+- **Do:** output driver with safe defaults, lease table, 20-min absolute cap, external watchdog kick from the supervisor task only, pump interlock, current-sense faults, PCNT flow counting, tank ADC, local Hold, MQTT/TLS client to Vein.
+- **Done when:**
+  - [ ] Host-side unit tests for the lease table (renewal, expiry, replayed `seq`)
+  - [ ] 👤 bench: unplug the hub mid-run → valve closes within the lease; firmware hang command → watchdog reset, outputs off < 2 s
+
+### P2-T10 — `fw-radio` + hub radio driver ⬜
+- **Spec:** FW-070…072, PRO-042 · **Depends on:** P2-T05, P1-T06 · **Size:** L · 🤖
+- **Do:** ESP-NOW ↔ USB-serial COBS bridge; `hub-common::radio` republishes to Vein.
+- **Done when:** [ ] Root and Guard telemetry appear on `dev/<id>/telemetry` on the hub
+
+### P2-T11 — Sprout Solo mode ⬜
+- **Spec:** FW-059…063, DEC-012 · **Depends on:** P1-T04, P2-T09, P3-T07 · **Size:** XL · 🤖
+- **Do:** run Cambium + Heartwood on the Stem, flash persistence of safety state and zones, cloud link to Canopy (EMQX mTLS), weather from `down/weather`, Terrarium scenario `solo-sprout`.
+- **Done when:** [ ] memory within FW-063; [ ] bench: 7 days, 2 pots, tank, with a cloud outage day
+
+### P2-T12 — Flow meter evaluation 👤 ⬜
+- **Spec:** HW-053, SAF-025 · **Depends on:** — · **Size:** M · 👤
+- **Do:** test 2–3 candidate meters at 0.05, 0.1, 0.3, 1 L/min against a measuring cylinder.
+- **Done when:** [ ] choice recorded as a decision; `meter_min_lpm` default updated
+
+### P2-T13 — Prototype PCBs 👤 ⬜
+- **Spec:** 03 · **Depends on:** P2-T06, P2-T07, P2-T09 · **Size:** XL · 👤 (EE, KiCad)
+- **Do:** schematics and layouts for Root, Guard, Stem-2, Stem-6, Grove Hub carrier; 🤖 can review schematics against HW requirements and write bring-up test firmware.
+- **Done when:** [ ] 10 of each board assembled and passing a bring-up test
+
+### P2-T14 — BLE provisioning ⬜
+- **Spec:** PRO-050…052, APP-003 · **Depends on:** P2-T04, P3-T04 · **Size:** L · 🤖
+- **Do:** BLE GATT service on Stem (Solo) and hub (`bluer` on Linux); SPAKE2 session; Wi-Fi credentials + claim token; CSR enrolment.
+- **Done when:** [ ] a test client (Python `bleak`) provisions a board and the hub end-to-end

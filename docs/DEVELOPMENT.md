@@ -31,8 +31,8 @@ choices:
    the valve as faulted until the person confirms the fix (`ResetLockout`).
 5. **Never water blind.** Without a fresh sensor reading a zone holds and
    notifies. In the 36-hour dropout scenario basil stayed within range, but a
-   longer outage in a heatwave would not. **Open decision:** add a
-   conservative fallback schedule for zones with stale sensors (Auto mode only).
+   longer outage in a heatwave would not. **Decided (DEC-011):** a
+   capped fallback schedule for zones with stale sensors (Auto mode only), task P1-T02.
 6. **Leaks only show when water runs.** The burst fitting on day 2 was only
    detected on day 4, the next time that line ran. Detection is fast
    (minutes) once water flows, and spilled 1.5 L vs 22.5 L for the timer.
@@ -47,12 +47,5 @@ choices:
 
 ## Next steps
 
-| # | Work | Depends on |
-|---|---|---|
-| 1 | **Vein + Pollen skeleton:** hub binary wiring Cambium and Heartwood over local MQTT (`rumqttd`), with Heartwood as a separate process and a systemd watchdog | crates.io access |
-| 2 | Genome codegen (`prost` for hub, `micropb` for firmware); replace hand-written `seed::msg` | 1 |
-| 3 | **Rings:** SQLite time-series storage and downsampling | 1 |
-| 4 | **fw-root / fw-stem** on ESP32-C6 dev boards (`esp-hal` + Embassy): soil reading, valve driver, sleep-current measurement | dev boards |
-| 5 | Nursery rig: one real valve, flow meter, and soil probe in a tray, driven from Python tests | 4 |
-| 6 | Stale-sensor fallback schedule (finding 5) | product decision |
-| 7 | Add serde + proptest; port invariant tests to proptest shrinking | crates.io access |
+See [`docs/plan/`](plan/README.md). Phase 1 starts with P1-T01 (serde, proptest)
+and P1-T02 (stale-sensor fallback, DEC-011).

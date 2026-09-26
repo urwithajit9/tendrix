@@ -1,0 +1,63 @@
+# Phase 4 — Tendrix app, Console and Home Assistant
+
+**Goal:** a person can set up and run a Tendrix site entirely from the app;
+the Console covers history and administration.
+
+**Duration:** ~9 weeks (weeks 8–16). **Milestone:** M4.
+All app work runs against devsim + local Canopy until real devices exist.
+
+**Exit criteria**
+- [ ] Flows F1 (Garden setup) and F5 (Sprout setup) complete against devsim; 3 test users finish F1 in ≤ 30 min without help
+- [ ] All `M` APP requirements implemented and tested
+- [ ] Lockout flow (F4) tested end-to-end with a devsim leak
+
+---
+
+### P4-T01 — `seed-flutter` and `seed-wasm` bindings ⬜
+- **Spec:** 08 §8.1–8.2 · **Depends on:** P1-T01, P1-T05 · **Size:** L · 🤖
+- **Do:** `flutter_rust_bridge` crate exposing zone validation, rule preview (run `decide_watering` over a history slice), Genome decode; `wasm-bindgen` crate with the same API.
+- **Done when:** [ ] identical results from Rust, Dart and JS for a shared fixture set
+
+### P4-T02 — App skeleton and auth ⬜
+- **Spec:** APP-001, PRD-026 · **Depends on:** P3-T03 · **Size:** M · 🤖
+- **Do:** Flutter project `apps/mobile`, Riverpod, go_router, API client generated from OpenAPI, secure token storage, ARB strings.
+- **Done when:** [ ] register/login/logout against local Canopy; [ ] widget tests
+
+### P4-T03 — Provisioning flow ⬜
+- **Spec:** APP-002…004, PRO-050…052 · **Depends on:** P2-T14, P4-T02 · **Size:** L · 🤖 + 👤 device test
+- **Done when:** [ ] 👤 provisions a real dev-board Stem and a Pi hub; [ ] error states (wrong Wi-Fi password, expired claim) handled
+
+### P4-T04 — Home and zone detail ⬜
+- **Spec:** APP-006, APP-007, APP-021, APP-024 · **Depends on:** P4-T02 · **Size:** L · 🤖
+- **Done when:** [ ] charts with target band; [ ] Water now shows the real Heartwood result, including rejections in plain language
+
+### P4-T05 — Zone wizard ⬜
+- **Spec:** APP-005 · **Depends on:** P4-T04 · **Size:** L · 🤖
+- **Done when:** [ ] Almanac search; [ ] 30 s test run with flow check (uses `trowel flow-test` logic via API)
+
+### P4-T06 — Alerts inbox, Ask approvals, lockout screen ⬜
+- **Spec:** APP-008, APP-009, APP-022, SAF-021 · **Depends on:** P4-T04, P3-T10 · **Size:** L · 🤖
+- **Done when:** [ ] lockout cannot be cleared until every checklist item is ticked; [ ] push opens the right screen
+
+### P4-T07 — Devices, settings, tank, members ⬜
+- **Spec:** APP-010…012, PRD-022 · **Depends on:** P4-T04 · **Size:** L · 🤖
+
+### P4-T08 — Local-first connectivity ⬜
+- **Spec:** APP-020, HUB-060…063 · **Depends on:** P1-T12, P4-T04 · **Size:** M · 🤖
+- **Done when:** [ ] with the internet cut, the app on the home network still controls the hub
+
+### P4-T09 — Accessibility and polish ⬜
+- **Spec:** APP-023, APP-024 · **Depends on:** P4-T04…T07 · **Size:** M · 🤖
+- **Done when:** [ ] screen-reader pass on both platforms; [ ] 200 % text scaling without clipping
+
+### P4-T10 — Tendrix Console ⬜
+- **Spec:** APP-040…044 · **Depends on:** P3-T06, P4-T01 · **Size:** XL · 🤖
+- **Done when:** [ ] overview, history explorer with CSV export, members; [ ] Playwright tests
+
+### P4-T11 — Home Assistant integration ⬜
+- **Spec:** APP-060…062, PRD-023 · **Depends on:** P1-T12 · **Size:** M · 🤖
+- **Done when:** [ ] entities appear in a test HA instance (`pytest-homeassistant-custom-component`); [ ] HACS-ready repo layout
+
+### P4-T12 — Usability test 👤 ⬜
+- **Depends on:** P4-T03…T07 · **Size:** M · 👤 3–5 people
+- **Done when:** [ ] findings logged; top issues fixed

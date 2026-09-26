@@ -1,0 +1,145 @@
+# Phase 1 — Grove Hub services
+
+**Goal:** all hub services run as separate processes over a local MQTT broker,
+driven by simulated devices, with the safety core in charge.
+
+**Duration:** ~6 weeks (weeks 1–6). **Milestone:** M1.
+
+**Exit criteria**
+- [ ] `make e2e` starts Vein, Heartwood, Cambium, Rings, hub-api and devsim, and passes:
+      normal watering cycle, leak shut-off < 2 s, stuck valve lockout, hub restart mid-run
+- [ ] Every service restarts cleanly (kill -9 at random during e2e) without breaking any SAF requirement
+- [ ] Runs on a Raspberry Pi 5 within NFR-001 (memory/CPU) and NFR-002 (boot)
+- [ ] `docs/plan/traceability.md` updated for SAF-001, 010, 026, 031
+
+---
+
+### P1-T01 — Add serde and proptest; port invariant tests ⬜
+- **Spec:** 10 §10.1 · **Depends on:** — · **Size:** M · 🤖
+- **Do:**
+  - Add `serde` (derive) behind a `serde` feature to `seed` (all public types) and `heartwood` (`Config`, persisted state).
+  - Add `proptest` as a dev-dependency; rewrite `invariants_hold_under_random_events` as a proptest strategy (keep the in-house PRNG test as a fast smoke test).
+  - Add `cargo-deny` config (`deny.toml`): licences allowlist (MIT, Apache-2.0, BSD, ISC, Unicode, Zlib), advisories.
+- **Done when:**
+  - [ ] Proptest finds and shrinks a deliberately injected bug (verify locally, then revert)
+  - [ ] `cargo deny check` passes in CI
+
+### P1-T02 — Stale-sensor fallback (DEC-011) ⬜
+- **Spec:** PRD-010, HUB-024, SAF-031 · **Depends on:** — · **Size:** M · 🤖
+- **Do:**
+  - In `seed::decide`, when the reading is stale **and** mode is Auto: water `pulse_s` at most once per watering window, only if `watered_on(day) < max_daily_s / 2`; return `Decision::Water { fallback: true, .. }` plus the `SensorStale` alert.
+  - No fallback in Watch/Ask, or when no reading was ever received (`NoReading`).
+  - Cambium: include `fallback` in `TickOutput.decisions`; notification text "watering on a safe schedule until the sensor is back".
+  - Terrarium: new scenario `sensor-outage-heatwave` (basil sensor offline 72 h during days 5–8).
+- **Done when:**
+  - [ ] Unit tests: fallback once per window; cap at 50 %; not in Watch/Ask; not without any past reading
+  - [ ] Terrarium scenario: basil 0 h dry stress; fallback water ≤ 50 % of budget per day
+  - [ ] All existing tests still pass
+
+### P1-T03 — Heartwood additions for the service ⬜
+- **Spec:** HUB-007, HUB-009, HUB-012, SAF-010, SAF-026 · **Depends on:** P1-T01 · **Size:** L · 🤖
+- **Do:**
+  - `Alarm::StemUnreachable { valve }`, `Alarm::StateLost`, `RejectReason::LeakSensingOffline`.
+  - `Event::GuardOnline { sensor, online }`; track Guards; reject opens when all are offline.
+  - `Heartwood::snapshot() -> SafetySnapshot` and `Heartwood::restore(cfg, snapshot)`: lockout, faults, per-valve daily usage, supply state. No valve is ever restored as open.
+  - `Heartwood::start_locked(cfg, Alarm::StateLost)` for corrupt state.
+  - Extend invariant tests: random snapshot/restore mid-sequence must preserve lockout and budgets.
+- **Done when:**
+  - [ ] Invariants hold with restarts injected
+  - [ ] Unit tests for each new variant
+
+### P1-T04 — `no_std + alloc` core ⬜
+- **Spec:** DEC-012, FW-060, FW-063 · **Depends on:** P1-T01 · **Size:** M · 🤖
+- **Do:**
+  - `#![cfg_attr(not(feature = "std"), no_std)]` in seed, heartwood, cambium; `extern crate alloc`; `std` feature on by default.
+  - Replace `std::collections` with `alloc::collections`, `String`/`Vec` from alloc; `format!` via `alloc::format!`.
+  - Floats: avoid `f32` methods missing in core (`abs` is fine; check `max`, `clamp`) or use `libm`.
+  - CI job: `cargo build -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features --target riscv32imac-unknown-none-elf`.
+- **Done when:**
+  - [ ] no_std build passes in CI for the RISC-V target
+  - [ ] Size report (`cargo bloat` or `size`) recorded in DEVELOPMENT.md
+
+### P1-T05 — Genome codegen ⬜
+- **Spec:** PRO-001…006 · **Depends on:** — · **Size:** L · 🤖
+- **Do:**
+  - Extend `genome/tendrix/v1/hub.proto` with PRO-006 messages; add `buf.yaml`, run `buf lint`.
+  - `crates/genome`: `prost-build` (use `protoc-bin-vendored`) → `tendrix_genome::v1`.
+  - `From`/`TryFrom` conversions between Genome types and `seed` domain types (seed stays proto-free).
+  - Round-trip tests for every conversion.
+- **Done when:**
+  - [ ] Every `seed::msg` type round-trips through Genome losslessly (property test)
+  - [ ] `buf lint` passes; `buf breaking` wired in CI against `main`
+
+### P1-T06 — `hub-common` ⬜
+- **Spec:** 02 §2.5, HUB paths · **Depends on:** P1-T05 · **Size:** M · 🤖
+- **Do:** config loading (`serde` + `toml`, with validation errors that name the field), MQTT client wrapper over `rumqttc` (typed publish/subscribe of Genome messages, reconnect with backoff), `tracing` setup (journald + stdout), `sd_notify` ready/watchdog, graceful shutdown on SIGTERM, a `Clock` trait (real and fake).
+- **Done when:**
+  - [ ] Unit tests for config validation and topic building
+  - [ ] Integration test: two clients exchange a Genome message through an embedded broker
+
+### P1-T07 — Vein (broker) ⬜
+- **Spec:** HUB-030…032, PRO-030…033 · **Depends on:** P1-T06 · **Size:** L · 🤖
+- **Do:** `rumqttd` embedded; localhost listener with token auth for services; TLS listener with client certs for devices; ACL enforcement per PRO-030…033 (implement as an auth/ACL hook; if `rumqttd` can't enforce per-topic ACLs, fall back to Mosquitto + `acl_file` per DEC-008 and document).
+- **Done when:**
+  - [ ] Tests: Cambium's client cannot publish to `dev/x/cmd`; a device cannot publish to another device's topics; anonymous rejected
+  - [ ] Load test: 200 clients, 50 msg/s for 10 min, reconnect storm; no QoS 1 loss
+
+### P1-T08 — `heartwood-svc` ⬜
+- **Spec:** HUB-002…013 · **Depends on:** P1-T03, P1-T06, P1-T07 · **Size:** XL · 🤖
+- **Do:** event loop (MQTT → `Event`s, 1 s tick), publish `Action`s then drive Stems with leases (open → lease 90 s, renew every 30 s), ACK tracking with retries → `StemUnreachable`, supply mapping, snapshot persistence (write temp + fsync + rename on every change), restore on start, SIGHUP reload rules, `hub/safety/state` retained publish, buzzer/LED via a `LocalAlarm` trait (no-op on laptops).
+- **Done when:**
+  - [ ] Integration tests with a fake Stem: lease renewals, missed ACKs, restart mid-run (no valve open after restart; budgets preserved)
+  - [ ] Corrupt state file ⇒ starts locked out with `StateLost`
+
+### P1-T09 — `cambium-svc` ⬜
+- **Spec:** HUB-020…027 · **Depends on:** P1-T02, P1-T06 · **Size:** L · 🤖
+- **Do:** 60 s tick + tick on new soil reading; `cambium.db` (SQLite via `sqlx`) for zones/state/approvals; `hub/cambium/cmd` handling (config, mode, approve, water now, hold/resume, away); quiet hours with summary; weather staleness (6 h); retained `hub/zone/<id>/state`; heartbeat every 10 s.
+- **Done when:**
+  - [ ] Integration tests for each `CambiumCommand`
+  - [ ] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
+
+### P1-T10 — `devsim`: simulated devices for the real hub ⬜
+- **Spec:** 10 §10.1 · **Depends on:** P1-T06 · **Size:** L · 🤖
+- **Do:** binary that runs a Terrarium `World` in (optionally accelerated) real time and speaks MQTT like real devices: Root/Leaf/Guard telemetry, a fake Stem that honours leases, ACKs and flow, tank level. Fault injection via a small HTTP control API (`POST /faults/leak`, `/faults/stuck-valve`, `/faults/stem-offline`). Time acceleration ×60 for tests.
+- **Done when:**
+  - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 %
+  - [ ] Each fault endpoint triggers the expected alarm end-to-end
+
+### P1-T11 — Rings (history) ⬜
+- **Spec:** HUB-040…044 · **Depends on:** P1-T06 · **Size:** L · 🤖
+- **Do:** subscribe and store; hourly aggregation job; retention job; query functions used by hub-api; upload cursors for Pollen.
+- **Done when:**
+  - [ ] 1 simulated year for 20 zones at 10-min readings: DB < 2 GB, hourly query < 100 ms
+
+### P1-T12 — hub-api (local REST) ⬜
+- **Spec:** HUB-060…063 · **Depends on:** P1-T09, P1-T11 · **Size:** L · 🤖
+- **Do:** `axum` over HTTPS (self-signed cert generated at first boot), mDNS advertisement, bearer tokens (pairing token table), endpoints mirroring 07 §7.4 under `/local/v1`, OpenAPI via `utoipa`.
+- **Done when:**
+  - [ ] Contract tests shared with Canopy's API (same JSON shapes)
+  - [ ] Water-now via API opens the fake Stem's valve within 1 s in e2e
+
+### P1-T13 — Trowel CLI (hub-side basics) ⬜
+- **Spec:** HUB-070…073 · **Depends on:** P1-T08, P1-T12 · **Size:** M · 🤖
+- **Do:** `status`, `pair`, `flow-test <zone>` (writes `expected_lpm`), `logs`, `bundle` (redacted).
+- **Done when:**
+  - [ ] `flow-test` against devsim sets expected flow within ±5 %
+  - [ ] `bundle` output contains no secrets (test with planted secrets)
+
+### P1-T14 — New Terrarium scenarios ⬜
+- **Spec:** 10 §10.2 · **Depends on:** P1-T02, P1-T03 · **Size:** M · 🤖
+- **Do:** `hub-restart`, `stem-unreachable`, `forecast-wrong` (library-level, using snapshot/restore and a lease model in `World`).
+- **Done when:**
+  - [ ] All three scenarios have regression tests in `crates/terrarium/tests`
+
+### P1-T15 — End-to-end harness and packaging ⬜
+- **Spec:** 02 §2.5, SEC-006 · **Depends on:** P1-T07…T12 · **Size:** L · 🤖
+- **Do:** `Makefile` targets `dev`, `e2e`; e2e test in Rust or Python driving devsim faults and asserting on `hub/action`; systemd units with sandboxing; `.deb` packaging (`cargo-deb`) for Raspberry Pi OS (aarch64); cross-compilation in CI (`cross` or `cargo zigbuild`).
+- **Done when:**
+  - [ ] `make e2e` green in CI
+  - [ ] Chaos test: random `kill -9` of services during e2e; no SAF violation
+
+### P1-T16 — Run on a Raspberry Pi 5 and measure 👤 ⬜
+- **Spec:** NFR-001, NFR-002 · **Depends on:** P1-T15 · **Size:** S · 👤 needs a Pi 5
+- **Do:** install the `.deb`s, run devsim on a laptop pointing at the Pi, measure RAM/CPU over 24 h and cold boot time.
+- **Done when:**
+  - [ ] Numbers recorded in `docs/DEVELOPMENT.md`; within NFR limits or an issue opened

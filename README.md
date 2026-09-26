@@ -62,4 +62,13 @@ for a real garden.
   indexing warned outside tests. CI runs fmt, clippy `-D warnings`, tests and
   all Terrarium scenarios.
 
-See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for findings so far and next steps.
+## Documentation
+
+| Where | What |
+|---|---|
+| [`docs/spec/`](docs/spec/README.md) | Technical specification (requirement IDs) |
+| [`docs/plan/`](docs/plan/README.md) | Development phases and tasks |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Decision log |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Findings so far |
+| [`docs/background/`](docs/background/README.md) | Proposal, feasibility, stack decision, naming |
+| [`CLAUDE.md`](CLAUDE.md) | How to continue development (people and Claude) |
