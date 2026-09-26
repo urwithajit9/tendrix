@@ -57,6 +57,33 @@ choices:
     mid-run or a Stem dropping off the network leaves an output on for at
     most the 90 s lease (plus one 60 s simulation step).
 
+12. **A `&'static str` cannot be deserialized.** (P1-T01.) `PlantProfile` stored
+    its `key` and `name` as `&'static str`, which is free for the 11 built-in
+    profiles but makes the type impossible to read back from JSON — and PRD-016
+    plus spec 07 §7.3 both require user-edited profiles stored per site. Now
+    `Cow<'static, str>`: the built-in table still borrows in a `const`, and a
+    profile from the database owns its strings. Worth remembering for any other
+    type that looks like a compile-time constant but is also a data record.
+13. **Typed ids need `#[serde(transparent)]` to survive as map keys.** (P1-T01.)
+    `Config.expected_lpm` is a `BTreeMap<ValveId, f32>`, and JSON object keys are
+    strings. With the default newtype representation the map does not round-trip;
+    `transparent` makes `ValveId` serialize as a bare number and the map works.
+    This matters more than it looks: SAF-025 scales every flow threshold from
+    that map, so losing the keys would quietly disable stuck-valve and no-flow
+    detection instead of failing loudly.
+14. **A cfg-gated test file reports success when its feature is off.** (P1-T01.)
+    `#![cfg(feature = "serde")]` at the top of a test file compiles to an empty
+    test binary when the feature is absent — `cargo test` prints "0 passed" and
+    exits 0. The round-trip tests were invisible until CI gained an explicit
+    `--all-features` job. Any test behind a non-default feature needs a job that
+    turns the feature on, or it proves nothing (DEC-022).
+15. **Proptest cannot shrink a collection below its minimum length.** (P1-T01.)
+    The first strategy generated `50..400` steps, so the deliberately injected
+    bug (an off-by-one in the `max_concurrent` check) was reported with the three
+    relevant opens followed by 47 irrelevant `Tick`s. Lowering the minimum to 1
+    shrank the same failure to exactly three `Open` operations. Breadth is the
+    PRNG sweep's job; the property test's job is the smallest reproduction.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -65,7 +92,22 @@ choices:
 * One global "person" model: routine check every 3 days at 18:00, alert
   response in 4 h (leaks) and 12 h (tank).
 
+## Phase 1 — supply chain and contracts
+
+### P1-T01 (done)
+
+Discharged the crates.io half of DEC-007. `serde` is an optional, non-default
+feature on the three core crates and works under `--no-default-features`
+(`no_std + alloc`), so the firmware is unaffected. `proptest` joins the in-house
+PRNG sweep rather than replacing it: the sweep covers 600,000 events per run and
+is far cheaper per event, while proptest shrinks a failure to something a person
+can read. Both now drive the same `run_script` checker, so a guarantee added to
+one is checked by both. `deny.toml` gates licences, advisories, banned crates and
+sources (SEC-007).
+
+Findings 12–15 above all came out of this task, and three of the four were only
+visible because the tests were written first (DEC-022).
+
 ## Next steps
 
-See [`docs/plan/`](plan/README.md). Phase 1 starts with P1-T01 (serde, proptest)
-and P1-T02 (stale-sensor fallback, DEC-011).
+See [`docs/plan/`](plan/README.md).

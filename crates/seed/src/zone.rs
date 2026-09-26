@@ -10,6 +10,7 @@ use crate::time::{Secs, Ts, HOUR, MINUTE};
 
 /// How much control the user hands to Tendrix for a zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Mode {
     /// Monitor only: notify when the zone needs water.
     Watch,
@@ -23,6 +24,7 @@ pub enum Mode {
 /// `start_hour..end_hour`, end exclusive. Windows may wrap past midnight
 /// (e.g. 22..4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WateringWindow {
     pub start_hour: u8,
     pub end_hour: u8,
@@ -49,6 +51,7 @@ impl WateringWindow {
 
 /// User-facing configuration of one zone.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ZoneConfig {
     pub id: ZoneId,
     pub name: String,
@@ -124,6 +127,7 @@ impl ZoneConfig {
 
 /// The latest soil moisture reading for a zone.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MoistureReading {
     /// Volumetric water content, %.
     pub pct: f32,
@@ -132,6 +136,7 @@ pub struct MoistureReading {
 
 /// What Tendrix remembers about a zone between decisions.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ZoneState {
     pub moisture: Option<MoistureReading>,
     /// A valve for this zone is currently open.

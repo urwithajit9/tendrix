@@ -5,13 +5,27 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Consumed by git tag (DEC-021), never pushed to a registry.
+publish = false
 
 [dependencies]
 tendrix-seed = { path = "../seed", default-features = false }
+serde = { version = "1.0", default-features = false, features = [
+  "derive",
+  "alloc",
+], optional = true }
+
+[dev-dependencies]
+# Property-based testing for the safety invariants: proptest shrinks a failing
+# event sequence to a minimal reproduction, which the in-house PRNG cannot do.
+proptest = "1.5"
+serde_json = "1.0"
 
 [features]
 default = ["std"]
-std = ["tendrix-seed/std"]
+std = ["tendrix-seed/std", "serde?/std"]
+# Serialization of Config and the persisted SafetySnapshot (HUB-012, SAF-010).
+serde = ["dep:serde", "tendrix-seed/serde"]
 
 [lints]
 workspace = true

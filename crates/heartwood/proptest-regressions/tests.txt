@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 032a33419e2b41288f470aac7a070496211e6813a3e8bb5526c03a55bd040781 # shrinks to cfg_ix = 0, script = [Step { advance_s: 0, restart_after: None, op: Open { valve: 2, duration_s: 34 } }, Step { advance_s: 0, restart_after: None, op: Open { valve: 0, duration_s: 24 } }, Step { advance_s: 0, restart_after: None, op: Open { valve: 1, duration_s: 1 } }]

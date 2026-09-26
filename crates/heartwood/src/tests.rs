@@ -827,56 +827,168 @@ struct Model {
     unreachable: BTreeSet<ValveId>,
 }
 
-fn random_event(rng: &mut Rng, valves: &[ValveId], any_open: bool) -> Event {
-    let v = valves[rng.below(valves.len() as u64) as usize];
-    match rng.below(100) {
-        0..=18 => Event::Tick,
-        19..=24 => Event::GuardHeartbeat {
-            sensor: SensorId(50 + rng.below(2) as u16),
-        },
-        25..=46 => open(v, rng.below(40 * MINUTE)),
-        47..=50 => Event::Command(Command::CloseValve { valve: v }),
-        51 => Event::Command(Command::CloseAll),
-        52..=57 => Event::Command(Command::ResetLockout),
-        58..=74 => Event::EngineHeartbeat,
-        75 => Event::Leak {
-            sensor: SensorId(rng.below(2) as u16),
-            wet: true,
-        },
-        76..=81 => Event::Leak {
-            sensor: SensorId(rng.below(2) as u16),
-            wet: false,
-        },
-        82..=88 => {
-            // Mostly realistic flow (water only when a valve is open), with
-            // occasional faults: stuck valves (flow while closed) and dry lines.
-            let fault = rng.below(100) < 8;
-            let lpm = match (any_open, fault) {
-                (true, false) | (false, true) => [2.0, 3.5, 5.0][rng.below(3) as usize],
-                (false, false) => [0.0, 0.05][rng.below(2) as usize],
-                (true, true) => 0.0,
-            };
-            Event::Flow { lpm }
-        }
-        89..=91 => Event::TankLevel {
-            pct: (rng.below(100) as f32).max(5.0),
-        },
-        92..=96 => Event::AirTemp {
-            // Mostly mild, sometimes freezing.
-            c: if rng.below(10) == 0 {
-                rng.below(8) as f32 - 5.0
-            } else {
-                5.0 + rng.below(25) as f32
+/// One thing that can happen to Heartwood, described independently of the
+/// state it happens in, so a sequence of them can be replayed and shrunk.
+///
+/// Flow readings are the exception: what counts as a plausible reading depends
+/// on whether a valve is open, so the intent is recorded here and resolved
+/// against the live state in [`Op::to_event`].
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    Tick,
+    EngineHeartbeat,
+    GuardHeartbeat {
+        guard: u8,
+    },
+    Open {
+        valve: u8,
+        duration_s: Secs,
+    },
+    Close {
+        valve: u8,
+    },
+    CloseAll,
+    ResetLockout,
+    Leak {
+        sensor: u8,
+        wet: bool,
+    },
+    /// `fault` inverts the plausible reading: flow while everything is closed
+    /// (stuck valve, burst line) or no flow while a valve is open (dry line).
+    Flow {
+        fault: bool,
+        pick: u8,
+    },
+    TankLevel {
+        pct: f32,
+    },
+    AirTemp {
+        c: f32,
+    },
+    ValveLink {
+        valve: u8,
+        reachable: bool,
+    },
+}
+
+impl Op {
+    fn to_event(self, cfg: &Config, any_open: bool) -> Event {
+        let valve = |i: u8| cfg.valves[usize::from(i) % cfg.valves.len()];
+        match self {
+            Op::Tick => Event::Tick,
+            Op::EngineHeartbeat => Event::EngineHeartbeat,
+            Op::GuardHeartbeat { guard } => Event::GuardHeartbeat {
+                sensor: SensorId(50 + u16::from(guard % 2)),
             },
-        },
-        97..=98 => Event::GuardHeartbeat {
-            sensor: SensorId(50 + rng.below(2) as u16),
-        },
-        _ => Event::ValveLink {
-            valve: v,
-            reachable: rng.below(3) > 0,
-        },
+            Op::Open {
+                valve: v,
+                duration_s,
+            } => open(valve(v), duration_s),
+            Op::Close { valve: v } => Event::Command(Command::CloseValve { valve: valve(v) }),
+            Op::CloseAll => Event::Command(Command::CloseAll),
+            Op::ResetLockout => Event::Command(Command::ResetLockout),
+            Op::Leak { sensor, wet } => Event::Leak {
+                sensor: SensorId(u16::from(sensor % 2)),
+                wet,
+            },
+            Op::Flow { fault, pick } => {
+                let lpm = match (any_open, fault) {
+                    (true, false) | (false, true) => [2.0, 3.5, 5.0][usize::from(pick) % 3],
+                    (false, false) => [0.0, 0.05][usize::from(pick) % 2],
+                    (true, true) => 0.0,
+                };
+                Event::Flow { lpm }
+            }
+            Op::TankLevel { pct } => Event::TankLevel { pct },
+            Op::AirTemp { c } => Event::AirTemp { c },
+            Op::ValveLink {
+                valve: v,
+                reachable,
+            } => Event::ValveLink {
+                valve: valve(v),
+                reachable,
+            },
+        }
     }
+}
+
+/// One step of a scripted run: advance the clock, optionally crash and restart
+/// from a snapshot, then apply an operation.
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    advance_s: Secs,
+    /// Crash before the operation and restore from a snapshot after this delay.
+    restart_after: Option<Secs>,
+    op: Op,
+}
+
+/// Builds a script with the in-house PRNG: fast, wide, and cheap enough to run
+/// on every push. It cannot shrink a failure, which is what proptest adds.
+fn random_script(rng: &mut Rng, valves: usize, steps: usize) -> Vec<Step> {
+    (0..steps)
+        .map(|_| {
+            // Mostly short gaps (sensors report every few minutes), sometimes long ones.
+            let advance_s = if rng.below(10) == 0 {
+                rng.below(60 * MINUTE)
+            } else {
+                rng.below(3 * MINUTE)
+            };
+            let restart_after = if rng.below(100) == 0 {
+                Some(rng.below(5 * MINUTE))
+            } else {
+                None
+            };
+            let v = rng.below(valves as u64) as u8;
+            let op = match rng.below(100) {
+                0..=18 => Op::Tick,
+                19..=24 => Op::GuardHeartbeat {
+                    guard: rng.below(2) as u8,
+                },
+                25..=46 => Op::Open {
+                    valve: v,
+                    duration_s: rng.below(40 * MINUTE),
+                },
+                47..=50 => Op::Close { valve: v },
+                51 => Op::CloseAll,
+                52..=57 => Op::ResetLockout,
+                58..=74 => Op::EngineHeartbeat,
+                75 => Op::Leak {
+                    sensor: rng.below(2) as u8,
+                    wet: true,
+                },
+                76..=81 => Op::Leak {
+                    sensor: rng.below(2) as u8,
+                    wet: false,
+                },
+                82..=88 => Op::Flow {
+                    fault: rng.below(100) < 8,
+                    pick: rng.below(3) as u8,
+                },
+                89..=91 => Op::TankLevel {
+                    pct: (rng.below(100) as f32).max(5.0),
+                },
+                92..=96 => Op::AirTemp {
+                    c: if rng.below(10) == 0 {
+                        rng.below(8) as f32 - 5.0
+                    } else {
+                        5.0 + rng.below(25) as f32
+                    },
+                },
+                97..=98 => Op::GuardHeartbeat {
+                    guard: rng.below(2) as u8,
+                },
+                _ => Op::ValveLink {
+                    valve: v,
+                    reachable: rng.below(3) > 0,
+                },
+            };
+            Step {
+                advance_s,
+                restart_after,
+                op,
+            }
+        })
+        .collect()
 }
 
 #[derive(Default, Debug)]
@@ -887,27 +999,24 @@ struct Coverage {
     restarts: u32,
 }
 
-fn check_invariants(cfg: &Config, seed: u64, steps: usize) -> Coverage {
-    let mut rng = Rng(seed);
+/// Replays `script` against Heartwood and checks every guarantee after every
+/// event, using a model of the world rebuilt only from the actions Heartwood
+/// reports. Contains no randomness: the caller supplies the script, so a
+/// failing run is a value that can be printed, shrunk and replayed.
+fn run_script(cfg: &Config, script: &[Step], label: &str) -> Coverage {
     let mut h = Heartwood::new(cfg.clone());
     let mut m = Model::default();
     let mut now = Ts(0);
     let (mut opens, mut lockouts, mut closes, mut restarts) = (0u32, 0u32, 0u32, 0u32);
 
-    for step in 0..steps {
-        // Mostly short steps (sensors report every few minutes), sometimes long gaps.
-        now = now
-            + if rng.below(10) == 0 {
-                rng.below(60 * MINUTE)
-            } else {
-                rng.below(3 * MINUTE)
-            };
+    for (step, sc) in script.iter().enumerate() {
+        now = now + sc.advance_s;
         m.started_at.get_or_insert(now);
 
-        // Occasionally crash and restart Heartwood from its snapshot.
-        if rng.below(100) == 0 {
+        // Crash and restart Heartwood from its snapshot.
+        if let Some(delay) = sc.restart_after {
             let snap = h.snapshot(now);
-            let restart_at = now + rng.below(5 * MINUTE);
+            let restart_at = now + delay;
             let (restored, acts) = Heartwood::restore(cfg.clone(), &snap, restart_at);
             h = restored;
             now = restart_at;
@@ -915,7 +1024,7 @@ fn check_invariants(cfg: &Config, seed: u64, steps: usize) -> Coverage {
             m.guard_seen.clear();
             m.started_at = Some(now);
             m.unreachable.clear();
-            let ctx = format!("seed {seed} step {step} restart at {now}");
+            let ctx = format!("{label} step {step} restart at {now}");
             for a in acts {
                 match a {
                     Action::CloseValve {
@@ -946,7 +1055,7 @@ fn check_invariants(cfg: &Config, seed: u64, steps: usize) -> Coverage {
             );
         }
 
-        let ev = random_event(&mut rng, &cfg.valves, !m.open.is_empty());
+        let ev = sc.op.to_event(cfg, !m.open.is_empty());
         match ev {
             Event::GuardHeartbeat { sensor } | Event::Leak { sensor, .. } => {
                 m.guard_seen.insert(sensor, now);
@@ -971,7 +1080,7 @@ fn check_invariants(cfg: &Config, seed: u64, steps: usize) -> Coverage {
             Event::AirTemp { c } => m.air = Some((c, now)),
             _ => {}
         }
-        let ctx = format!("seed {seed} step {step} at {now} event {ev:?}");
+        let ctx = format!("{label} step {step} at {now} event {ev:?}");
         let day = now.local_day(cfg.utc_offset_s);
 
         for a in h.handle(now, ev) {
@@ -1091,11 +1200,6 @@ fn check_invariants(cfg: &Config, seed: u64, steps: usize) -> Coverage {
             );
         }
     }
-    // Each run must do real work; totals per config are checked by the caller.
-    assert!(
-        opens > 10 && restarts > 10,
-        "weak run: {opens} opens, {restarts} restarts"
-    );
     Coverage {
         opens,
         closes,
@@ -1132,12 +1236,22 @@ fn configs() -> Vec<Config> {
     vec![a, b, c]
 }
 
+/// The wide, fast sweep: 3 configurations x 40 seeds x 5,000 events = 600,000
+/// events per run. Kept as a smoke test because it is cheap and covers far more
+/// ground per second than proptest; the coverage floor below makes sure it keeps
+/// reaching the interesting paths rather than idling on ticks.
 #[test]
 fn invariants_hold_under_random_events() {
     for (i, cfg) in configs().iter().enumerate() {
         let mut total = Coverage::default();
         for seed in 1..=40u64 {
-            let c = check_invariants(cfg, seed * 7919 + i as u64, 5_000);
+            let mut rng = Rng(seed * 7919 + i as u64);
+            let script = random_script(&mut rng, cfg.valves.len(), 5_000);
+            let c = run_script(cfg, &script, &format!("config {i} seed {seed}"));
+            assert!(
+                c.opens > 10 && c.restarts > 10,
+                "weak run: config {i} seed {seed} gave {c:?}"
+            );
             total.opens += c.opens;
             total.closes += c.closes;
             total.lockouts += c.lockouts;
@@ -1151,5 +1265,76 @@ fn invariants_hold_under_random_events() {
                 && total.restarts > 1_000,
             "config {i}: weak coverage {total:?}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Property-based version (P1-T01)
+//
+// Same invariants, but proptest generates the event sequence and — when one
+// fails — shrinks it to a minimal reproduction and saves it to
+// `crates/heartwood/proptest-regressions/` so the failure is replayed forever.
+// ---------------------------------------------------------------------------
+
+use proptest::prelude::*;
+
+fn op_strategy(valves: u8) -> impl Strategy<Value = Op> {
+    // Weights mirror the PRNG distribution above, so the two generators explore
+    // the same shape of history.
+    prop_oneof![
+        19 => Just(Op::Tick),
+        17 => Just(Op::EngineHeartbeat),
+        8 => (0u8..2).prop_map(|guard| Op::GuardHeartbeat { guard }),
+        22 => (0..valves, 0u64..40 * MINUTE)
+            .prop_map(|(valve, duration_s)| Op::Open { valve, duration_s }),
+        4 => (0..valves).prop_map(|valve| Op::Close { valve }),
+        1 => Just(Op::CloseAll),
+        6 => Just(Op::ResetLockout),
+        1 => (0u8..2).prop_map(|sensor| Op::Leak { sensor, wet: true }),
+        6 => (0u8..2).prop_map(|sensor| Op::Leak { sensor, wet: false }),
+        7 => (any::<bool>(), 0u8..3).prop_map(|(fault, pick)| Op::Flow { fault, pick }),
+        3 => (5.0f32..100.0).prop_map(|pct| Op::TankLevel { pct }),
+        5 => prop_oneof![
+            1 => -5.0f32..3.0,
+            9 => 5.0f32..30.0,
+        ].prop_map(|c| Op::AirTemp { c }),
+        1 => (0..valves, any::<bool>())
+            .prop_map(|(valve, reachable)| Op::ValveLink { valve, reachable }),
+    ]
+}
+
+fn step_strategy(valves: u8) -> impl Strategy<Value = Step> {
+    (
+        prop_oneof![9 => 0u64..3 * MINUTE, 1 => 0u64..60 * MINUTE],
+        prop_oneof![97 => Just(None), 3 => (0u64..5 * MINUTE).prop_map(Some)],
+        op_strategy(valves),
+    )
+        .prop_map(|(advance_s, restart_after, op)| Step {
+            advance_s,
+            restart_after,
+            op,
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 64,
+        max_shrink_iters: 8192,
+        ..ProptestConfig::default()
+    })]
+
+    /// Every Heartwood guarantee holds for *any* sequence of events, against
+    /// any of the three site configurations.
+    #[test]
+    fn invariants_hold_for_any_event_sequence(
+        cfg_ix in 0usize..3,
+        // The lower bound is 1, not a comfortable minimum: proptest cannot shrink
+        // a vector below its minimum length, and a floor of 50 leaves dozens of
+        // irrelevant `Tick`s padding every reported failure. Breadth is the
+        // PRNG sweep's job; this test's job is a small reproduction.
+        script in prop::collection::vec(step_strategy(3), 1..400),
+    ) {
+        let cfg = &configs()[cfg_ix];
+        run_script(cfg, &script, &format!("proptest config {cfg_ix}"));
     }
 }

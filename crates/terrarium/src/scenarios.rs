@@ -80,7 +80,7 @@ fn zones_for(beds: &[Bed], pulse: Secs) -> Vec<ZoneConfig> {
         .enumerate()
         .map(|(i, b)| {
             let n = u16::try_from(i + 1).unwrap_or(u16::MAX);
-            let mut z = ZoneConfig::new(ZoneId(n), b.name, b.profile.key, ValveId(n));
+            let mut z = ZoneConfig::new(ZoneId(n), b.name, b.profile.key.as_ref(), ValveId(n));
             if b.outdoor {
                 z = z.outdoor();
             }

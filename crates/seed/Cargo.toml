@@ -5,12 +5,28 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Consumed by git tag (DEC-021), never pushed to a registry.
+publish = false
+
+[dependencies]
+# Optional: the core stays dependency-free unless a consumer asks for
+# serialization. `default-features = false` + `alloc` keeps it `no_std`-capable.
+serde = { version = "1.0", default-features = false, features = [
+  "derive",
+  "alloc",
+], optional = true }
+
+[dev-dependencies]
+serde_json = "1.0"
 
 [features]
 default = ["std"]
 # `std` only adds conveniences; the crate builds `no_std + alloc` without it
 # (Sprout Solo firmware, DEC-012).
-std = []
+std = ["serde?/std"]
+# Serialization of every public type. Needed by the hub services, Canopy and the
+# app bindings; not needed by the firmware, which uses Genome/micropb instead.
+serde = ["dep:serde"]
 
 [lints]
 workspace = true

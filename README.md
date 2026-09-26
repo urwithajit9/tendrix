@@ -28,7 +28,9 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 62 tests, incl. randomized safety invariants
+cargo test --workspace                      # 63 tests, incl. randomized safety invariants
+cargo test --workspace --all-features       # 75 tests (adds the serde round-trips)
+cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list
 cargo run --release -p tendrix-terrarium -- faults --out /tmp/t
@@ -60,11 +62,16 @@ for a real garden.
 * **Heartwood has the last word.** Nothing opens a valve except through
   Heartwood, and its guarantees are checked by randomized invariant tests
   over 600,000 events per run.
-* **No external crates in the core (yet).** serde/prost are added behind
-  features when Genome is frozen; proptest can replace the in-house PRNG.
+* **No external crates in the core by default.** `serde` is an optional feature
+  (off by default, `no_std`-compatible); `prost` arrives with Genome codegen.
+  `proptest` is a dev-dependency only: it shrinks failures to a minimal
+  reproduction, alongside the in-house PRNG sweep that covers far more ground.
+* **Tests before the feature** (DEC-022). Test cases come from the spec
+  requirement IDs; the implementation is written to satisfy them. A test is never
+  rewritten to match what the code turned out to do.
 * Strict lints: `unsafe` forbidden; `unwrap`, `expect`, `panic` and slice
-  indexing warned outside tests. CI runs fmt, clippy `-D warnings`, tests and
-  all Terrarium scenarios.
+  indexing warned outside tests. CI runs fmt, clippy `-D warnings`, tests (with
+  and without all features), `cargo deny` and all Terrarium scenarios.
 
 ## Documentation
 

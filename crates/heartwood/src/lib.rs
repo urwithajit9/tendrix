@@ -64,6 +64,7 @@ pub const AIR_TEMP_STALE_S: Secs = HOUR;
 
 /// How water reaches the zone valves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Supply {
     /// Mains water. `master_valve` is recommended: it lets Heartwood stop a
     /// stuck zone valve or a burst line.
@@ -75,6 +76,7 @@ pub enum Supply {
 /// Safety limits for one site. Values are *limits*, not targets: Cambium's
 /// per-zone settings must stay inside them.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Config {
     pub valves: Vec<ValveId>,
     pub supply: Supply,
@@ -209,6 +211,7 @@ impl ValveState {
 /// Heartwood's persistent safety state (guarantee 12). The hub service writes
 /// it to disk atomically after every change and restores it on start.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SafetySnapshot {
     pub taken_at: Ts,
     pub lockout: Option<Alarm>,
@@ -224,6 +227,7 @@ pub struct SafetySnapshot {
 
 /// Watering time already used by a valve on a local day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ValveUsage {
     pub valve: ValveId,
     pub day: i64,
@@ -232,6 +236,7 @@ pub struct ValveUsage {
 
 /// A valve that was open at snapshot time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct OpenRecord {
     pub valve: ValveId,
     pub since: Ts,

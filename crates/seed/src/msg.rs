@@ -9,6 +9,7 @@ use crate::time::{Secs, Ts};
 /// Who asked for a command. Heartwood treats all sources the same — safety
 /// limits apply to users too — but the source is kept for the audit log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CommandSource {
     Automation,
     User,
@@ -17,6 +18,7 @@ pub enum CommandSource {
 
 /// A request sent *to* Heartwood. Heartwood decides whether it happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Command {
     OpenValve {
         valve: ValveId,
@@ -35,6 +37,7 @@ pub enum Command {
 
 /// Why a valve was closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CloseReason {
     Completed,
     Requested,
@@ -54,6 +57,7 @@ pub enum CloseReason {
 
 /// Why Heartwood refused a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RejectReason {
     /// A safety lockout is active; the user must reset it.
     Lockout,
@@ -77,6 +81,7 @@ pub enum RejectReason {
 
 /// A safety condition that needs the user's attention.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Alarm {
     /// A leak sensor is wet. Everything is shut off and locked out.
     Leak { sensor: SensorId },
@@ -113,6 +118,7 @@ impl Alarm {
 /// What Heartwood actually did. Drivers apply these to hardware; Cambium uses
 /// them to keep its view of the garden in sync.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Action {
     /// Turn the water supply on (open the master valve and/or start the pump).
     /// Always emitted before the first zone valve opens.

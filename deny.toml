@@ -1,0 +1,75 @@
+# cargo-deny configuration (P1-T01, SEC-007).
+#
+#   cargo deny check
+#
+# Run in CI on every push. Tendrix ships software that controls water in
+# people's homes, so a dependency arriving without review is a real risk: this
+# file is the gate. Adding a licence or an exception here is a deliberate act —
+# say why in the commit message.
+
+[graph]
+# Check the targets Tendrix actually builds for: the hub and cloud (Linux,
+# x86_64 and aarch64) and the ESP32-C6 firmware (DEC-012).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "riscv32imac-unknown-none-elf",
+]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# No ignored advisories. If one has to be ignored, add the ID here with a
+# comment naming the task that removes it again.
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences only. Anything copyleft or unreviewed fails the build.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+# The list above is deliberately pre-approved rather than trimmed to whatever the
+# tree happens to contain today, so adding tokio, axum or prost does not also
+# require a licence review round. Don't warn about entries nothing uses yet.
+unused-allowed-license = "allow"
+
+# Tendrix's own crates are `license = "Proprietary"`, which is not an SPDX
+# identifier. They are never published to a registry (`publish = false`); other
+# repositories consume them by git tag (DEC-021), so skipping them here is
+# correct rather than a workaround.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# A dependency with no version requirement is a supply-chain hazard: it accepts
+# whatever the registry serves.
+wildcards = "deny"
+# ...except the workspace's own `path = "../seed"` style dependencies, which have
+# no version by design and resolve inside this repository.
+allow-wildcard-paths = true
+# Nothing is banned outright yet. Candidates if they ever appear in the tree:
+# an async runtime other than tokio/embassy, or a second TLS stack.
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# No git sources here: this repository *is* the source of the shared crates. The
+# firmware, app and console repositories consume them by tag (DEC-021), so their
+# own deny.toml needs:
+#   allow-git = ["https://github.com/urwithajit9/tendrix"]
+allow-git = []

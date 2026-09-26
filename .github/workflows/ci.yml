@@ -24,14 +24,35 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      # The serde round-trip tests are behind the `serde` feature. A cfg-gated
+      # test file compiles to *nothing* when its feature is off, so without this
+      # job they would silently report zero tests (P1-T01).
+      - name: Test with all features
+        run: cargo test --workspace --all-features
+      - name: Lint with all features
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Core builds without std (host)
         run: cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features -- -D warnings
+      - name: Core builds without std, with serde (host)
+        run: cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features --features serde -- -D warnings
       - name: Terrarium scenarios
         run: cargo run --release -p tendrix-terrarium -- --out terrarium-out
       - uses: actions/upload-artifact@v4
         with:
           name: terrarium-report
           path: terrarium-out/
+
+  deny:
+    # Supply-chain gate (SEC-007, P1-T01): licences, advisories, banned crates
+    # and dependency sources. Configuration is in deny.toml.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          # deny.toml checks the riscv32 target too, so all three are resolved.
+          arguments: --all-features
 
   no-std-riscv:
     # The core crates must build for the ESP32-C6 (Sprout Solo, DEC-012).

@@ -41,6 +41,7 @@ pub const FALLBACK_MIN_INTERVAL_S: Secs = 6 * crate::time::HOUR;
 
 /// Weather information relevant to watering.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WeatherOutlook {
     /// Forecast rain in the next 12 hours (mm).
     pub rain_next_12h_mm: f32,
@@ -50,6 +51,7 @@ pub struct WeatherOutlook {
 
 /// Why no watering happens right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum HoldReason {
     MoistEnough,
     WateringNow,
@@ -62,6 +64,7 @@ pub enum HoldReason {
 
 /// Something about the zone the user should know.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ZoneAlert {
     NoReading,
     SensorStale { last_seen: Ts },
@@ -71,6 +74,7 @@ pub enum ZoneAlert {
 
 /// The outcome of [`decide_watering`].
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Decision {
     Hold {
         reason: HoldReason,

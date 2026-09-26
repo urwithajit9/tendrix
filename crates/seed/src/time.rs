@@ -15,6 +15,7 @@ pub const DAY: Secs = 24 * HOUR;
 
 /// A point in time: seconds since the Unix epoch (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ts(pub u64);
 
 impl Ts {

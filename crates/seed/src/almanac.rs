@@ -7,17 +7,23 @@
 //! depend on the probe and the growing medium, so these are defaults that users
 //! (or automatic calibration, later) adjust per zone.
 
+use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Target conditions for one kind of plant.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PlantProfile {
     /// Stable machine key, e.g. `"basil"`.
-    pub key: &'static str,
+    ///
+    /// A [`Cow`] so the built-in table stays borrowed (no allocation on the
+    /// firmware) while a user-edited profile read back from the database or the
+    /// REST API can own its strings (PRD-016, spec 07 §7.3).
+    pub key: Cow<'static, str>,
     /// Display name, e.g. `"Basil"`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// Start watering when soil moisture falls below this (VWC %).
     pub moisture_low: f32,
     /// Upper end of the healthy range (VWC %). Above `moisture_high + 15`
@@ -72,7 +78,8 @@ impl PlantProfile {
 }
 
 /// The collection of plant profiles available to a site.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Almanac {
     profiles: Vec<PlantProfile>,
 }
@@ -114,8 +121,8 @@ macro_rules! profile {
     ($key:literal, $name:literal, moisture $lo:literal..$hi:literal,
      temp $tmin:literal..$tmax:literal, rh $hmin:literal..$hmax:literal) => {
         PlantProfile {
-            key: $key,
-            name: $name,
+            key: Cow::Borrowed($key),
+            name: Cow::Borrowed($name),
             moisture_low: $lo,
             moisture_high: $hi,
             temp_min_c: $tmin,
@@ -151,7 +158,7 @@ mod tests {
     #[test]
     fn builtin_profiles_are_valid_and_unique() {
         let a = Almanac::builtin();
-        let mut keys: Vec<_> = a.iter().map(|p| p.key).collect();
+        let mut keys: Vec<&str> = a.iter().map(|p| p.key.as_ref()).collect();
         for p in a.iter() {
             p.validate().unwrap();
         }

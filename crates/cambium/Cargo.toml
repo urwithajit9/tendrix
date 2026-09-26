@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# Consumed by git tag (DEC-021), never pushed to a registry.
+publish = false
 
 [dependencies]
 tendrix-seed = { path = "../seed", default-features = false }
@@ -12,6 +14,9 @@ tendrix-seed = { path = "../seed", default-features = false }
 [features]
 default = ["std"]
 std = ["tendrix-seed/std"]
+# Cambium's own types are not serialized yet (P1-T09); this only forwards the
+# feature so `--all-features` builds one consistent dependency graph.
+serde = ["tendrix-seed/serde"]
 
 [lints]
 workspace = true

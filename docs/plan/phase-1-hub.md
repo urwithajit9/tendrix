@@ -14,15 +14,30 @@ driven by simulated devices, with the safety core in charge.
 
 ---
 
-### P1-T01 — Add serde and proptest; port invariant tests ⬜
+### P1-T01 — Add serde and proptest; port invariant tests ✅
 - **Spec:** 10 §10.1 · **Depends on:** — · **Size:** M · 🤖
 - **Do:**
   - Add `serde` (derive) behind a `serde` feature to `seed` (all public types) and `heartwood` (`Config`, persisted state).
   - Add `proptest` as a dev-dependency; rewrite `invariants_hold_under_random_events` as a proptest strategy (keep the in-house PRNG test as a fast smoke test).
   - Add `cargo-deny` config (`deny.toml`): licences allowlist (MIT, Apache-2.0, BSD, ISC, Unicode, Zlib), advisories.
+- **Result:** first task done under DEC-022, so the 12 round-trip tests were
+  written and run before the derives existed. `serde` is an optional,
+  non-default feature on `seed`, `heartwood` and `cambium`, and works with
+  `--no-default-features` (`no_std + alloc`) as the firmware needs.
+  `PlantProfile.key`/`.name` changed from `&'static str` to
+  `Cow<'static, str>`: the built-in table stays borrowed in a `const`, but a
+  user-edited profile can now be read back from the database or the API
+  (PRD-016, spec 07 §7.3), which `&'static str` made impossible. The id types
+  are `#[serde(transparent)]`, which is what lets `Config.expected_lpm` keep its
+  `ValveId` map keys through JSON — SAF-025 scales every flow threshold from
+  that map. The invariant test split into a generator and a checker: `run_script`
+  holds the assertions and no randomness, while `random_script` (PRNG, 600,000
+  events) and a proptest strategy both feed it. Tests: 63 by default, 75 with
+  `--all-features`. CI gained `--all-features` test and clippy steps and a
+  `deny` job.
 - **Done when:**
-  - [ ] Proptest finds and shrinks a deliberately injected bug (verify locally, then revert)
-  - [ ] `cargo deny check` passes in CI
+  - [x] Proptest finds and shrinks a deliberately injected bug (verify locally, then revert)
+  - [x] `cargo deny check` passes in CI
 
 ### P1-T02 — Stale-sensor fallback (DEC-011) ✅
 - **Spec:** PRD-010, HUB-024, SAF-031 · **Depends on:** — · **Size:** M · 🤖

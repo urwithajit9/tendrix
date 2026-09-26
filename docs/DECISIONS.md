@@ -11,7 +11,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-004 | 2026-09-26 | Pure core: Seed, Heartwood and Cambium never read clocks or do I/O | Accepted |
 | DEC-005 | 2026-09-26 | Heartwood is the only path to actuators and runs as its own process | Accepted |
 | DEC-006 | 2026-09-26 | Cycle-and-soak watering to target, instead of flow-calibrated volumes | Accepted |
-| DEC-007 | 2026-09-26 | No external crates in the Sprint 0 core (sandbox limitation); add serde/proptest/prost in Phase 1 | Temporary |
+| DEC-007 | 2026-09-26 | No external crates in the Sprint 0 core (sandbox limitation); add serde/proptest/prost in Phase 1 | Partly discharged: serde + proptest + cargo-deny landed in P1-T01; prost waits for P1-T05 |
 | DEC-008 | 2026-09-26 | `rumqttd` embedded broker, with Eclipse Mosquitto as the fallback if ACL or load needs aren't met | Accepted |
 | DEC-009 | 2026-09-26 | Product name **Tendrix** (pending formal trademark search) | Accepted, pending search |
 | DEC-010 | 2026-09-26 | v1 tiers: **Sprout + Garden**; Terrace as a pilot only; Pro later | Accepted (owner) |
