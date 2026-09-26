@@ -143,4 +143,4 @@ CREATE TABLE upload_cursor (stream TEXT PRIMARY KEY, last_id INTEGER);
 | HUB-081 | Any control through Graft goes to `hub/cambium/cmd`, never directly to Heartwood or devices | M (when built) |
 
 Home Assistant support in v1 uses the local API from a Python custom
-integration (`integrations/home-assistant`, PRD-023), not Graft.
+integration (repository `tendrix-ha`, PRD-023), not Graft.

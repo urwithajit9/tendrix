@@ -14,11 +14,11 @@ then in real homes.
 ### P5-T01 — Build the Nursery rig 👤 ⬜
 - **Spec:** 10 §10.3 · **Depends on:** P2-T09, P2-T12 · **Size:** L · 👤
 - **Do:** assemble per 10 §10.3 on a tray with drainage; add USB-controlled relays for fault injection (bypass line, spill pump, power cut to hub and Stem).
-- **Done when:** [ ] rig photos + wiring diagram in `nursery/README.md`
+- **Done when:** [ ] rig photos + wiring diagram in `tendrix-lab/nursery/README.md`
 
 ### P5-T02 — HIL test suite ⬜
 - **Spec:** 10 §10.3 · **Depends on:** P5-T01 · **Size:** L · 🤖 (+ 👤 lab runner)
-- **Do:** `nursery/` Python package: `pytest` fixtures for the hub (MQTT), relays and a reference scale; tests for every row in 10 §10.3; nightly GitHub Actions job on a self-hosted runner attached to the rig.
+- **Do:** `nursery/` Python package in a new `tendrix-lab` repository (DEC-021): `pytest` fixtures for the hub (MQTT), relays and a reference scale; tests for every row in 10 §10.3; nightly GitHub Actions job on a self-hosted runner attached to the rig.
 - **Done when:** [ ] all HIL tests implemented and green
 
 ### P5-T03 — Almanac to 30+ profiles 👤🤖 ⬜

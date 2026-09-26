@@ -76,3 +76,10 @@ for a real garden.
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Findings so far |
 | [`docs/background/`](docs/background/README.md) | Proposal, feasibility, stack decision, naming |
 | [`CLAUDE.md`](CLAUDE.md) | How to continue development (people and Claude) |
+
+## Repositories
+
+This is the main repository (Rust + all docs). The others, split by
+toolchain (DEC-021): `tendrix-firmware` (ESP32-C6), `tendrix-app` (Flutter),
+`tendrix-console` (React), `tendrix-ha` (Home Assistant). They use the shared
+crates through the `core-vX.Y.Z` tags of this repository.

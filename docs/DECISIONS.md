@@ -24,6 +24,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-017 | 2026-09-26 | Close verification: master stays open ≤ 60 s after a normal close to confirm flow stops (detects stuck valves) | Accepted |
 | DEC-018 | 2026-09-26 | Flow alarm thresholds scale with each zone's expected flow; zones below the meter minimum skip flow checks | Accepted |
 | DEC-019 | 2026-09-26 | Commits and PRs carry no AI co-author or attribution lines; author is `urwithajit9 <urwithajit9@gmail.com>` | Accepted (owner) |
+| DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
 | DEC-020 | 2026-09-26 | Rain skip is bounded: wait for forecast rain only while moisture is ≤ 3 points below the low end (`RAIN_SKIP_MAX_DEFICIT`). Found in Terrarium `forecast-wrong` (79 h dry → 0.1 h) | Accepted |
 
 ## Interactive session record — 2026-09-26

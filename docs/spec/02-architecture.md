@@ -74,16 +74,32 @@ in both topologies (DEC-012). They must stay free of I/O, clocks and `std`-only 
 Heartwood persists its safety state (lockout, faults, daily usage) to disk
 atomically on every change and restores it on start (HUB-012).
 
-## 2.6 Repository map
+## 2.6 Repositories (DEC-021)
+
+Code is split **by language and toolchain**: each repository has one build
+system, one CI and one release cycle. All are private under `urwithajit9`.
+
+| Repository | Language / toolchain | Contents |
+|---|---|---|
+| **`tendrix`** (this one) | Rust (host, `std`) | Core crates, hub services, cloud services, simulator, Genome `.proto` contracts, infra, **all docs** (spec, plan, decisions) |
+| **`tendrix-firmware`** | Rust embedded (`no_std`, `riscv32imac-unknown-none-elf`, `esp-hal`) | fw-common, fw-root, fw-leaf, fw-guard, fw-stem (incl. Solo), fw-radio |
+| **`tendrix-app`** | Flutter / Dart (+ a thin Rust bridge crate) | Tendrix mobile app |
+| **`tendrix-console`** | TypeScript / React (+ a thin Rust → WASM crate) | Tendrix Console web app |
+| **`tendrix-ha`** | Python | Home Assistant custom integration (HACS requires its own repository) |
+
+Python tools for the lab (Nursery HIL tests, Herbarium ML) go into a
+`tendrix-lab` repository when that work starts (Phase 5 / Phase 7).
+
+### `tendrix` layout
 
 ```
 tendrix/
 ├── crates/
-│   ├── seed/          ✅  domain logic
-│   ├── heartwood/     ✅  safety state machine (library)
-│   ├── cambium/       ✅  rules engine (library)
+│   ├── seed/          ✅  domain logic (std + no_std)
+│   ├── heartwood/     ✅  safety state machine (library, std + no_std)
+│   ├── cambium/       ✅  rules engine (library, std + no_std)
 │   ├── terrarium/     ✅  simulator + regression tests
-│   ├── genome/        ⬜  generated protobuf types (prost / micropb)
+│   ├── genome/        ⬜  generated protobuf types (prost)
 │   ├── hub-common/    ⬜  config loading, MQTT client, logging, sd_notify
 │   ├── vein/          ⬜  broker binary
 │   ├── heartwood-svc/ ⬜  Heartwood process (wraps the library)
@@ -93,23 +109,31 @@ tendrix/
 │   ├── graft/         ⬜  bridges
 │   ├── hub-api/       ⬜  local REST API
 │   ├── trowel/        ⬜  installer/diagnostics CLI
+│   ├── devsim/        ⬜  simulated devices for the real hub
 │   ├── canopy-api/    ⬜  cloud REST API
 │   ├── canopy-ingest/ ⬜
-│   ├── canopy-workers/⬜
-│   ├── seed-wasm/     ⬜
-│   ├── seed-flutter/  ⬜
-│   └── seed-py/       ⬜
-├── firmware/          ⬜  separate workspace, target riscv32imac-unknown-none-elf
-│   ├── fw-common/  fw-root/  fw-leaf/  fw-stem/  fw-guard/
-├── genome/            🟡  .proto contracts (draft v1)
-├── apps/mobile/       ⬜  Flutter
-├── apps/console/      ⬜  React + TypeScript
-├── integrations/home-assistant/ ⬜
-├── nursery/           ⬜  Python HIL tests
-├── herbarium/         ⬜  ML (later)
-├── infra/             ⬜  Terraform, Yocto, systemd units
-└── docs/
+│   └── canopy-workers/⬜
+├── genome/            🟡  .proto contracts (draft v1) — source of truth for every repo
+├── infra/             ⬜  Docker Compose (Canopy), systemd units, image build
+└── docs/              ✅  spec, plan, decisions, background
 ```
+
+### How the repositories share code
+
+| What | Produced in | Consumed by | How |
+|---|---|---|---|
+| `tendrix-seed`, `tendrix-heartwood`, `tendrix-cambium` | `tendrix` | firmware, app bridge, console WASM | Cargo git dependency pinned to a tag: `tendrix-seed = { git = "https://github.com/urwithajit9/tendrix", tag = "core-v0.1.0", default-features = false }` |
+| Genome `.proto` files | `tendrix/genome/` | firmware (`micropb`), app (Dart), console (TS) | Code generated at build time from the same tag (`buf generate` with a git input, or a pinned copy updated by a script) |
+| REST API (OpenAPI) | `canopy-api`, `hub-api` | app, console, HA | Clients generated from the published `openapi.json` of a release |
+
+Rules:
+* Shared crates and `.proto` files change **only in `tendrix`**; other
+  repositories never copy and edit them.
+* Tags: `core-vX.Y.Z` marks a release of the shared crates and Genome.
+  Breaking changes bump the minor version while < 1.0.
+* Private git dependencies need git credentials for Cargo:
+  `CARGO_NET_GIT_FETCH_WITH_CLI=true` locally, and a read-only deploy key or
+  token in each repository's CI.
 
 Library crates stay separate from their service binaries (`heartwood` vs
 `heartwood-svc`) so the pure logic can be reused in firmware and simulations.

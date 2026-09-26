@@ -51,7 +51,7 @@ React + TypeScript (Vite), TanStack Query, a charting library (e.g. ECharts),
 
 ## 8.3 Home Assistant integration
 
-`integrations/home-assistant/tendrix` (Python custom integration, installed via HACS).
+Repository **`tendrix-ha`** (DEC-021): Python custom integration `custom_components/tendrix`, installed via HACS.
 
 | ID | Requirement | Pri |
 |---|---|---|

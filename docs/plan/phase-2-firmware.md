@@ -21,7 +21,7 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 
 ### P2-T01 — Firmware workspace and CI ⬜
 - **Spec:** 04 §4.1 · **Depends on:** — · **Size:** M · 🤖
-- **Do:** `firmware/` workspace (`riscv32imac-unknown-none-elf`), `esp-hal` + `embassy`, `probe-rs` runner config, `defmt` logging, one binary per device, CI build job (build only, no hardware).
+- **Do:** in repository `tendrix-firmware`: Cargo workspace (`riscv32imac-unknown-none-elf`), `esp-hal` + `embassy`, `probe-rs` runner config, `defmt` logging, one binary per device, CI build job (build only, no hardware); depend on `tendrix-seed`/`heartwood`/`cambium` via git tag `core-v0.1.0` with `default-features = false` (this also closes P1-T04's RISC-V check).
 - **Done when:** [ ] all firmware binaries build in CI; [ ] `cargo run` flashes a dev board (verified by 👤)
 
 ### P2-T02 — Spike: deep-sleep current 👤🤖 ⬜

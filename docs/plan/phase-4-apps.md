@@ -15,12 +15,12 @@ All app work runs against devsim + local Canopy until real devices exist.
 
 ### P4-T01 — `seed-flutter` and `seed-wasm` bindings ⬜
 - **Spec:** 08 §8.1–8.2 · **Depends on:** P1-T01, P1-T05 · **Size:** L · 🤖
-- **Do:** `flutter_rust_bridge` crate exposing zone validation, rule preview (run `decide_watering` over a history slice), Genome decode; `wasm-bindgen` crate with the same API.
+- **Do:** in `tendrix-app/rust/`: a `flutter_rust_bridge` crate exposing zone validation, rule preview (run `decide_watering` over a history slice), Genome decode; in `tendrix-console/wasm/`: a `wasm-bindgen` crate with the same API. Both depend on `tendrix-seed` via git tag (DEC-021).
 - **Done when:** [ ] identical results from Rust, Dart and JS for a shared fixture set
 
 ### P4-T02 — App skeleton and auth ⬜
 - **Spec:** APP-001, PRD-026 · **Depends on:** P3-T03 · **Size:** M · 🤖
-- **Do:** Flutter project `apps/mobile`, Riverpod, go_router, API client generated from OpenAPI, secure token storage, ARB strings.
+- **Do:** Flutter project in repository `tendrix-app`, Riverpod, go_router, API client generated from OpenAPI, secure token storage, ARB strings.
 - **Done when:** [ ] register/login/logout against local Canopy; [ ] widget tests
 
 ### P4-T03 — Provisioning flow ⬜
@@ -50,11 +50,11 @@ All app work runs against devsim + local Canopy until real devices exist.
 - **Spec:** APP-023, APP-024 · **Depends on:** P4-T04…T07 · **Size:** M · 🤖
 - **Done when:** [ ] screen-reader pass on both platforms; [ ] 200 % text scaling without clipping
 
-### P4-T10 — Tendrix Console ⬜
+### P4-T10 — Tendrix Console (repository `tendrix-console`) ⬜
 - **Spec:** APP-040…044 · **Depends on:** P3-T06, P4-T01 · **Size:** XL · 🤖
 - **Done when:** [ ] overview, history explorer with CSV export, members; [ ] Playwright tests
 
-### P4-T11 — Home Assistant integration ⬜
+### P4-T11 — Home Assistant integration (repository `tendrix-ha`) ⬜
 - **Spec:** APP-060…062, PRD-023 · **Depends on:** P1-T12 · **Size:** M · 🤖
 - **Done when:** [ ] entities appear in a test HA instance (`pytest-homeassistant-custom-component`); [ ] HACS-ready repo layout
 

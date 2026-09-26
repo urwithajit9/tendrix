@@ -95,7 +95,22 @@ devices, PCB design, VPS/domain/DNS, Firebase and Apple developer accounts,
 horticulture review of the Almanac, running the pilot. Prepare everything
 around these (scripts, checklists, test code) so the owner's part is short.
 
-## Repository map
+## Repositories (DEC-021)
 
-See `docs/spec/02-architecture.md` §2.6. ✅ exists today: `crates/{seed,heartwood,cambium,terrarium}`,
+| Repository | Language | What |
+|---|---|---|
+| `urwithajit9/tendrix` (this one) | Rust | Core crates, hub, cloud, simulator, Genome `.proto`, infra, **all docs** |
+| `urwithajit9/tendrix-firmware` | Embedded Rust | ESP32-C6 firmware (Phase 2) |
+| `urwithajit9/tendrix-app` | Flutter | Mobile app (Phase 4) |
+| `urwithajit9/tendrix-console` | React / TS | Web console (Phase 4) |
+| `urwithajit9/tendrix-ha` | Python | Home Assistant integration (Phase 4) |
+
+* The spec, plan and decisions live **only here**; other repositories link to them.
+* Shared crates (`seed`, `heartwood`, `cambium`) and Genome `.proto` files are
+  changed **only here** and released with a `core-vX.Y.Z` tag. Other
+  repositories depend on a tag; they never copy and edit shared code.
+* After changing shared crates or `.proto` files: bump the version, tag
+  `core-vX.Y.Z`, then update the tag in the dependent repositories.
+
+See `docs/spec/02-architecture.md` §2.6 for the layout of this repository. ✅ exists today: `crates/{seed,heartwood,cambium,terrarium}`,
 `genome/tendrix/v1/hub.proto` (draft), `docs/`, CI workflow.

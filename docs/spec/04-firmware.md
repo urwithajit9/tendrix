@@ -1,6 +1,6 @@
 # 04 — Firmware
 
-Firmware lives in `firmware/`, a separate Cargo workspace targeting
+Firmware lives in the **`tendrix-firmware`** repository (DEC-021), a Cargo workspace targeting
 `riscv32imac-unknown-none-elf` (ESP32-C6).
 
 ## 4.1 Stack
