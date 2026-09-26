@@ -12,7 +12,14 @@
 //! machine driven by the caller's clock, so the same code runs on the Grove Hub,
 //! in Terrarium simulations, and in tests.
 
-use std::collections::BTreeMap;
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use tendrix_seed::decide::{decide_watering, Decision, HoldReason, WeatherOutlook, ZoneAlert};
 use tendrix_seed::msg::{Action, Alarm, Command, CommandSource, RejectReason};
@@ -136,8 +143,8 @@ impl Cambium {
     /// Unknown plant profiles, duplicate zone ids or valves, and zero pulse
     /// lengths are rejected with a description of the problem.
     pub fn new(site: SiteConfig, almanac: Almanac, zones: Vec<ZoneConfig>) -> Result<Self, String> {
-        let mut seen_zones = std::collections::BTreeSet::new();
-        let mut seen_valves = std::collections::BTreeSet::new();
+        let mut seen_zones = BTreeSet::new();
+        let mut seen_valves = BTreeSet::new();
         for z in &zones {
             if almanac.get(&z.profile_key).is_none() {
                 return Err(format!(
@@ -339,7 +346,7 @@ impl Cambium {
                 if let Some(z) = self.zone_by_valve(valve) {
                     z.state.watering_now = true;
                     z.awaiting_heartwood = None;
-                    if std::mem::take(&mut z.pending_fallback) {
+                    if core::mem::take(&mut z.pending_fallback) {
                         z.state.last_fallback = Some(now);
                     }
                 }

@@ -24,9 +24,25 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Core builds without std (host)
+        run: cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features -- -D warnings
       - name: Terrarium scenarios
         run: cargo run --release -p tendrix-terrarium -- --out terrarium-out
       - uses: actions/upload-artifact@v4
         with:
           name: terrarium-report
           path: terrarium-out/
+
+  no-std-riscv:
+    # The core crates must build for the ESP32-C6 (Sprout Solo, DEC-012).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: riscv32imac-unknown-none-elf
+      - uses: Swatinem/rust-cache@v2
+      - name: Build core for riscv32imac (no_std + alloc)
+        run: >
+          cargo build --release --target riscv32imac-unknown-none-elf
+          -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features

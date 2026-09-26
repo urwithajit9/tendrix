@@ -50,7 +50,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Unit tests for each new variant
 - **Result:** `SafetySnapshot` also carries wet leak sensors (found by the invariant test: without them a lockout could be cleared after a restart while a sensor was still wet). With a frost guard, an unknown or > 1 h old air temperature now blocks new watering (also found by the invariant test: after a restart the frost guard was blind). `Event::ValveLink` handles unreachable Stems. Serialization of the snapshot waits for serde (P1-T01); the struct is plain data. Invariant test now injects ~1,900 restarts per config across 40 seeds; mutation checks on restore and Guard logic each fail ≥ 2 tests.
 
-### P1-T04 — `no_std + alloc` core ⬜
+### P1-T04 — `no_std + alloc` core 🔄 (waiting for first CI run)
 - **Spec:** DEC-012, FW-060, FW-063 · **Depends on:** P1-T01 · **Size:** M · 🤖
 - **Do:**
   - `#![cfg_attr(not(feature = "std"), no_std)]` in seed, heartwood, cambium; `extern crate alloc`; `std` feature on by default.
@@ -58,8 +58,9 @@ driven by simulated devices, with the safety core in charge.
   - Floats: avoid `f32` methods missing in core (`abs` is fine; check `max`, `clamp`) or use `libm`.
   - CI job: `cargo build -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features --target riscv32imac-unknown-none-elf`.
 - **Done when:**
-  - [ ] no_std build passes in CI for the RISC-V target
+  - [ ] no_std build passes in CI for the RISC-V target — job `no-std-riscv` added; the build sandbox has no RISC-V target, so this is unconfirmed until CI runs
   - [ ] Size report (`cargo bloat` or `size`) recorded in DEVELOPMENT.md
+- **Progress:** `std` feature (default on) in seed/heartwood/cambium; everything uses `alloc`/`core`. `cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features -- -D warnings` passes on the host (with `#![no_std]` any `std::` use fails to compile). Next: confirm the RISC-V job, then record `size` of a minimal firmware using the crates.
 
 ### P1-T05 — Genome codegen ⬜
 - **Spec:** PRO-001…006 · **Depends on:** — · **Size:** L · 🤖

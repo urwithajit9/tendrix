@@ -6,5 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["std"]
+# `std` only adds conveniences; the crate builds `no_std + alloc` without it
+# (Sprout Solo firmware, DEC-012).
+std = []
+
 [lints]
 workspace = true

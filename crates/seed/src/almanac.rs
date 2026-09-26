@@ -7,6 +7,10 @@
 //! depend on the probe and the growing medium, so these are defaults that users
 //! (or automatic calibration, later) adjust per zone.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 /// Target conditions for one kind of plant.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlantProfile {

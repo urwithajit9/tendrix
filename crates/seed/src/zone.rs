@@ -1,5 +1,10 @@
 //! Zone configuration and runtime state.
 
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::ids::{ValveId, ZoneId};
 use crate::time::{Secs, Ts, HOUR, MINUTE};
 

@@ -10,6 +10,13 @@
 //!
 //! Seed has no external dependencies. Serialization (serde / Genome protobuf)
 //! will be added behind feature flags once the message contracts are frozen.
+//!
+//! Seed is `no_std + alloc` compatible: build with `default-features = false`
+//! for firmware (Sprout Solo, DEC-012).
+
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
 
 pub mod almanac;
 pub mod decide;

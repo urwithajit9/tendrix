@@ -47,7 +47,13 @@
 //! Heartwood is a pure state machine: `handle(now, event) -> actions`. It never
 //! reads a clock or touches hardware, which makes every rule testable.
 
-use std::collections::{BTreeMap, BTreeSet};
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
+use alloc::vec::Vec;
 
 use tendrix_seed::msg::{Action, Alarm, CloseReason, Command, RejectReason};
 use tendrix_seed::time::{Secs, Ts, HOUR, MINUTE};
