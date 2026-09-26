@@ -24,8 +24,9 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-017 | 2026-09-26 | Close verification: master stays open ≤ 60 s after a normal close to confirm flow stops (detects stuck valves) | Accepted |
 | DEC-018 | 2026-09-26 | Flow alarm thresholds scale with each zone's expected flow; zones below the meter minimum skip flow checks | Accepted |
 | DEC-019 | 2026-09-26 | Commits and PRs carry no AI co-author or attribution lines; author is `urwithajit9 <urwithajit9@gmail.com>` | Accepted (owner) |
-| DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
 | DEC-020 | 2026-09-26 | Rain skip is bounded: wait for forecast rain only while moisture is ≤ 3 points below the low end (`RAIN_SKIP_MAX_DEFICIT`). Found in Terrarium `forecast-wrong` (79 h dry → 0.1 h) | Accepted |
+| DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
+| DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
 
 ## Interactive session record — 2026-09-26
 
@@ -64,3 +65,26 @@ watering.
 
 ### DEC-017 / DEC-018 — found in simulation
 See `docs/DEVELOPMENT.md` findings 1–3.
+
+### DEC-022 — Tests first, from the spec
+Requested by the owner. The order matters: a test written after the code tends
+to describe the code, not the requirement, so a wrong implementation ends up
+with a passing test that locks the mistake in. Writing the test first from the
+requirement ID keeps the spec as the thing being checked.
+
+In practice, for every task:
+
+1. Read the spec requirements the task lists (`PRD-`, `HUB-`, `SAF-`, …).
+2. Write the test cases for them, named after the behaviour, and watch them
+   **fail** for the right reason. A test that has never failed has proven
+   nothing.
+3. Write the implementation until they pass.
+4. If a test and the implementation disagree, the **spec decides**. Either the
+   code is wrong and gets fixed, or the spec is wrong and is changed
+   deliberately — in the same PR, with the reason recorded. Never quietly
+   adjust the test to whatever the code does.
+
+Weakening or deleting a test to make a build green is the specific failure this
+decision exists to prevent. For `SAF-` requirements it is not permitted at all;
+`docs/plan/traceability.md` must always name a test that fails without the
+behaviour.

@@ -54,6 +54,10 @@ Key task links:
   * 👤 **HUMAN**: needs physical hardware, accounts, purchases or decisions; Claude can prepare everything around it.
 * Every task lists its spec requirement IDs and a **Done when** checklist. A task is
   done only when every box is ticked and CI is green.
+* **Tests before implementation** (DEC-022). The **Done when** boxes are written
+  as test outcomes on purpose: turn the task's spec requirements into failing
+  tests first, then make them pass. A test is never adjusted to match what the
+  code turned out to do.
 * Status is tracked in the phase file: `⬜` todo, `🔄` in progress, `✅` done,
   `⏸` blocked (say why).
 

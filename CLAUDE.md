@@ -33,11 +33,13 @@ pure safety-critical core. Start with:
 3. Read the spec requirements it lists. If the spec is unclear or wrong, stop
    and ask the owner, or propose a spec change in the same PR. Don't guess on
    anything tagged `SAF-`.
-4. Implement with tests. Every **Done when** box must be satisfied.
-5. Run the checks below. Update the task to `✅`, tick its boxes, update
+4. **Write the tests first** (DEC-022), from those requirements, and run them:
+   they must fail for the right reason before you write any implementation.
+5. Implement until they pass. Every **Done when** box must be satisfied.
+6. Run the checks below. Update the task to `✅`, tick its boxes, update
    `docs/plan/traceability.md` if safety tests changed, and note any new
    finding in `docs/DEVELOPMENT.md`.
-6. One task per branch/PR where possible: `p1-t02-stale-fallback`.
+7. One task per branch/PR where possible: `p1-t02-stale-fallback`.
 
 ## Commands
 
@@ -62,6 +64,23 @@ the same.
 * Never weaken a limit (run time, daily budget, lockout rules, leases) to make
   a test or feature work. If a limit seems wrong, raise it with the owner.
 * When in doubt, fail closed: valves closed, supply off, notify the person.
+
+### Tests (DEC-022)
+* **Tests come before the feature.** Derive them from the spec requirement IDs
+  the task lists, not from the code you are about to write. Run them and watch
+  them fail first — a test that has never failed has proven nothing.
+* **Tests encode the requirement, not the implementation.** When a test and the
+  code disagree, the spec decides: fix the code, or change the spec on purpose
+  in the same PR and say why. Never adjust a test to match whatever the code
+  turned out to do.
+* Never weaken, `#[ignore]` or delete a test to get a green build. If a test
+  looks wrong, raise it with the owner. For `SAF-` requirements this is not
+  negotiable: `docs/plan/traceability.md` must always name a test that fails
+  without the behaviour.
+* Name tests after the behaviour they pin down
+  (`fallback_never_exceeds_half_the_daily_budget`), not after the function.
+* Prove the test has teeth: for safety and decision logic, check that reverting
+  the behaviour breaks it (the "mutation check" noted in the phase files).
 
 ### Code
 * Core crates (`seed`, `heartwood`, `cambium`) stay pure: no I/O, no clocks, no

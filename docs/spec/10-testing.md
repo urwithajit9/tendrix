@@ -1,5 +1,14 @@
 # 10 — Testing & acceptance
 
+## 10.0 Test-first (DEC-022)
+
+Test cases are written **before** the implementation, from the requirement IDs in
+this specification. The requirement is the thing under test; the code is what
+gets changed until the test passes. When a test and the implementation disagree,
+the specification decides — either the code is fixed, or the requirement is
+changed deliberately and the change is recorded. Tests are never weakened,
+ignored or rewritten to describe what the code already does.
+
 ## 10.1 Test levels
 
 | Level | Where | Tools | Runs |
