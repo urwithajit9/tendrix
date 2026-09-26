@@ -1,0 +1,150 @@
+// Genome — Tendrix message contracts, v1 (draft).
+//
+// Single source of truth for messages between devices, the Grove Hub
+// services, Canopy (cloud) and the apps. The Rust types in
+// `tendrix_seed::msg` are the reference implementation; code generation
+// (prost for std, micropb for no_std firmware) replaces them once this
+// schema is frozen.
+//
+// Conventions
+//   * Timestamps: seconds since the Unix epoch, UTC (uint64).
+//   * Moisture: volumetric water content, percent (float).
+//   * Flow: litres per minute (float).
+//   * Never renumber or reuse a field; add new fields only.
+
+syntax = "proto3";
+
+package tendrix.v1;
+
+// ---- identifiers -----------------------------------------------------------
+
+message ZoneId   { uint32 value = 1; }
+message ValveId  { uint32 value = 1; }
+message SensorId { uint32 value = 1; }
+
+// ---- telemetry: devices -> hub (MQTT topic: tendrix/<site>/telemetry/<device>) ----
+
+message Telemetry {
+  uint64 at = 1;
+  string device_id = 2;           // e.g. "root-3f9a"
+  uint32 battery_mv = 3;
+  int32 rssi_dbm = 4;
+  oneof reading {
+    SoilReading soil = 10;
+    ClimateReading climate = 11;
+    LeakReading leak = 12;
+    FlowReading flow = 13;
+    TankReading tank = 14;
+    WeatherReading weather = 15;
+  }
+}
+
+message SoilReading {
+  SensorId sensor = 1;
+  float moisture_pct = 2;
+  optional float soil_temp_c = 3;
+  optional float ec_ms_cm = 4;
+}
+
+message ClimateReading {
+  SensorId sensor = 1;
+  float air_temp_c = 2;
+  float humidity_pct = 3;
+  optional float light_lux = 4;
+  optional float co2_ppm = 5;
+}
+
+message LeakReading  { SensorId sensor = 1; bool wet = 2; }
+message FlowReading  { float lpm = 1; double total_l = 2; }
+message TankReading  { float level_pct = 1; }
+message WeatherReading {
+  float rain_mm_since_last = 1;
+  float wind_ms = 2;
+  optional float gust_ms = 3;
+}
+
+// ---- Cambium -> Heartwood --------------------------------------------------
+
+enum CommandSource {
+  COMMAND_SOURCE_UNSPECIFIED = 0;
+  COMMAND_SOURCE_AUTOMATION = 1;
+  COMMAND_SOURCE_USER = 2;
+  COMMAND_SOURCE_SCHEDULE = 3;
+}
+
+message Command {
+  uint64 at = 1;
+  oneof kind {
+    OpenValve open_valve = 10;
+    CloseValve close_valve = 11;
+    CloseAll close_all = 12;
+    ResetLockout reset_lockout = 13;
+  }
+}
+
+message OpenValve {
+  ValveId valve = 1;
+  uint64 duration_s = 2;
+  CommandSource source = 3;
+}
+message CloseValve   { ValveId valve = 1; }
+message CloseAll     {}
+message ResetLockout {}
+
+// ---- Heartwood -> drivers, Cambium, Canopy ---------------------------------
+
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  CLOSE_REASON_COMPLETED = 1;
+  CLOSE_REASON_REQUESTED = 2;
+  CLOSE_REASON_MAX_RUN_TIME = 3;
+  CLOSE_REASON_DAILY_LIMIT = 4;
+  CLOSE_REASON_LOCKOUT = 5;
+  CLOSE_REASON_NO_FLOW = 6;
+  CLOSE_REASON_TANK_LOW = 7;
+  CLOSE_REASON_ENGINE_SILENT = 8;
+  CLOSE_REASON_FROST = 9;
+}
+
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  REJECT_REASON_LOCKOUT = 1;
+  REJECT_REASON_BUSY = 2;
+  REJECT_REASON_DAILY_LIMIT = 3;
+  REJECT_REASON_FROST = 4;
+  REJECT_REASON_TANK_LOW = 5;
+  REJECT_REASON_TANK_UNKNOWN = 6;
+  REJECT_REASON_UNKNOWN_VALVE = 7;
+  REJECT_REASON_ZERO_DURATION = 8;
+  REJECT_REASON_ALREADY_OPEN = 9;
+  REJECT_REASON_VALVE_FAULT = 10;
+}
+
+message Alarm {
+  oneof kind {
+    SensorId leak = 1;
+    float unexpected_flow_lpm = 2;
+    ValveId no_flow = 3;
+    float tank_low_pct = 4;
+    bool engine_silent = 5;
+    float frost_temp_c = 6;
+  }
+  bool locks_out = 10;
+}
+
+message Action {
+  uint64 at = 1;
+  oneof kind {
+    bool supply_on = 10;
+    bool supply_off = 11;
+    ValveOpened valve_opened = 12;
+    ValveClosed valve_closed = 13;
+    Rejected rejected = 14;
+    Alarm alarm = 15;
+    bool lockout_cleared = 16;
+  }
+}
+
+message ValveOpened { ValveId valve = 1; uint64 until = 2; }
+message ValveClosed { ValveId valve = 1; CloseReason reason = 2; uint64 ran_s = 3; }
+message Rejected    { optional ValveId valve = 1; RejectReason reason = 2; }

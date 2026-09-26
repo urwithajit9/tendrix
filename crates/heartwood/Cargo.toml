@@ -1,0 +1,13 @@
+[package]
+name = "tendrix-heartwood"
+description = "Tendrix safety supervisor: final authority over every valve and pump."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tendrix-seed = { path = "../seed" }
+
+[lints]
+workspace = true

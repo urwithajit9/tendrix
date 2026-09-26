@@ -1,0 +1,13 @@
+[package]
+name = "tendrix-cambium"
+description = "Tendrix rules and scheduling engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+tendrix-seed = { path = "../seed" }
+
+[lints]
+workspace = true

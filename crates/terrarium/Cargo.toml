@@ -1,0 +1,16 @@
+[package]
+name = "tendrix-terrarium"
+description = "Tendrix garden simulator: runs Cambium + Heartwood against a virtual garden."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed" }
+tendrix-heartwood = { path = "../heartwood" }
+tendrix-cambium = { path = "../cambium" }
+
+[lints]
+workspace = true

@@ -1,0 +1,534 @@
+//! # Cambium — the Tendrix rules and scheduling engine
+//!
+//! Cambium decides *what should happen* in the garden; Heartwood decides
+//! *whether it is safe*. On every tick Cambium:
+//!
+//! 1. runs Seed's [`decide_watering`] for each zone,
+//! 2. turns the decisions into [`Command`]s for Heartwood and
+//!    [`Notification`]s for the user (deduplicated, so nobody gets spammed),
+//! 3. keeps its view of each zone in sync from Heartwood's [`Action`]s.
+//!
+//! Cambium never talks to hardware. Like Seed and Heartwood it is a pure state
+//! machine driven by the caller's clock, so the same code runs on the Grove Hub,
+//! in Terrarium simulations, and in tests.
+
+use std::collections::BTreeMap;
+
+use tendrix_seed::decide::{decide_watering, Decision, HoldReason, WeatherOutlook, ZoneAlert};
+use tendrix_seed::msg::{Action, Alarm, Command, CommandSource, RejectReason};
+use tendrix_seed::time::{Secs, Ts, HOUR};
+
+/// How long to wait for Heartwood to answer a command before re-evaluating.
+pub const HEARTWOOD_REPLY_TIMEOUT_S: Secs = 60;
+use tendrix_seed::{Almanac, Mode, MoistureReading, ValveId, ZoneConfig, ZoneId, ZoneState};
+
+/// Site-wide settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteConfig {
+    pub utc_offset_s: i32,
+    /// Minimum time between repeats of the same notification for a zone.
+    pub notify_repeat_s: Secs,
+}
+
+impl Default for SiteConfig {
+    fn default() -> Self {
+        Self {
+            utc_offset_s: 0,
+            notify_repeat_s: 6 * HOUR,
+        }
+    }
+}
+
+/// Something to tell the user (push notification, app inbox, Console log).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Notification {
+    /// Watch mode: the zone needs water.
+    ZoneDry {
+        zone: ZoneId,
+        pct: f32,
+    },
+    /// Ask mode: tap to approve watering.
+    WateringSuggested {
+        zone: ZoneId,
+        duration_s: Secs,
+        pct: f32,
+    },
+    NoReading {
+        zone: ZoneId,
+    },
+    SensorStale {
+        zone: ZoneId,
+        last_seen: Ts,
+    },
+    Waterlogged {
+        zone: ZoneId,
+        pct: f32,
+    },
+    DailyLimitReached {
+        zone: ZoneId,
+        pct: f32,
+    },
+    /// Heartwood refused to water this zone for a reason the user can act on.
+    WateringBlocked {
+        zone: ZoneId,
+        reason: RejectReason,
+    },
+    /// A safety alarm from Heartwood.
+    Safety(Alarm),
+    LockoutCleared,
+}
+
+impl Notification {
+    fn kind(&self) -> u8 {
+        match self {
+            Notification::ZoneDry { .. } => 0,
+            Notification::WateringSuggested { .. } => 1,
+            Notification::NoReading { .. } => 2,
+            Notification::SensorStale { .. } => 3,
+            Notification::Waterlogged { .. } => 4,
+            Notification::DailyLimitReached { .. } => 5,
+            Notification::WateringBlocked { .. } => 6,
+            Notification::Safety(_) => 7,
+            Notification::LockoutCleared => 8,
+        }
+    }
+}
+
+/// Result of one [`Cambium::tick`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TickOutput {
+    pub commands: Vec<Command>,
+    pub notifications: Vec<Notification>,
+    /// What each zone decided this tick (for logs, the app, and Terrarium).
+    pub decisions: Vec<(ZoneId, Decision)>,
+}
+
+#[derive(Debug, Clone)]
+struct Zone {
+    cfg: ZoneConfig,
+    state: ZoneState,
+    /// A command was sent at this time and Heartwood has not answered yet.
+    awaiting_heartwood: Option<Ts>,
+    last_notified: BTreeMap<u8, Ts>,
+}
+
+/// The rules engine for one site.
+#[derive(Debug, Clone)]
+pub struct Cambium {
+    site: SiteConfig,
+    almanac: Almanac,
+    zones: Vec<Zone>,
+}
+
+impl Cambium {
+    /// Creates the engine after validating the zone setup.
+    ///
+    /// # Errors
+    /// Unknown plant profiles, duplicate zone ids or valves, and zero pulse
+    /// lengths are rejected with a description of the problem.
+    pub fn new(site: SiteConfig, almanac: Almanac, zones: Vec<ZoneConfig>) -> Result<Self, String> {
+        let mut seen_zones = std::collections::BTreeSet::new();
+        let mut seen_valves = std::collections::BTreeSet::new();
+        for z in &zones {
+            if almanac.get(&z.profile_key).is_none() {
+                return Err(format!(
+                    "{}: unknown plant profile '{}'",
+                    z.id, z.profile_key
+                ));
+            }
+            if !seen_zones.insert(z.id) {
+                return Err(format!("{}: duplicate zone id", z.id));
+            }
+            if !seen_valves.insert(z.valve) {
+                return Err(format!(
+                    "{}: {} is already used by another zone",
+                    z.id, z.valve
+                ));
+            }
+            if z.pulse_s == 0 || z.max_daily_s == 0 {
+                return Err(format!(
+                    "{}: pulse and daily limit must be above zero",
+                    z.id
+                ));
+            }
+        }
+        let zones = zones
+            .into_iter()
+            .map(|cfg| Zone {
+                cfg,
+                state: ZoneState::default(),
+                awaiting_heartwood: None,
+                last_notified: BTreeMap::new(),
+            })
+            .collect();
+        Ok(Self {
+            site,
+            almanac,
+            zones,
+        })
+    }
+
+    /// Records a soil moisture reading (VWC %) for a zone.
+    pub fn record_moisture(&mut self, zone: ZoneId, pct: f32, at: Ts) {
+        if let Some(z) = self.zone_mut(zone) {
+            z.state.moisture = Some(MoistureReading { pct, at });
+        }
+    }
+
+    /// Ask mode: the user approved watering for this zone. The approval lasts
+    /// until the cycle finishes.
+    pub fn approve(&mut self, zone: ZoneId) {
+        if let Some(z) = self.zone_mut(zone) {
+            z.state.approved = true;
+        }
+    }
+
+    /// Changes a zone's mode (from the app).
+    pub fn set_mode(&mut self, zone: ZoneId, mode: Mode) {
+        if let Some(z) = self.zone_mut(zone) {
+            z.cfg.mode = mode;
+            z.state.approved = false;
+        }
+    }
+
+    #[must_use]
+    pub fn zone_state(&self, zone: ZoneId) -> Option<&ZoneState> {
+        self.zones
+            .iter()
+            .find(|z| z.cfg.id == zone)
+            .map(|z| &z.state)
+    }
+
+    pub fn zone_configs(&self) -> impl Iterator<Item = &ZoneConfig> {
+        self.zones.iter().map(|z| &z.cfg)
+    }
+
+    /// Evaluates every zone.
+    pub fn tick(&mut self, now: Ts, weather: &WeatherOutlook) -> TickOutput {
+        let mut out = TickOutput::default();
+        let offset = self.site.utc_offset_s;
+        let repeat = self.site.notify_repeat_s;
+
+        for z in &mut self.zones {
+            let Some(profile) = self.almanac.get(&z.cfg.profile_key) else {
+                continue;
+            };
+            // Wait for Heartwood's answer, but never forever: a lost message
+            // must not freeze the zone.
+            if z.awaiting_heartwood
+                .is_some_and(|t| now.since(t) < HEARTWOOD_REPLY_TIMEOUT_S)
+            {
+                continue;
+            }
+            z.awaiting_heartwood = None;
+            let decision = decide_watering(&z.cfg, profile, &z.state, weather, now, offset);
+            out.decisions.push((z.cfg.id, decision));
+            let id = z.cfg.id;
+
+            match decision {
+                Decision::Water { duration_s, .. } => {
+                    z.state.in_cycle = true;
+                    z.awaiting_heartwood = Some(now);
+                    out.commands.push(Command::OpenValve {
+                        valve: z.cfg.valve,
+                        duration_s,
+                        source: if z.cfg.mode == Mode::Auto {
+                            CommandSource::Automation
+                        } else {
+                            CommandSource::User
+                        },
+                    });
+                }
+                Decision::Suggest { duration_s, pct } => {
+                    z.notify(
+                        now,
+                        repeat,
+                        Notification::WateringSuggested {
+                            zone: id,
+                            duration_s,
+                            pct,
+                        },
+                        &mut out,
+                    );
+                }
+                Decision::Notify { pct } => {
+                    z.notify(
+                        now,
+                        repeat,
+                        Notification::ZoneDry { zone: id, pct },
+                        &mut out,
+                    );
+                }
+                Decision::Hold { reason, alert } => {
+                    if reason == HoldReason::MoistEnough {
+                        // Cycle complete (or never needed).
+                        z.state.in_cycle = false;
+                        z.state.approved = false;
+                    }
+                    if let Some(alert) = alert {
+                        let n = match alert {
+                            ZoneAlert::NoReading => Notification::NoReading { zone: id },
+                            ZoneAlert::SensorStale { last_seen } => Notification::SensorStale {
+                                zone: id,
+                                last_seen,
+                            },
+                            ZoneAlert::Waterlogged { pct } => {
+                                Notification::Waterlogged { zone: id, pct }
+                            }
+                            ZoneAlert::DailyLimitReached { pct } => {
+                                Notification::DailyLimitReached { zone: id, pct }
+                            }
+                        };
+                        z.notify(now, repeat, n, &mut out);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Updates Cambium's view from what Heartwood actually did. Returns
+    /// notifications the user should see.
+    pub fn on_action(&mut self, now: Ts, action: &Action) -> Vec<Notification> {
+        let mut out = TickOutput::default();
+        let day = now.local_day(self.site.utc_offset_s);
+        let repeat = self.site.notify_repeat_s;
+
+        match *action {
+            Action::OpenValve { valve, .. } => {
+                if let Some(z) = self.zone_by_valve(valve) {
+                    z.state.watering_now = true;
+                    z.awaiting_heartwood = None;
+                }
+            }
+            Action::CloseValve { valve, ran_s, .. } => {
+                if let Some(z) = self.zone_by_valve(valve) {
+                    z.state.watering_now = false;
+                    z.state.last_watering_end = Some(now);
+                    z.state.add_watering(day, ran_s);
+                    z.awaiting_heartwood = None;
+                }
+            }
+            Action::Rejected {
+                valve: Some(valve),
+                reason,
+            } => {
+                if let Some(z) = self.zone_by_valve(valve) {
+                    z.awaiting_heartwood = None;
+                    // Busy: another zone is watering; retry next tick silently.
+                    // Lockout: the alarm itself was already reported.
+                    if !matches!(reason, RejectReason::Busy | RejectReason::Lockout) {
+                        let id = z.cfg.id;
+                        z.notify(
+                            now,
+                            repeat,
+                            Notification::WateringBlocked { zone: id, reason },
+                            &mut out,
+                        );
+                    }
+                }
+            }
+            Action::Alarm(alarm) => out.notifications.push(Notification::Safety(alarm)),
+            Action::LockoutCleared => out.notifications.push(Notification::LockoutCleared),
+            Action::Rejected { valve: None, .. } | Action::SupplyOn | Action::SupplyOff => {}
+        }
+        out.notifications
+    }
+
+    fn zone_mut(&mut self, zone: ZoneId) -> Option<&mut Zone> {
+        self.zones.iter_mut().find(|z| z.cfg.id == zone)
+    }
+
+    fn zone_by_valve(&mut self, valve: ValveId) -> Option<&mut Zone> {
+        self.zones.iter_mut().find(|z| z.cfg.valve == valve)
+    }
+}
+
+impl Zone {
+    fn notify(&mut self, now: Ts, repeat: Secs, n: Notification, out: &mut TickOutput) {
+        let kind = n.kind();
+        if self
+            .last_notified
+            .get(&kind)
+            .is_some_and(|t| now.since(*t) < repeat)
+        {
+            return;
+        }
+        self.last_notified.insert(kind, now);
+        out.notifications.push(n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tendrix_seed::msg::CloseReason;
+    use tendrix_seed::time::MINUTE;
+
+    const Z1: ZoneId = ZoneId(1);
+    const Z2: ZoneId = ZoneId(2);
+    const V1: ValveId = ValveId(1);
+    const V2: ValveId = ValveId(2);
+
+    fn engine(mode: Mode) -> Cambium {
+        let zones = vec![
+            ZoneConfig::new(Z1, "Herbs", "basil", V1).with_mode(mode),
+            ZoneConfig::new(Z2, "Ferns", "boston_fern", V2).with_mode(mode),
+        ];
+        Cambium::new(SiteConfig::default(), Almanac::builtin(), zones).unwrap()
+    }
+
+    #[test]
+    fn rejects_bad_setup() {
+        let bad = vec![ZoneConfig::new(Z1, "x", "no_such_plant", V1)];
+        assert!(Cambium::new(SiteConfig::default(), Almanac::builtin(), bad).is_err());
+        let dup_valve = vec![
+            ZoneConfig::new(Z1, "a", "basil", V1),
+            ZoneConfig::new(Z2, "b", "basil", V1),
+        ];
+        assert!(Cambium::new(SiteConfig::default(), Almanac::builtin(), dup_valve).is_err());
+    }
+
+    #[test]
+    fn auto_mode_runs_a_full_cycle() {
+        let mut c = engine(Mode::Auto);
+        let w = WeatherOutlook::default();
+        let t0 = Ts(HOUR);
+        c.record_moisture(Z1, 25.0, t0);
+        c.record_moisture(Z2, 50.0, t0);
+
+        let out = c.tick(t0, &w);
+        assert_eq!(out.commands.len(), 1, "only the dry zone waters");
+        let Command::OpenValve {
+            valve, duration_s, ..
+        } = out.commands[0]
+        else {
+            panic!()
+        };
+        assert_eq!(valve, V1);
+
+        // While Heartwood hasn't answered, no duplicate command...
+        assert!(c.tick(t0 + 1, &w).commands.is_empty());
+        // ...but a lost answer does not freeze the zone.
+        assert_eq!(c.tick(t0 + HEARTWOOD_REPLY_TIMEOUT_S, &w).commands.len(), 1);
+
+        c.on_action(
+            t0 + 1,
+            &Action::OpenValve {
+                valve: V1,
+                until: t0 + 1 + duration_s,
+            },
+        );
+        assert!(c.zone_state(Z1).unwrap().watering_now);
+        let end = t0 + 1 + duration_s;
+        c.on_action(
+            end,
+            &Action::CloseValve {
+                valve: V1,
+                reason: CloseReason::Completed,
+                ran_s: duration_s,
+            },
+        );
+
+        // Moisture rose but is still under target (37.5): soak, then another pulse.
+        c.record_moisture(Z1, 33.0, end + MINUTE);
+        assert!(c.tick(end + MINUTE, &w).commands.is_empty(), "soaking");
+        let after_soak = end + 31 * MINUTE;
+        c.record_moisture(Z1, 33.0, after_soak);
+        assert_eq!(c.tick(after_soak, &w).commands.len(), 1, "second pulse");
+        c.on_action(
+            after_soak,
+            &Action::Rejected {
+                valve: Some(V1),
+                reason: RejectReason::Busy,
+            },
+        );
+
+        // Target reached: cycle ends.
+        c.record_moisture(Z1, 39.0, after_soak + HOUR);
+        assert!(c.tick(after_soak + HOUR, &w).commands.is_empty());
+        assert!(!c.zone_state(Z1).unwrap().in_cycle);
+        assert_eq!(c.zone_state(Z1).unwrap().watered_on(0), duration_s);
+    }
+
+    #[test]
+    fn ask_mode_waits_for_approval_and_does_not_spam() {
+        let mut c = engine(Mode::Ask);
+        let w = WeatherOutlook::default();
+        c.record_moisture(Z1, 25.0, Ts(0));
+        c.record_moisture(Z2, 50.0, Ts(0));
+
+        let out = c.tick(Ts(0), &w);
+        assert!(out.commands.is_empty());
+        assert!(matches!(
+            out.notifications[..],
+            [Notification::WateringSuggested { zone: Z1, .. }]
+        ));
+        // Same suggestion is not repeated within the repeat window.
+        assert!(c.tick(Ts(MINUTE), &w).notifications.is_empty());
+
+        c.approve(Z1);
+        assert_eq!(c.tick(Ts(2 * MINUTE), &w).commands.len(), 1);
+    }
+
+    #[test]
+    fn watch_mode_only_notifies() {
+        let mut c = engine(Mode::Watch);
+        c.record_moisture(Z1, 25.0, Ts(0));
+        c.record_moisture(Z2, 50.0, Ts(0));
+        let out = c.tick(Ts(0), &WeatherOutlook::default());
+        assert!(out.commands.is_empty());
+        assert_eq!(
+            out.notifications,
+            vec![Notification::ZoneDry {
+                zone: Z1,
+                pct: 25.0
+            }]
+        );
+    }
+
+    #[test]
+    fn missing_sensor_is_reported_once_per_window() {
+        let mut c = engine(Mode::Auto);
+        let w = WeatherOutlook::default();
+        let n1 = c.tick(Ts(0), &w).notifications;
+        assert_eq!(
+            n1,
+            vec![
+                Notification::NoReading { zone: Z1 },
+                Notification::NoReading { zone: Z2 }
+            ]
+        );
+        assert!(c.tick(Ts(HOUR), &w).notifications.is_empty());
+        assert_eq!(c.tick(Ts(7 * HOUR), &w).notifications.len(), 2);
+    }
+
+    #[test]
+    fn heartwood_rejections_and_alarms_reach_the_user() {
+        let mut c = engine(Mode::Auto);
+        let busy = c.on_action(
+            Ts(0),
+            &Action::Rejected {
+                valve: Some(V1),
+                reason: RejectReason::Busy,
+            },
+        );
+        assert!(busy.is_empty());
+        let tank = c.on_action(
+            Ts(0),
+            &Action::Rejected {
+                valve: Some(V1),
+                reason: RejectReason::TankLow,
+            },
+        );
+        assert_eq!(
+            tank,
+            vec![Notification::WateringBlocked {
+                zone: Z1,
+                reason: RejectReason::TankLow
+            }]
+        );
+        let alarm = c.on_action(Ts(0), &Action::Alarm(Alarm::EngineSilent));
+        assert_eq!(alarm, vec![Notification::Safety(Alarm::EngineSilent)]);
+    }
+}
