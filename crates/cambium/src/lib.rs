@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use tendrix_seed::decide::{decide_watering, Decision, HoldReason, WeatherOutlook, ZoneAlert};
 use tendrix_seed::msg::{Action, Alarm, Command, CommandSource, RejectReason};
-use tendrix_seed::time::{Secs, Ts, HOUR};
+use tendrix_seed::time::{Secs, Ts, DAY, HOUR};
 
 /// How long to wait for Heartwood to answer a command before re-evaluating.
 pub const HEARTWOOD_REPLY_TIMEOUT_S: Secs = 60;
@@ -76,6 +76,12 @@ pub enum Notification {
     /// A safety alarm from Heartwood.
     Safety(Alarm),
     LockoutCleared,
+    /// The zone's sensor is stale; Tendrix is watering on a capped safe
+    /// schedule until it reports again (DEC-011).
+    FallbackWatering {
+        zone: ZoneId,
+        last_seen: Ts,
+    },
 }
 
 impl Notification {
@@ -90,6 +96,7 @@ impl Notification {
             Notification::WateringBlocked { .. } => 6,
             Notification::Safety(_) => 7,
             Notification::LockoutCleared => 8,
+            Notification::FallbackWatering { .. } => 9,
         }
     }
 }
@@ -109,6 +116,8 @@ struct Zone {
     state: ZoneState,
     /// A command was sent at this time and Heartwood has not answered yet.
     awaiting_heartwood: Option<Ts>,
+    /// The pending command is a stale-sensor fallback pulse.
+    pending_fallback: bool,
     last_notified: BTreeMap<u8, Ts>,
 }
 
@@ -158,6 +167,7 @@ impl Cambium {
                 cfg,
                 state: ZoneState::default(),
                 awaiting_heartwood: None,
+                pending_fallback: false,
                 last_notified: BTreeMap::new(),
             })
             .collect();
@@ -226,8 +236,28 @@ impl Cambium {
             let id = z.cfg.id;
 
             match decision {
-                Decision::Water { duration_s, .. } => {
-                    z.state.in_cycle = true;
+                Decision::Water {
+                    duration_s,
+                    fallback,
+                    ..
+                } => {
+                    z.pending_fallback = fallback;
+                    if fallback {
+                        // A single safe pulse, not a cycle to target. It is
+                        // recorded as done only once Heartwood opens the valve.
+                        let last_seen = z.state.moisture.map_or(now, |m| m.at);
+                        z.notify(
+                            now,
+                            repeat,
+                            Notification::FallbackWatering {
+                                zone: id,
+                                last_seen,
+                            },
+                            &mut out,
+                        );
+                    } else {
+                        z.state.in_cycle = true;
+                    }
                     z.awaiting_heartwood = Some(now);
                     out.commands.push(Command::OpenValve {
                         valve: z.cfg.valve,
@@ -268,6 +298,16 @@ impl Cambium {
                     if let Some(alert) = alert {
                         let n = match alert {
                             ZoneAlert::NoReading => Notification::NoReading { zone: id },
+                            // Auto zones with fallback get one combined
+                            // message instead of "stale" plus "fallback".
+                            ZoneAlert::SensorStale { last_seen }
+                                if z.cfg.mode == Mode::Auto && z.cfg.fallback =>
+                            {
+                                Notification::FallbackWatering {
+                                    zone: id,
+                                    last_seen,
+                                }
+                            }
                             ZoneAlert::SensorStale { last_seen } => Notification::SensorStale {
                                 zone: id,
                                 last_seen,
@@ -299,6 +339,9 @@ impl Cambium {
                 if let Some(z) = self.zone_by_valve(valve) {
                     z.state.watering_now = true;
                     z.awaiting_heartwood = None;
+                    if std::mem::take(&mut z.pending_fallback) {
+                        z.state.last_fallback = Some(now);
+                    }
                 }
             }
             Action::CloseValve { valve, ran_s, .. } => {
@@ -315,6 +358,7 @@ impl Cambium {
             } => {
                 if let Some(z) = self.zone_by_valve(valve) {
                     z.awaiting_heartwood = None;
+                    z.pending_fallback = false;
                     // Busy: another zone is watering; retry next tick silently.
                     // Lockout: the alarm itself was already reported.
                     if !matches!(reason, RejectReason::Busy | RejectReason::Lockout) {
@@ -346,6 +390,13 @@ impl Cambium {
 
 impl Zone {
     fn notify(&mut self, now: Ts, repeat: Secs, n: Notification, out: &mut TickOutput) {
+        // An ongoing fallback is reported once a day: nothing to do but wait
+        // for the sensor, so repeating it every few hours is just noise.
+        let repeat = if matches!(n, Notification::FallbackWatering { .. }) {
+            repeat.max(DAY)
+        } else {
+            repeat
+        };
         let kind = n.kind();
         if self
             .last_notified
@@ -530,5 +581,64 @@ mod tests {
         );
         let alarm = c.on_action(Ts(0), &Action::Alarm(Alarm::EngineSilent));
         assert_eq!(alarm, vec![Notification::Safety(Alarm::EngineSilent)]);
+    }
+
+    #[test]
+    fn stale_sensor_fallback_waters_and_notifies_once() {
+        let mut c = engine(Mode::Auto);
+        let w = WeatherOutlook::default();
+        c.record_moisture(Z1, 25.0, Ts(0));
+        c.record_moisture(Z2, 50.0, Ts(0));
+        let later = Ts(3 * HOUR); // readings now stale; zones have no windows
+        let out = c.tick(later, &w);
+        assert_eq!(
+            out.commands.len(),
+            2,
+            "both stale zones get one fallback pulse"
+        );
+        assert_eq!(
+            out.notifications
+                .iter()
+                .filter(|n| matches!(n, Notification::FallbackWatering { .. }))
+                .count(),
+            2
+        );
+        assert!(!c.zone_state(Z1).unwrap().in_cycle);
+
+        // Zone 1 opens; zone 2 is rejected as Busy (only one valve at a time).
+        c.on_action(
+            later,
+            &Action::OpenValve {
+                valve: V1,
+                until: later + 240,
+            },
+        );
+        c.on_action(
+            later,
+            &Action::Rejected {
+                valve: Some(V2),
+                reason: RejectReason::Busy,
+            },
+        );
+        assert_eq!(c.zone_state(Z1).unwrap().last_fallback, Some(later));
+        assert_eq!(c.zone_state(Z2).unwrap().last_fallback, None);
+        let end = later + 240;
+        c.on_action(
+            end,
+            &Action::CloseValve {
+                valve: V1,
+                reason: CloseReason::Completed,
+                ran_s: 240,
+            },
+        );
+
+        // Zone 2 retries right away; zone 1 waits for the fallback interval.
+        let retry = c.tick(end + 60, &w);
+        assert_eq!(retry.commands.len(), 1);
+        assert!(matches!(
+            retry.commands[0],
+            Command::OpenValve { valve: V2, .. }
+        ));
+        assert!(retry.notifications.is_empty(), "no repeat notification");
     }
 }

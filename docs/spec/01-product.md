@@ -48,7 +48,7 @@ Tendrix **Pro** (commercial) is out of scope for v1.
 | PRD-007 | Water earlier (trigger +5 VWC points) when forecast max ≥ 30 °C | M | ✅ core |
 | PRD-008 | Critical dryness (≥ 10 points below the low end) overrides windows and rain skip | M | ✅ core |
 | PRD-009 | Per-zone daily watering budget (default 30 min) | M | ✅ core |
-| PRD-010 | Stale sensor in Auto mode → conservative fallback schedule, capped at 50 % of the daily budget, and notify (DEC-011) | M | ⬜ |
+| PRD-010 | Stale sensor in Auto mode → conservative fallback schedule, capped at 50 % of the daily budget, and notify (DEC-011) | M | ✅ core |
 | PRD-011 | Manual "water now" for a zone (duration 1–15 min) from the app | M | ⬜ |
 | PRD-012 | Hold: stop all watering immediately; resume manually or after a chosen time | M | 🟡 CloseAll exists |
 | PRD-013 | Leak detection with automatic shut-off and lockout | M | ✅ core |

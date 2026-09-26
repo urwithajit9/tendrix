@@ -335,6 +335,10 @@ fn describe(n: &Notification, sc: &Scenario) -> String {
         }
         Notification::Safety(a) => format!("Safety: {a:?}"),
         Notification::LockoutCleared => "Safety lockout cleared".to_owned(),
+        Notification::FallbackWatering { zone, .. } => format!(
+            "{}: sensor stopped reporting, watering on a safe schedule",
+            name(zone)
+        ),
     }
 }
 

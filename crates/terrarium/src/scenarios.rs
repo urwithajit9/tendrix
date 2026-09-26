@@ -22,7 +22,12 @@ pub struct Scenario {
 }
 
 pub fn all() -> Vec<Scenario> {
-    vec![balcony_summer(), indoor_20_plants(), faults()]
+    vec![
+        balcony_summer(),
+        indoor_20_plants(),
+        faults(),
+        sensor_outage_heatwave(true),
+    ]
 }
 
 pub fn by_key(key: &str) -> Option<Scenario> {
@@ -325,6 +330,68 @@ fn faults() -> Scenario {
                 at: at(7, 0),
             },
         ],
+        baseline_hour: 6,
+    }
+}
+
+/// The basil sensor goes offline for 96 hours across the heatwave (a long
+/// weekend away), from day 4 06:00.
+/// With `fallback` off, the zone waits for its sensor (the pre-DEC-011 behaviour).
+pub fn sensor_outage_heatwave(fallback: bool) -> Scenario {
+    let beds = vec![
+        bed(
+            "Basil (4 pots)",
+            "basil",
+            true,
+            4.0,
+            0.05,
+            200.0,
+            4.0,
+            38.0,
+            10,
+            1,
+        ),
+        bed(
+            "Tomato (2 large pots)",
+            "tomato",
+            true,
+            2.0,
+            0.12,
+            300.0,
+            8.0,
+            40.0,
+            15,
+            2,
+        ),
+    ];
+    let mut zones = zones_for(&beds, 5 * MINUTE);
+    for z in &mut zones {
+        z.fallback = fallback;
+    }
+    let at = |day: u64, hour: u64| Ts(day * DAY + hour * HOUR);
+    Scenario {
+        key: if fallback {
+            "sensor-outage-heatwave"
+        } else {
+            "sensor-outage-no-fallback"
+        },
+        title: "Sensor outage during a heatwave (balcony)",
+        description: "The basil soil sensor stops reporting for 96 hours from day 4 06:00, \
+                      across the 3-day heatwave. Tendrix falls back to a capped safe schedule \
+                      (DEC-011); without it, basil spends about 17 hours too dry.",
+        days: 10,
+        zones,
+        beds,
+        weather: Weather {
+            days: summer_weather().days.into_iter().take(10).collect(),
+        },
+        supply: SupplyKind::MainsWithMaster,
+        frost_guard_c: None,
+        faults: vec![Fault::SensorDropout {
+            bed: 0,
+            from: at(4, 6),
+            to: at(8, 6),
+        }],
         baseline_hour: 6,
     }
 }

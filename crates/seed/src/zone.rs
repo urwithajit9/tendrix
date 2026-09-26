@@ -69,6 +69,9 @@ pub struct ZoneConfig {
     pub heat_boost_at_c: f32,
     /// How many VWC points to raise the trigger level during a heat boost.
     pub heat_boost_pct: f32,
+    /// Auto mode only: keep watering on a capped safe schedule while the
+    /// sensor is stale (DEC-011). On by default.
+    pub fallback: bool,
 }
 
 impl ZoneConfig {
@@ -90,6 +93,7 @@ impl ZoneConfig {
             rain_skip_mm: 4.0,
             heat_boost_at_c: 30.0,
             heat_boost_pct: 5.0,
+            fallback: true,
         }
     }
 
@@ -136,6 +140,8 @@ pub struct ZoneState {
     /// Local day that `watered_today_s` refers to.
     pub day: i64,
     pub watered_today_s: Secs,
+    /// When the last stale-sensor fallback pulse was started.
+    pub last_fallback: Option<Ts>,
 }
 
 impl ZoneState {

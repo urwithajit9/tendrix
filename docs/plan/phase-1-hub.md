@@ -24,17 +24,18 @@ driven by simulated devices, with the safety core in charge.
   - [ ] Proptest finds and shrinks a deliberately injected bug (verify locally, then revert)
   - [ ] `cargo deny check` passes in CI
 
-### P1-T02 — Stale-sensor fallback (DEC-011) ⬜
+### P1-T02 — Stale-sensor fallback (DEC-011) ✅
 - **Spec:** PRD-010, HUB-024, SAF-031 · **Depends on:** — · **Size:** M · 🤖
 - **Do:**
   - In `seed::decide`, when the reading is stale **and** mode is Auto: water `pulse_s` at most once per watering window, only if `watered_on(day) < max_daily_s / 2`; return `Decision::Water { fallback: true, .. }` plus the `SensorStale` alert.
   - No fallback in Watch/Ask, or when no reading was ever received (`NoReading`).
   - Cambium: include `fallback` in `TickOutput.decisions`; notification text "watering on a safe schedule until the sensor is back".
-  - Terrarium: new scenario `sensor-outage-heatwave` (basil sensor offline 72 h during days 5–8).
+  - Terrarium: new scenario `sensor-outage-heatwave` (basil sensor offline 96 h from day 4 06:00).
+- **Result:** fallback pulses are ≥ 6 h apart (`FALLBACK_MIN_INTERVAL_S`), only inside windows, skip for rain, and are recorded only once Heartwood opens the valve (a `Busy` rejection retries). Auto zones get one combined "watering on a safe schedule" notification, repeated at most daily. Simulation: without fallback, basil is too dry for 17 h (96 h outage) to 60 h (144 h); with it, 0 h at a cost of 1–3 L drainage (`cargo run -p tendrix-terrarium --example fallback_compare`). Mutation check: removing the cap fails 5 tests.
 - **Done when:**
-  - [ ] Unit tests: fallback once per window; cap at 50 %; not in Watch/Ask; not without any past reading
-  - [ ] Terrarium scenario: basil 0 h dry stress; fallback water ≤ 50 % of budget per day
-  - [ ] All existing tests still pass
+  - [x] Unit tests: fallback once per window; cap at 50 %; not in Watch/Ask; not without any past reading
+  - [x] Terrarium scenario: basil 0 h dry stress; fallback water ≤ 50 % of budget per day
+  - [x] All existing tests still pass
 
 ### P1-T03 — Heartwood additions for the service ⬜
 - **Spec:** HUB-007, HUB-009, HUB-012, SAF-010, SAF-026 · **Depends on:** P1-T01 · **Size:** L · 🤖

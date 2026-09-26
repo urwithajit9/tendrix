@@ -20,8 +20,15 @@ fn tendrix_keeps_every_zone_healthy_and_saves_water() {
                 "{}: {} was waterlogged",
                 sc.key, bed.name
             );
+            // A fallback pulse waters without seeing the soil, so the outage
+            // scenario may drain a little (bounded below).
+            let max_drain = if sc.key == "sensor-outage-heatwave" {
+                3.0
+            } else {
+                0.5
+            };
             assert!(
-                stats.drained_l < 0.5,
+                stats.drained_l < max_drain,
                 "{}: {} drained {} L",
                 sc.key,
                 bed.name,
@@ -73,4 +80,57 @@ fn injected_faults_are_caught() {
         t.leaked_l * 5.0 < b.leaked_l,
         "no clear advantage over the timer on leaks"
     );
+}
+
+#[test]
+fn fallback_protects_plants_during_a_long_sensor_outage() {
+    let with = run_tendrix(&scenarios::sensor_outage_heatwave(true));
+    let without = run_tendrix(&scenarios::sensor_outage_heatwave(false));
+    let basil = |r: &tendrix_terrarium::run::RunResult| r.beds[0].dry_stress_s;
+    assert_eq!(
+        basil(&with),
+        0,
+        "fallback should keep basil out of dry stress"
+    );
+    assert!(
+        basil(&without) > 3600,
+        "scenario no longer shows the need for a fallback ({} s dry)",
+        basil(&without)
+    );
+    // One combined notification per day, not one every few hours.
+    let notes = with
+        .log
+        .iter()
+        .filter(|l| l.contains("safe schedule"))
+        .count();
+    assert!((1..=5).contains(&notes), "{notes} fallback notifications");
+}
+
+#[test]
+fn fallback_never_exceeds_half_the_daily_budget() {
+    let sc = scenarios::sensor_outage_heatwave(true);
+    let half_min = sc.zones[0].max_daily_s / 60 / 2;
+    let r = run_tendrix(&sc);
+    // During the outage (days 4–7), basil's daily watering must stay within half its budget.
+    for day in 5..=7 {
+        let prefix = format!("day {day} ");
+        let minutes: u64 = r
+            .log
+            .iter()
+            .filter(|l| l.starts_with(&prefix) && l.contains("[water] Basil"))
+            .filter_map(|l| {
+                l.split("watered ")
+                    .nth(1)?
+                    .split(' ')
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .sum();
+        assert!(
+            minutes <= half_min,
+            "day {day}: basil watered {minutes} min > {half_min}"
+        );
+        assert!(minutes > 0, "day {day}: no fallback watering at all");
+    }
 }

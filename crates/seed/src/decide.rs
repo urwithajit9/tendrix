@@ -11,6 +11,14 @@
 //! reaches the profile's *target* (mid-range). Short pulses avoid run-off in
 //! containers and let the sensor see the real effect of each pulse, so no
 //! per-zone flow calibration is needed.
+//!
+//! ## Stale-sensor fallback (DEC-011)
+//! A zone in **Auto** mode whose sensor has stopped reporting (but reported at
+//! least once) does not simply wait: it waters one pulse inside a watering
+//! window, no more often than every [`FALLBACK_MIN_INTERVAL_S`], and never more
+//! than half of its daily budget in total that day. This keeps plants alive
+//! through a sensor outage in a heatwave with little risk of overwatering.
+//! Watch and Ask zones only notify.
 
 use crate::almanac::PlantProfile;
 use crate::time::{Secs, Ts};
@@ -21,6 +29,9 @@ pub const WATERLOGGED_MARGIN: f32 = 15.0;
 /// Moisture this far below the profile's low end is critical: water even
 /// outside windows or when rain is forecast (the plant may not survive waiting).
 pub const CRITICAL_MARGIN: f32 = 10.0;
+/// Minimum time between two fallback pulses for a zone with a stale sensor.
+/// Six hours allows at most one pulse per default window (05–09, 18–21).
+pub const FALLBACK_MIN_INTERVAL_S: Secs = 6 * crate::time::HOUR;
 
 /// Weather information relevant to watering.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -62,8 +73,12 @@ pub enum Decision {
     /// Auto mode (or approved Ask): open the zone valve for `duration_s`.
     Water {
         duration_s: Secs,
+        /// Latest moisture reading (for a fallback pulse: the last one seen).
         pct: f32,
+        /// Critically dry: windows and rain skip were overridden.
         emergency: bool,
+        /// Stale-sensor fallback pulse (DEC-011), not a normal cycle.
+        fallback: bool,
     },
     /// Ask mode: propose watering; waits for user approval.
     Suggest { duration_s: Secs, pct: f32 },
@@ -102,12 +117,15 @@ pub fn decide_watering(
         };
     };
     if now.since(reading.at) > zone.stale_after_s {
-        return Decision::Hold {
-            reason: HoldReason::NoReading,
-            alert: Some(ZoneAlert::SensorStale {
-                last_seen: reading.at,
-            }),
-        };
+        return stale_fallback(
+            zone,
+            state,
+            weather,
+            now,
+            utc_offset_s,
+            reading.pct,
+            reading.at,
+        );
     }
     let pct = reading.pct;
 
@@ -170,14 +188,60 @@ pub fn decide_watering(
             duration_s,
             pct,
             emergency: critical,
+            fallback: false,
         },
         Mode::Ask if state.approved => Decision::Water {
+            fallback: false,
             duration_s,
             pct,
             emergency: critical,
         },
         Mode::Ask => Decision::Suggest { duration_s, pct },
         Mode::Watch => Decision::Notify { pct },
+    }
+}
+
+/// The decision for a zone whose last reading is stale (DEC-011).
+fn stale_fallback(
+    zone: &ZoneConfig,
+    state: &ZoneState,
+    weather: &WeatherOutlook,
+    now: Ts,
+    utc_offset_s: i32,
+    last_pct: f32,
+    last_seen: Ts,
+) -> Decision {
+    let hold = Decision::Hold {
+        reason: HoldReason::NoReading,
+        alert: Some(ZoneAlert::SensorStale { last_seen }),
+    };
+    if zone.mode != Mode::Auto || !zone.fallback {
+        return hold;
+    }
+    if !zone.in_window(now.local_hour(utc_offset_s)) {
+        return hold;
+    }
+    if zone.outdoor && weather.rain_next_12h_mm >= zone.rain_skip_mm {
+        return hold;
+    }
+    if state
+        .last_fallback
+        .is_some_and(|t| now.since(t) < FALLBACK_MIN_INTERVAL_S)
+    {
+        return hold;
+    }
+    let day = now.local_day(utc_offset_s);
+    let cap = zone.max_daily_s / 2;
+    let remaining = cap.saturating_sub(state.watered_on(day));
+    let duration_s = zone.pulse_s.min(remaining);
+    if duration_s == 0 {
+        return hold;
+    }
+    Decision::Water {
+        duration_s,
+        pct: last_pct,
+        emergency: false,
+        fallback: true,
     }
 }
 
@@ -230,7 +294,8 @@ mod tests {
             Decision::Water {
                 duration_s: z.pulse_s,
                 pct: 25.0,
-                emergency: false
+                emergency: false,
+                fallback: false
             }
         );
     }
@@ -383,7 +448,8 @@ mod tests {
             Decision::Water {
                 duration_s: 60,
                 pct: 25.0,
-                emergency: false
+                emergency: false,
+                fallback: false
             }
         );
         s.add_watering(0, 60);
@@ -416,5 +482,112 @@ mod tests {
             decide(&ask, &p, &s, &w, SEVEN_AM),
             Decision::Water { .. }
         ));
+    }
+
+    // ---- stale-sensor fallback (DEC-011) -------------------------------------
+
+    fn stale_at(now: Ts) -> ZoneState {
+        // Last reading 3 h before `now`: stale (default stale_after is 2 h).
+        state_with(20.0, now - 3 * HOUR)
+    }
+
+    fn is_fallback(d: Decision) -> bool {
+        matches!(d, Decision::Water { fallback: true, .. })
+    }
+
+    #[test]
+    fn stale_sensor_in_auto_waters_one_capped_pulse_in_window() {
+        let (z, p) = basil_zone();
+        let w = WeatherOutlook::default();
+        let d = decide(&z, &p, &stale_at(SEVEN_AM), &w, SEVEN_AM);
+        assert_eq!(
+            d,
+            Decision::Water {
+                duration_s: z.pulse_s,
+                pct: 20.0,
+                emergency: false,
+                fallback: true
+            }
+        );
+        // Outside a window: hold with the stale alert.
+        assert!(matches!(
+            decide(&z, &p, &stale_at(NOON), &w, NOON),
+            Decision::Hold {
+                reason: HoldReason::NoReading,
+                alert: Some(ZoneAlert::SensorStale { .. })
+            }
+        ));
+    }
+
+    #[test]
+    fn fallback_is_spaced_out() {
+        let (z, p) = basil_zone();
+        let w = WeatherOutlook::default();
+        let mut s = stale_at(SEVEN_AM);
+        s.last_fallback = Some(SEVEN_AM - HOUR);
+        assert!(!is_fallback(decide(&z, &p, &s, &w, SEVEN_AM)));
+        // Evening window, more than FALLBACK_MIN_INTERVAL_S later: allowed again.
+        let evening = Ts(19 * HOUR);
+        let mut s = stale_at(evening);
+        s.last_fallback = Some(SEVEN_AM - HOUR);
+        assert!(is_fallback(decide(&z, &p, &s, &w, evening)));
+    }
+
+    #[test]
+    fn fallback_never_exceeds_half_the_daily_budget() {
+        let (z, p) = basil_zone();
+        let w = WeatherOutlook::default();
+        let half = z.max_daily_s / 2;
+        let mut s = stale_at(SEVEN_AM);
+        s.add_watering(0, half - 60);
+        assert_eq!(
+            decide(&z, &p, &s, &w, SEVEN_AM),
+            Decision::Water {
+                duration_s: 60,
+                pct: 20.0,
+                emergency: false,
+                fallback: true
+            }
+        );
+        s.add_watering(0, 60);
+        assert!(!is_fallback(decide(&z, &p, &s, &w, SEVEN_AM)));
+    }
+
+    #[test]
+    fn fallback_only_in_auto_and_only_when_enabled() {
+        let (z, p) = basil_zone();
+        let w = WeatherOutlook::default();
+        let s = stale_at(SEVEN_AM);
+        for mode in [Mode::Watch, Mode::Ask] {
+            let zm = z.clone().with_mode(mode);
+            assert!(!is_fallback(decide(&zm, &p, &s, &w, SEVEN_AM)), "{mode:?}");
+        }
+        let mut off = z.clone();
+        off.fallback = false;
+        assert!(!is_fallback(decide(&off, &p, &s, &w, SEVEN_AM)));
+        // Never without any past reading.
+        assert!(!is_fallback(decide(
+            &z,
+            &p,
+            &ZoneState::default(),
+            &w,
+            SEVEN_AM
+        )));
+    }
+
+    #[test]
+    fn fallback_respects_rain_skip_outdoors() {
+        let (z, p) = basil_zone();
+        let rain = WeatherOutlook {
+            rain_next_12h_mm: 10.0,
+            max_temp_next_24h_c: None,
+        };
+        assert!(!is_fallback(decide(
+            &z,
+            &p,
+            &stale_at(SEVEN_AM),
+            &rain,
+            SEVEN_AM
+        )));
     }
 }

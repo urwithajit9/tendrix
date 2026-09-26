@@ -37,7 +37,7 @@ Any change touching them needs a test that fails without the change.
 | ID | Requirement | Where enforced | Status |
 |---|---|---|---|
 | SAF-030 | Pump runs only with a tank reading < 1 h old and ≥ `tank_min_pct` | Heartwood | ✅ |
-| SAF-031 | Stale-sensor fallback never exceeds 50 % of the zone's daily budget (DEC-011) | Seed | ⬜ |
+| SAF-031 | Stale-sensor fallback never exceeds 50 % of the zone's daily budget (DEC-011) | Seed | ✅ |
 | SAF-032 | Frost guard (optional per site) blocks and stops watering below the set air temperature | Heartwood | ✅ |
 | SAF-033 | Remote commands are subject to exactly the same limits as automation | Heartwood | ✅ |
 

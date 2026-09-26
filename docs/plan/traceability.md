@@ -24,6 +24,6 @@ adds or modifies a safety test.
 | SAF-025 Flow thresholds scale with expected flow | `heartwood::tests::flow_thresholds_follow_expected_zone_flow`; `terrarium::healthy_gardens_raise_no_alarms` | ✅ |
 | SAF-026 All Guards offline ⇒ reject opens | P1-T03 tests | ⬜ |
 | SAF-030 Pump needs fresh tank level | `heartwood::tests::pump_needs_fresh_tank_level_and_stops_when_low`, `stale_tank_reading_stops_the_pump` | ✅ |
-| SAF-031 Fallback ≤ 50 % budget | P1-T02 tests | ⬜ |
+| SAF-031 Fallback ≤ 50 % budget | `seed::decide::tests::fallback_never_exceeds_half_the_daily_budget`; `terrarium::fallback_never_exceeds_half_the_daily_budget`; `cambium::tests::stale_sensor_fallback_waters_and_notifies_once` | ✅ |
 | SAF-032 Frost guard | `heartwood::tests::frost_guard_blocks_and_closes` | ✅ |
 | SAF-033 Same limits for remote commands | invariants (all sources treated equally); API e2e (P1-T15) | ✅ / ⬜ e2e |
