@@ -65,7 +65,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Unit tests for each new variant
 - **Result:** `SafetySnapshot` also carries wet leak sensors (found by the invariant test: without them a lockout could be cleared after a restart while a sensor was still wet). With a frost guard, an unknown or > 1 h old air temperature now blocks new watering (also found by the invariant test: after a restart the frost guard was blind). `Event::ValveLink` handles unreachable Stems. Serialization of the snapshot waits for serde (P1-T01); the struct is plain data. Invariant test now injects ~1,900 restarts per config across 40 seeds; mutation checks on restore and Guard logic each fail ≥ 2 tests.
 
-### P1-T04 — `no_std + alloc` core 🔄 (waiting for first CI run)
+### P1-T04 — `no_std + alloc` core ✅
 - **Spec:** DEC-012, FW-060, FW-063 · **Depends on:** P1-T01 · **Size:** M · 🤖
 - **Do:**
   - `#![cfg_attr(not(feature = "std"), no_std)]` in seed, heartwood, cambium; `extern crate alloc`; `std` feature on by default.
@@ -73,9 +73,15 @@ driven by simulated devices, with the safety core in charge.
   - Floats: avoid `f32` methods missing in core (`abs` is fine; check `max`, `clamp`) or use `libm`.
   - CI job: `cargo build -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features --target riscv32imac-unknown-none-elf`.
 - **Done when:**
-  - [ ] no_std build passes in CI for the RISC-V target — job `no-std-riscv` added; the build sandbox has no RISC-V target, so this is unconfirmed until CI runs
-  - [ ] Size report (`cargo bloat` or `size`) recorded in DEVELOPMENT.md
-- **Progress:** `std` feature (default on) in seed/heartwood/cambium; everything uses `alloc`/`core`. `cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features -- -D warnings` passes on the host (with `#![no_std]` any `std::` use fails to compile). Next: confirm the RISC-V job, then record `size` of a minimal firmware using the crates.
+  - [x] no_std build passes in CI for the RISC-V target — job `no-std-riscv`, and confirmed locally after installing the target
+  - [x] Size report (`cargo bloat` or `size`) recorded in DEVELOPMENT.md
+- **Result:** all three core crates build for `riscv32imac-unknown-none-elf` with
+  `--no-default-features`, and with `--features serde`. Total `.text` is 48.4 KiB
+  (50.5 KiB with serde) and — the more useful number — `.data` and `.bss` are
+  **zero**: the crates hold no static state, so FW-063's 128 KB RAM budget is set
+  by what the firmware allocates, not by the libraries. See DEVELOPMENT.md
+  finding 18 for the per-crate table and the caveat that this is a pre-link upper
+  bound; the authoritative figure needs a linked image (P2-T11).
 
 ### P1-T05 — Genome codegen ✅
 - **Spec:** PRO-001…006 · **Depends on:** — · **Size:** L · 🤖

@@ -98,6 +98,28 @@ choices:
     a sender could claim `locks_out: false` for a leak and talk the hub out of a
     lockout. It is written on the way out and ignored on the way in.
 
+18. **The core has no static state at all, which is the useful half of the size
+    answer.** (P1-T04.) Built for `riscv32imac-unknown-none-elf`, the three core
+    crates report **0 bytes** of `.data` and `.bss`. Every byte of state is
+    caller-owned, so the Sprout Solo RAM budget (FW-063, < 128 KB) is set by what
+    the firmware allocates for its zones and buffers, not by the libraries. Code
+    size for the same target:
+
+    | Crate | `.text` (no features) | with `serde` |
+    |---|---|---|
+    | `tendrix-seed` | 4,830 B | 6,643 B |
+    | `tendrix-heartwood` | 36,456 B | 36,773 B |
+    | `tendrix-cambium` | 8,258 B | 8,258 B |
+    | **Total** | **49,544 B (48.4 KiB)** | **51,674 B (50.5 KiB)** |
+
+    Measured with `llvm-size -t` over the release `.rlib`s, LTO disabled so the
+    objects are real ELF rather than bitcode. This is an **upper bound**: nothing
+    has been linked or dead-code-eliminated yet, and `serde` costs ~2 KiB before
+    the linker discards the half of it a given firmware never calls. Against
+    FW-063's 1.5 MB firmware budget, ~48 KiB of logic is not the constraint; the
+    radio stack will be. The authoritative figure needs a linked image and belongs
+    to P2-T11.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -129,6 +151,14 @@ generated `tendrix_genome::v1` and the conversions to and from the Seed domain
 types; Seed itself stays proto-free, because it is the one crate the firmware,
 the simulator and the app bindings all compile and it must not depend on a code
 generator.
+
+### P1-T04 (done)
+
+The RISC-V build is confirmed, not just configured: `riscv32imac-unknown-none-elf`
+was installed locally and all three core crates build for it with
+`--no-default-features`, and again with `--features serde`. Finding 18 has the
+size figures. Cambium's code size is identical with and without `serde` because
+its own types are not serialized yet (P1-T09); the feature only forwards to Seed.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,

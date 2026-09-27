@@ -17,8 +17,8 @@ pure safety-critical core. Start with:
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
   `crates/terrarium` (62 tests).
-* **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T05 ✅, P1-T14 ✅,
-  P1-T04 🔄 (confirm the `no-std-riscv` CI job).
+* **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
+  P1-T14 ✅.
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
