@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1ebff82afca8666acac540cf107add9b4a8c035c3d88ede5d1cd8d5debc89caa # shrinks to v = Requested
+cc d899e1a3c21699168bba28e1d5be6e2a62f4b2fdd55478694f3b217314fc594a # shrinks to v = CloseValve { valve: ValveId(0), reason: TankLow, ran_s: 0 }

@@ -77,16 +77,36 @@ driven by simulated devices, with the safety core in charge.
   - [ ] Size report (`cargo bloat` or `size`) recorded in DEVELOPMENT.md
 - **Progress:** `std` feature (default on) in seed/heartwood/cambium; everything uses `alloc`/`core`. `cargo clippy -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features -- -D warnings` passes on the host (with `#![no_std]` any `std::` use fails to compile). Next: confirm the RISC-V job, then record `size` of a minimal firmware using the crates.
 
-### P1-T05 — Genome codegen ⬜
+### P1-T05 — Genome codegen ✅
 - **Spec:** PRO-001…006 · **Depends on:** — · **Size:** L · 🤖
 - **Do:**
   - Extend `genome/tendrix/v1/hub.proto` with PRO-006 messages; add `buf.yaml`, run `buf lint`.
   - `crates/genome`: `prost-build` (use `protoc-bin-vendored`) → `tendrix_genome::v1`.
   - `From`/`TryFrom` conversions between Genome types and `seed` domain types (seed stays proto-free).
   - Round-trip tests for every conversion.
+- **Result:** all eight PRO-006 messages added, plus `SafetyState` (the 6.2 topic
+  table needs it for retained `hub/safety/state`, and adding it now saves P1-T08
+  a schema change and a retag) and `PlantProfile` (spec 6.7 `down/config` syncs
+  profiles). `crates/genome` generates `tendrix_genome::v1` with `prost-build`
+  and `protoc-bin-vendored`, so no machine needs a `protoc` installed.
+  Conversions are asymmetric on purpose: outbound `From` is infallible, inbound
+  `TryFrom` returns `DecodeError` for a missing submessage, an `UNSPECIFIED` or
+  unknown enum value, an empty `oneof`, or an id that does not fit `u16`. That
+  last one matters: ids are `uint32` on the wire, so truncating would open the
+  wrong valve rather than failing. `Alarm.locks_out` is written on the wire for
+  consumers that do not know every variant but is **recomputed** on receipt, so a
+  sender cannot talk a hub out of a lockout. Mutation checks: silent id
+  truncation fails 1 test, an unknown `CloseReason` defaulting to `Completed`
+  fails 3, and dropping the DEC-011 `fallback` flag fails 2. Tests: 83 by
+  default, 95 with `--all-features`.
+- **Not converted here:** `Notification` and `CambiumCommand` have no `seed`
+  equivalent (they are Cambium-level types) → P1-T09. `ValveCommand`/`ValveAck`/
+  `SafetyState`/`DeviceInfo`/`Heartbeat` are driver- and service-level → P1-T08.
+  The `.proto` definitions for all of them are in place, so neither task needs a
+  schema change.
 - **Done when:**
-  - [ ] Every `seed::msg` type round-trips through Genome losslessly (property test)
-  - [ ] `buf lint` passes; `buf breaking` wired in CI against `main`
+  - [x] Every `seed::msg` type round-trips through Genome losslessly (property test)
+  - [x] `buf lint` passes; `buf breaking` wired in CI against `main`
 
 ### P1-T06 — `hub-common` ⬜
 - **Spec:** 02 §2.5, HUB paths · **Depends on:** P1-T05 · **Size:** M · 🤖

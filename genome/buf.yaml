@@ -1,0 +1,14 @@
+# Genome is the single source of truth for every Tendrix wire message (PRO-001).
+# The module root is this directory, so `tendrix/v1/hub.proto` matches package
+# `tendrix.v1` as buf's PACKAGE_DIRECTORY_MATCH rule requires.
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+breaking:
+  # Field numbers are never reused and breaking changes create tendrix.v2
+  # (PRO-003), so the wire format must stay compatible within v1.
+  use:
+    - WIRE_JSON

@@ -84,6 +84,20 @@ choices:
     shrank the same failure to exactly three `Open` operations. Breadth is the
     PRNG sweep's job; the property test's job is the smallest reproduction.
 
+16. **Wire ids are wider than domain ids, and that is a safety boundary.**
+    (P1-T05.) Genome carries ids as `uint32`; `ZoneId`, `ValveId` and `SensorId`
+    are `u16`. The tempting conversion is `value as u16`, which turns valve
+    65_537 into valve 1 — a wrong valve opening, with every Heartwood guarantee
+    intact and useless. Inbound conversion refuses anything that does not fit.
+    The same applies to every enum: `UNSPECIFIED` is what an unset field decodes
+    to, and an unknown number means the sender is newer, so both are errors
+    rather than a default.
+17. **Derived fields on the wire must be recomputed, not trusted.** (P1-T05.)
+    `Alarm.locks_out` is sent so that a consumer which does not know every alarm
+    variant can still tell a lockout from a warning. If the receiver *read* it,
+    a sender could claim `locks_out: false` for a leak and talk the hub out of a
+    lockout. It is written on the way out and ignored on the way in.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -107,6 +121,25 @@ sources (SEC-007).
 
 Findings 12–15 above all came out of this task, and three of the four were only
 visible because the tests were written first (DEC-022).
+
+### P1-T05 (done)
+
+Genome is now generated rather than hand-written. `crates/genome` holds the
+generated `tendrix_genome::v1` and the conversions to and from the Seed domain
+types; Seed itself stays proto-free, because it is the one crate the firmware,
+the simulator and the app bindings all compile and it must not depend on a code
+generator.
+
+Findings 16 and 17 are the two that matter, and both are about the same thing:
+the wire types are deliberately wider and more permissive than the domain types,
+so the conversion *is* the validation boundary. Everything past it can assume a
+`ValveId` means a real valve.
+
+`protoc` is vendored by the build (`protoc-bin-vendored`), so no developer
+machine or CI runner needs one installed and every build uses the same compiler.
+`buf lint` and `buf breaking` run in CI against `main`: the `.proto` files are
+consumed by four other repositories, so a breaking change has to be caught here
+(PRO-003, PRO-005).
 
 ## Next steps
 

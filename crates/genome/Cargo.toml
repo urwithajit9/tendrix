@@ -1,0 +1,27 @@
+[package]
+name = "tendrix-genome"
+description = "Generated Tendrix wire types (Genome protobuf) and conversions to the Seed domain types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# Consumed by git tag (DEC-021), never pushed to a registry.
+publish = false
+
+[dependencies]
+# Errors: thiserror in libraries, anyhow only in binaries (CLAUDE.md).
+thiserror = "2.0"
+prost = "0.13"
+tendrix-seed = { path = "../seed" }
+
+[build-dependencies]
+prost-build = "0.13"
+# Vendors its own protoc, so neither a developer machine nor CI needs one
+# installed and every build uses the same compiler version.
+protoc-bin-vendored = "3.1"
+
+[dev-dependencies]
+proptest = "1.5"
+
+[lints]
+workspace = true

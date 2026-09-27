@@ -155,3 +155,293 @@ message Action {
 message ValveOpened { ValveId valve = 1; uint64 until = 2; }
 message ValveClosed { ValveId valve = 1; CloseReason reason = 2; uint64 ran_s = 3; }
 message Rejected    { optional ValveId valve = 1; RejectReason reason = 2; }
+
+// ---- Heartwood -> Stem: valve leases (PRO-020…023) -------------------------
+
+enum OutputFault {
+  OUTPUT_FAULT_UNSPECIFIED = 0;
+  OUTPUT_FAULT_OPEN_COIL = 1;
+  OUTPUT_FAULT_SHORT = 2;
+  OUTPUT_FAULT_OVERCURRENT = 3;
+}
+
+// An open command is valid for `lease_s` only: the Stem closes the output when
+// the lease expires unless a newer command renews it (FW-050, PRO-020). This is
+// what makes a hub crash or a network drop safe on its own.
+message ValveCommand {
+  uint64 at = 1;
+  // Strictly increasing per Stem; the Stem ignores stale or replayed values
+  // (PRO-021).
+  uint64 seq = 2;
+  uint32 output = 3;
+  bool open = 4;
+  // Seconds, <= 120. Ignored when `open` is false.
+  uint32 lease_s = 5;
+}
+
+// The Stem's answer, within 500 ms, carrying its *actual* output state (PRO-022).
+message ValveAck {
+  uint64 at = 1;
+  uint64 seq = 2;
+  uint32 output = 3;
+  bool is_open = 4;
+  optional OutputFault fault = 5;
+}
+
+// ---- Heartwood -> hub-api, Pollen: safety state ---------------------------
+
+// Retained on `hub/safety/state` so a restarting service or a reconnecting app
+// learns the current safety posture without waiting for the next event.
+message SafetyState {
+  uint64 at = 1;
+  optional Alarm lockout = 2;
+  repeated SensorId wet_sensors = 3;
+  repeated ValveId faulted_valves = 4;
+  repeated ValveId open_valves = 5;
+  bool supply_on = 6;
+}
+
+// ---- zones ----------------------------------------------------------------
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_WATCH = 1;
+  MODE_ASK = 2;
+  MODE_AUTO = 3;
+}
+
+// Local-time window in which a watering cycle may *start*. `end_hour` is
+// exclusive, and a window may wrap past midnight (22..4).
+message WateringWindow {
+  uint32 start_hour = 1;
+  uint32 end_hour = 2;
+}
+
+message PlantProfile {
+  string key = 1;
+  string name = 2;
+  float moisture_low = 3;
+  float moisture_high = 4;
+  float temp_min_c = 5;
+  float temp_max_c = 6;
+  float humidity_min = 7;
+  float humidity_max = 8;
+}
+
+message ZoneConfig {
+  ZoneId zone = 1;
+  string name = 2;
+  string profile_key = 3;
+  ValveId valve = 4;
+  Mode mode = 5;
+  bool outdoor = 6;
+  // Empty means "any time".
+  repeated WateringWindow windows = 7;
+  uint64 pulse_s = 8;
+  uint64 soak_s = 9;
+  uint64 max_daily_s = 10;
+  uint64 stale_after_s = 11;
+  float rain_skip_mm = 12;
+  float heat_boost_at_c = 13;
+  float heat_boost_pct = 14;
+  bool fallback = 15;
+}
+
+// The latest moisture reading a zone is working from. Distinct from
+// SoilReading, which is the raw telemetry a Root sends.
+message MoistureReading {
+  float pct = 1;
+  uint64 at = 2;
+}
+
+// Retained per zone on `hub/zone/<id>/state` (HUB-022).
+message ZoneState {
+  ZoneId zone = 1;
+  optional MoistureReading moisture = 2;
+  bool watering_now = 3;
+  optional uint64 last_watering_end = 4;
+  bool in_cycle = 5;
+  bool approved = 6;
+  // Local calendar day the `watered_today_s` counter refers to.
+  int64 day = 7;
+  uint64 watered_today_s = 8;
+  optional uint64 last_fallback = 9;
+}
+
+// ---- decisions ------------------------------------------------------------
+
+enum HoldReason {
+  HOLD_REASON_UNSPECIFIED = 0;
+  HOLD_REASON_MOIST_ENOUGH = 1;
+  HOLD_REASON_WATERING_NOW = 2;
+  HOLD_REASON_SOAKING = 3;
+  HOLD_REASON_NO_READING = 4;
+  HOLD_REASON_DAILY_LIMIT = 5;
+  HOLD_REASON_RAIN_EXPECTED = 6;
+  HOLD_REASON_OUTSIDE_WINDOW = 7;
+}
+
+message ZoneAlert {
+  oneof kind {
+    bool no_reading = 1;
+    uint64 sensor_stale_last_seen = 2;
+    float waterlogged_pct = 3;
+    float daily_limit_reached_pct = 4;
+  }
+}
+
+// What Seed decided for one zone on one tick.
+message Decision {
+  message Hold {
+    HoldReason reason = 1;
+    optional ZoneAlert alert = 2;
+  }
+  message Water {
+    uint64 duration_s = 1;
+    float pct = 2;
+    // Critically dry: windows and rain skip were overridden.
+    bool emergency = 3;
+    // Stale-sensor fallback pulse (DEC-011), not a normal cycle.
+    bool fallback = 4;
+  }
+  message Suggest {
+    uint64 duration_s = 1;
+    float pct = 2;
+  }
+  message Notify {
+    float pct = 1;
+  }
+  oneof kind {
+    Hold hold = 10;
+    Water water = 11;
+    Suggest suggest = 12;
+    Notify notify = 13;
+  }
+}
+
+// ---- app / API -> Cambium (HUB-023) ---------------------------------------
+
+message CambiumCommand {
+  message SetMode {
+    ZoneId zone = 1;
+    Mode mode = 2;
+  }
+  message Approve {
+    ZoneId zone = 1;
+  }
+  message WaterNow {
+    ZoneId zone = 1;
+    uint64 duration_s = 2;
+  }
+  // Absent `until` means "hold until a person resumes".
+  message HoldSite {
+    optional uint64 until = 1;
+  }
+  message Resume {}
+  message SetAwayMode {
+    bool away = 1;
+  }
+  uint64 at = 1;
+  oneof kind {
+    ZoneConfig set_zone_config = 10;
+    SetMode set_mode = 11;
+    Approve approve = 12;
+    WaterNow water_now = 13;
+    HoldSite hold_site = 14;
+    Resume resume = 15;
+    SetAwayMode set_away_mode = 16;
+  }
+}
+
+// ---- Cambium -> people ----------------------------------------------------
+
+message Notification {
+  message ZoneDry {
+    ZoneId zone = 1;
+    float pct = 2;
+  }
+  message WateringSuggested {
+    ZoneId zone = 1;
+    uint64 duration_s = 2;
+    float pct = 3;
+  }
+  message NoReading {
+    ZoneId zone = 1;
+  }
+  message SensorStale {
+    ZoneId zone = 1;
+    uint64 last_seen = 2;
+  }
+  message Waterlogged {
+    ZoneId zone = 1;
+    float pct = 2;
+  }
+  message DailyLimitReached {
+    ZoneId zone = 1;
+    float pct = 2;
+  }
+  message WateringBlocked {
+    ZoneId zone = 1;
+    RejectReason reason = 2;
+  }
+  message FallbackWatering {
+    ZoneId zone = 1;
+    uint64 last_seen = 2;
+  }
+  uint64 at = 1;
+  oneof kind {
+    ZoneDry zone_dry = 10;
+    WateringSuggested watering_suggested = 11;
+    NoReading no_reading = 12;
+    SensorStale sensor_stale = 13;
+    Waterlogged waterlogged = 14;
+    DailyLimitReached daily_limit_reached = 15;
+    WateringBlocked watering_blocked = 16;
+    Alarm safety = 17;
+    bool lockout_cleared = 18;
+    FallbackWatering fallback_watering = 19;
+  }
+}
+
+// ---- weather (Pollen -> Cambium, retained) --------------------------------
+
+message WeatherOutlook {
+  uint64 at = 1;
+  float rain_next_12h_mm = 2;
+  // Absent means unknown: no heat boost (HUB-027).
+  optional float max_temp_next_24h_c = 3;
+}
+
+// ---- devices --------------------------------------------------------------
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_HUB = 1;
+  DEVICE_KIND_STEM = 2;
+  DEVICE_KIND_ROOT = 3;
+  DEVICE_KIND_LEAF = 4;
+  DEVICE_KIND_GUARD = 5;
+  DEVICE_KIND_RADIO = 6;
+}
+
+// Retained on `dev/<device_id>/info`.
+message DeviceInfo {
+  uint64 at = 1;
+  string device_id = 2;
+  DeviceKind kind = 3;
+  string name = 4;
+  string fw_version = 5;
+  optional uint32 battery_mv = 6;
+  optional int32 rssi_dbm = 7;
+  uint64 last_seen = 8;
+}
+
+// ---- liveness -------------------------------------------------------------
+
+// Cambium publishes one every 10 s; Heartwood's engine watchdog closes every
+// valve if they stop arriving (SAF-009, HUB-013).
+message Heartbeat {
+  uint64 at = 1;
+  string service = 2;
+  uint64 uptime_s = 3;
+}

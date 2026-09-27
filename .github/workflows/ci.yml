@@ -54,6 +54,26 @@ jobs:
           # deny.toml checks the riscv32 target too, so all three are resolved.
           arguments: --all-features
 
+  genome:
+    # The wire contracts are the source of truth for every repository (PRO-001),
+    # so they are linted, and checked for breaking changes against main (PRO-003,
+    # PRO-005). A break here silently desynchronises the firmware, app and cloud.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # buf breaking needs history to compare against main.
+          fetch-depth: 0
+      - uses: bufbuild/buf-action@v1
+        with:
+          input: genome
+          against: "https://github.com/${{ github.repository }}.git#branch=main,subdir=genome"
+          # Linting and breaking-change detection only; code generation happens
+          # in each repository's own build (prost here, micropb in the firmware).
+          setup_only: false
+          push: false
+          archive: false
+
   no-std-riscv:
     # The core crates must build for the ESP32-C6 (Sprout Solo, DEC-012).
     runs-on: ubuntu-latest

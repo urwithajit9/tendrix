@@ -15,7 +15,8 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 | `crates/heartwood` | **Heartwood** | Safety supervisor with final say over every valve and the water supply: run-time and daily limits, leak lockout, stuck-valve detection, no-flow, pump dry-run protection, frost guard, engine watchdog, restart safety (snapshot/restore), Guard and Stem liveness. |
 | `crates/cambium` | **Cambium** | Rules engine: runs Seed's decision per zone, sends commands to Heartwood, keeps zone state in sync, deduplicates notifications. |
 | `crates/terrarium` | **Terrarium** | Garden simulator: soil water balance, weather, plumbing and injected faults. Runs Cambium + Heartwood against a fixed irrigation timer. |
-| `genome/` | **Genome** | Protobuf message contracts (draft v1). |
+| `crates/genome` | **Genome** | Generated wire types (`prost`) and the validating conversions to and from Seed's domain types. |
+| `genome/` | **Genome** | Protobuf message contracts (v1) — the source of truth for every repository. |
 
 ```
  sensors ──► Cambium ──(Command)──► Heartwood ──(Action)──► valves / supply
@@ -28,8 +29,8 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 63 tests, incl. randomized safety invariants
-cargo test --workspace --all-features       # 75 tests (adds the serde round-trips)
+cargo test --workspace                      # 83 tests, incl. randomized safety invariants
+cargo test --workspace --all-features       # 95 tests (adds the serde round-trips)
 cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list
@@ -63,7 +64,8 @@ for a real garden.
   Heartwood, and its guarantees are checked by randomized invariant tests
   over 600,000 events per run.
 * **No external crates in the core by default.** `serde` is an optional feature
-  (off by default, `no_std`-compatible); `prost` arrives with Genome codegen.
+  (off by default, `no_std`-compatible). `prost` lives in `crates/genome`, not in
+  the core crates, so the firmware keeps a dependency-free Seed.
   `proptest` is a dev-dependency only: it shrinks failures to a minimal
   reproduction, alongside the in-house PRNG sweep that covers far more ground.
 * **Tests before the feature** (DEC-022). Test cases come from the spec
