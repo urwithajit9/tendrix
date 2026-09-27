@@ -120,6 +120,43 @@ choices:
     radio stack will be. The authoritative figure needs a linked image and belongs
     to P2-T11.
 
+19. **A subscribe that returns before the broker confirms loses messages.**
+    (P1-T06.) The first bus integration test failed about half the time. The
+    instinct is to call it a flaky test and add a sleep; it was an API defect.
+    `Bus::subscribe` returned as soon as the SUBSCRIBE packet was queued, so a
+    publish could reach the broker first — and on a non-retained topic that
+    message is gone, with nothing logged. Every hub service subscribes at startup
+    and then expects to receive, so this would have hit all of them: Heartwood
+    subscribing to `dev/+/telemetry` and missing a leak report while reporting
+    itself healthy is the case that matters. `subscribe` now waits for the
+    broker's `SubAck`, matched to its request in order. 25 consecutive runs pass;
+    reverting the wait fails the regression test on its first round.
+    **The general lesson:** a flaky integration test is a hypothesis about a race
+    in the system, not a nuisance in the test.
+20. **The default MQTT stack ships known TLS vulnerabilities.** (P1-T06.) The
+    first `cargo deny` run after adding `rumqttc` and `rumqttd` failed:
+    `rustls-webpki` carried RUSTSEC-2026-0098/0099/0104 (name-constraint bypasses
+    and a reachable panic in CRL parsing) and `rustls-pemfile` is unmaintained.
+    That is not incidental — SEC-002 requires mutual TLS and CLD-002's per-site
+    EMQX ACLs key off certificate identity, so a name-constraint bypass is
+    directly on the threat model. `hub-common` talks to the local broker on
+    127.0.0.1 (HUB-030) and needs no TLS at all, so both crates are taken with
+    `default-features = false` and the stack leaves the tree.
+    **Carried forward:** DEC-008 chose `rumqttd` for Vein, which *does* need a
+    TLS listener for Wi-Fi devices. That choice now has a security dimension
+    beyond ACL support, and P1-T07 has to check which TLS stack the version it
+    picks actually pulls in. Do not resolve this with an `ignore` in `deny.toml`.
+21. **One crate asking for a feature turns it on for the whole workspace.**
+    (P1-T06.) `hub-common` depends on `seed` and `heartwood` with
+    `features = ["serde"]`, so Cargo's feature unification enables `serde` for
+    every workspace build. `cargo test --workspace` and
+    `cargo test --workspace --all-features` now report the same 142 tests, which
+    is fine — but it means a workspace build no longer demonstrates that the core
+    compiles *without* serde. That property is what the firmware depends on, and
+    it is now guarded only by the standalone `--no-default-features` clippy step
+    and the `no-std-riscv` job. Both are load-bearing; do not remove them
+    because "the workspace already builds".
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -159,6 +196,13 @@ was installed locally and all three core crates build for it with
 `--no-default-features`, and again with `--features serde`. Finding 18 has the
 size figures. Cambium's code size is identical with and without `serde` because
 its own types are not serialized yet (P1-T09); the feature only forwards to Seed.
+
+### P1-T06 (done)
+
+`crates/hub-common` holds the impurity the core crates are not allowed to have:
+files, sockets, clocks, signals. Findings 19–21 all came out of it, and 19 and 20
+were both found by tooling rather than by reading the code — a flaky test and a
+`cargo deny` run.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,

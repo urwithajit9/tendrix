@@ -16,6 +16,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 | `crates/cambium` | **Cambium** | Rules engine: runs Seed's decision per zone, sends commands to Heartwood, keeps zone state in sync, deduplicates notifications. |
 | `crates/terrarium` | **Terrarium** | Garden simulator: soil water balance, weather, plumbing and injected faults. Runs Cambium + Heartwood against a fixed irrigation timer. |
 | `crates/genome` | **Genome** | Generated wire types (`prost`) and the validating conversions to and from Seed's domain types. |
+| `crates/hub-common` | — | Shared hub-service plumbing: config loading and validation, MQTT bus, topics, logging, watchdog, shutdown, clock. |
 | `genome/` | **Genome** | Protobuf message contracts (v1) — the source of truth for every repository. |
 
 ```
@@ -29,8 +30,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 83 tests, incl. randomized safety invariants
-cargo test --workspace --all-features       # 95 tests (adds the serde round-trips)
+cargo test --workspace                      # 142 tests, incl. randomized safety invariants
 cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list

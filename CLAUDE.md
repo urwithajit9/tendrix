@@ -16,16 +16,17 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium` (62 tests).
+  `crates/terrarium`. The workspace is at **142 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
-  P1-T14 ✅.
+  P1-T06 ✅, P1-T14 ✅.
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **Next:** P1-T06 (`hub-common`) → P1-T07 → P1-T10 → P1-T08 → P1-T09 →
-  P1-T11 → P1-T12 → P1-T13 → P1-T15. Phases 2 (firmware) and 3 (cloud) can now
+* **Next:** P1-T07 (Vein) and P1-T10 (devsim) and P1-T11 (Rings) are all
+  unblocked by P1-T06 and independent of each other → P1-T08 → P1-T09 →
+  P1-T12 → P1-T13 → P1-T15. **Read DEVELOPMENT.md finding 20 before P1-T07:**
+  rumqttd's default TLS stack carries live advisories. Phases 2 (firmware) and 3 (cloud) can now
   start in parallel: both only needed P1-T05.
-* Phases 2 (firmware) and 3 (cloud) can start in parallel once P1-T05 is done.
 
 ## How to pick up a task
 
@@ -139,5 +140,6 @@ around these (scripts, checklists, test code) so the owner's part is short.
 * After changing shared crates or `.proto` files: bump the version, tag
   `core-vX.Y.Z`, then update the tag in the dependent repositories.
 
-See `docs/spec/02-architecture.md` §2.6 for the layout of this repository. ✅ exists today: `crates/{seed,heartwood,cambium,terrarium}`,
-`genome/tendrix/v1/hub.proto` (draft), `docs/`, CI workflow.
+See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
+✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,terrarium}`,
+`genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

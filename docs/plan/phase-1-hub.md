@@ -114,12 +114,32 @@ driven by simulated devices, with the safety core in charge.
   - [x] Every `seed::msg` type round-trips through Genome losslessly (property test)
   - [x] `buf lint` passes; `buf breaking` wired in CI against `main`
 
-### P1-T06 — `hub-common` ⬜
+### P1-T06 — `hub-common` ✅
 - **Spec:** 02 §2.5, HUB paths · **Depends on:** P1-T05 · **Size:** M · 🤖
 - **Do:** config loading (`serde` + `toml`, with validation errors that name the field), MQTT client wrapper over `rumqttc` (typed publish/subscribe of Genome messages, reconnect with backoff), `tracing` setup (journald + stdout), `sd_notify` ready/watchdog, graceful shutdown on SIGTERM, a `Clock` trait (real and fake).
+- **Result:** `crates/hub-common` with `config`, `topics`, `bus`, `clock`,
+  `telemetry`, `watchdog` and `shutdown`. 47 tests.
+  - `config` loads spec 05 §5.1's example verbatim and returns a
+    `HeartwoodSetup`: the `heartwood::Config` plus the valve wiring
+    (valve → Stem output) the driver needs for HUB-005/006, which is not part of
+    `Config`. Omitted limits keep the library defaults. Validation rejects a
+    daily budget below one run, zero limits, duplicate valve ids, two valves on
+    one Stem output, a master sharing a zone output, a pump or master site with
+    no supply output, and a site id that would alter an MQTT topic — each naming
+    the field.
+  - `topics` builds every topic in spec 06 §6.2 in one place, because Vein's
+    ACLs (PRO-030…033) are written against these exact strings. Parsing refuses
+    another site's topics and a zone number that does not fit a `ZoneId`.
+  - `bus` publishes and subscribes in domain types, restores subscriptions after
+    a reconnect (clean sessions lose them) and backs off on failure.
+- **Two things worth reading in DEVELOPMENT.md:** finding 19 (a subscribe that
+  returns before the broker confirms loses messages — a 50 % flaky test that was
+  an API defect, not a test defect) and finding 20 (`cargo deny` rejected the
+  TLS stack `rumqttc`/`rumqttd` pull in by default; `hub-common` needs no TLS,
+  and DEC-008's rumqttd choice for Vein now has a security dimension).
 - **Done when:**
-  - [ ] Unit tests for config validation and topic building
-  - [ ] Integration test: two clients exchange a Genome message through an embedded broker
+  - [x] Unit tests for config validation and topic building
+  - [x] Integration test: two clients exchange a Genome message through an embedded broker
 
 ### P1-T07 — Vein (broker) ⬜
 - **Spec:** HUB-030…032, PRO-030…033 · **Depends on:** P1-T06 · **Size:** L · 🤖

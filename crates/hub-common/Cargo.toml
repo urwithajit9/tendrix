@@ -1,0 +1,42 @@
+[package]
+name = "tendrix-hub-common"
+description = "Shared plumbing for the Grove Hub services: config, MQTT, logging, watchdog, shutdown, clock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed", features = ["serde"] }
+tendrix-heartwood = { path = "../heartwood", features = ["serde"] }
+tendrix-genome = { path = "../genome" }
+
+prost = "0.13"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt", "time", "macros", "signal", "sync"] }
+# No TLS here on purpose. hub-common speaks to the local broker on
+# 127.0.0.1 (HUB-030), so pulling in a TLS stack would add a certificate
+# verifier this crate never uses — and rumqttc's default rustls stack carries
+# RUSTSEC-2026-0098/0099/0100 in rustls-webpki. The device TLS listener is
+# Vein's (P1-T07) and the cloud client is Pollen's (P3-T08); each picks a
+# current TLS stack deliberately when it needs one.
+rumqttc = { version = "0.24", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-journald = "0.3"
+sd-notify = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+# The in-process test broker. No TLS, no websockets: the tests talk plaintext
+# over loopback, and rumqttd's default rustls stack carries advisories that
+# cargo-deny rightly rejects. Vein will make its own TLS decision (P1-T07,
+# DEC-008).
+rumqttd = { version = "0.20", default-features = false }
+tempfile = "3"
+
+[lints]
+workspace = true

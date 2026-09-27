@@ -99,8 +99,8 @@ tendrix/
 │   ├── heartwood/     ✅  safety state machine (library, std + no_std)
 │   ├── cambium/       ✅  rules engine (library, std + no_std)
 │   ├── terrarium/     ✅  simulator + regression tests
-│   ├── genome/        ⬜  generated protobuf types (prost)
-│   ├── hub-common/    ⬜  config loading, MQTT client, logging, sd_notify
+│   ├── genome/        ✅  generated protobuf types (prost) + domain conversions
+│   ├── hub-common/    ✅  config loading, MQTT client, logging, sd_notify
 │   ├── vein/          ⬜  broker binary
 │   ├── heartwood-svc/ ⬜  Heartwood process (wraps the library)
 │   ├── cambium-svc/   ⬜  Cambium process
@@ -113,7 +113,7 @@ tendrix/
 │   ├── canopy-api/    ⬜  cloud REST API
 │   ├── canopy-ingest/ ⬜
 │   └── canopy-workers/⬜
-├── genome/            🟡  .proto contracts (draft v1) — source of truth for every repo
+├── genome/            ✅  .proto contracts (v1) + buf.yaml — source of truth for every repo
 ├── infra/             ⬜  Docker Compose (Canopy), systemd units, image build
 └── docs/              ✅  spec, plan, decisions, background
 ```
