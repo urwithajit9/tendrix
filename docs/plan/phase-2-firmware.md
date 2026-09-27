@@ -5,7 +5,10 @@ ESP32-C6 dev boards and work with the Phase 1 hub; Sprout Solo runs on a Stem.
 
 **Duration:** ~10 weeks (weeks 3–12). **Milestone:** M2.
 
-**Hardware to buy first (👤):** 6× ESP32-C6-DevKitC-1, 2× capacitive soil probes,
+**Hardware to buy first (👤):** see
+[`docs/PROTOTYPE_HARDWARE.md`](../PROTOTYPE_HARDWARE.md) for the staged list with
+prices, Seoul suppliers, alternatives and the open decisions. In summary:
+6× ESP32-C6-DevKitC-1, 2× capacitive soil probes,
 SHT45 and VEML7700 breakouts, 2× 12 V NC solenoid valves, MOSFET driver board
 or relay-free low-side driver, 12 V 2 A supply, water-level pressure sensor,
 2–3 candidate low-flow meters, a USB power profiler (e.g. Nordic PPK2 or
@@ -76,6 +79,14 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 
 ### P2-T12 — Flow meter evaluation 👤 ⬜
 - **Spec:** HW-053, SAF-025 · **Depends on:** — · **Size:** M · 👤
+- **Candidates and the expected outcome are worked through in
+  [`docs/PROTOTYPE_HARDWARE.md`](../PROTOTYPE_HARDWARE.md) §5.** Short version:
+  buy the YF-S201 as a control, plus the YF-S401 and the locally stocked P4310,
+  and only consider a precision B.I.O-TECH FCH-m-POM (the one candidate whose
+  published minimum is below 0.07 L/min) if flow checks on Sprout zones are a
+  must-have — at €90–150 it breaks the Sprout kit cost target in spec 03 §3.8.
+  Record **start-of-registration**, not the datasheet minimum: that is what
+  `meter_min_lpm` must be set from.
 - **Do:** test 2–3 candidate meters at 0.05, 0.1, 0.3, 1 L/min against a measuring cylinder.
 - **Done when:** [ ] choice recorded as a decision; `meter_min_lpm` default updated
 

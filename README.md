@@ -83,6 +83,7 @@ for a real garden.
 | [`docs/plan/`](docs/plan/README.md) | Development phases and tasks |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Decision log |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Findings so far |
+| [`docs/PROTOTYPE_HARDWARE.md`](docs/PROTOTYPE_HARDWARE.md) | What to buy for the prototype bench, with alternatives (Seoul sourcing) |
 | [`docs/background/`](docs/background/README.md) | Proposal, feasibility, stack decision, naming |
 | [`CLAUDE.md`](CLAUDE.md) | How to continue development (people and Claude) |
 
