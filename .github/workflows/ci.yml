@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly, for the long-running load test (HUB-032).
+    - cron: "0 3 * * *"
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +21,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install Mosquitto
+        # Vein is Mosquitto (DEC-023). The enforcement tests run a real broker
+        # because only that can catch an ACL that reads correctly but is not
+        # applied; they fail rather than skip when it is missing.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto mosquitto-clients
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
@@ -41,6 +49,21 @@ jobs:
         with:
           name: terrarium-report
           path: terrarium-out/
+
+  load:
+    # HUB-032 in full: 200 clients, 50 msg/s, 10 minutes. Too slow for every
+    # push, so it runs nightly — `#[ignore]` here means "not on every push",
+    # never "not run".
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto mosquitto-clients
+      - name: HUB-032 load test
+        run: cargo test --release -p tendrix-vein --test enforcement -- --ignored --nocapture
 
   deny:
     # Supply-chain gate (SEC-007, P1-T01): licences, advisories, banned crates

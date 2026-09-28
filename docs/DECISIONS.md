@@ -12,7 +12,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-005 | 2026-09-26 | Heartwood is the only path to actuators and runs as its own process | Accepted |
 | DEC-006 | 2026-09-26 | Cycle-and-soak watering to target, instead of flow-calibrated volumes | Accepted |
 | DEC-007 | 2026-09-26 | No external crates in the Sprint 0 core (sandbox limitation); add serde/proptest/prost in Phase 1 | Partly discharged: serde + proptest + cargo-deny landed in P1-T01; prost waits for P1-T05 |
-| DEC-008 | 2026-09-26 | `rumqttd` embedded broker, with Eclipse Mosquitto as the fallback if ACL or load needs aren't met | Accepted |
+| DEC-008 | 2026-09-26 | `rumqttd` embedded broker, with Eclipse Mosquitto as the fallback if ACL or load needs aren't met | Superseded by DEC-023: the fallback was taken |
 | DEC-009 | 2026-09-26 | Product name **Tendrix** (pending formal trademark search) | Accepted, pending search |
 | DEC-010 | 2026-09-26 | v1 tiers: **Sprout + Garden**; Terrace as a pilot only; Pro later | Accepted (owner) |
 | DEC-011 | 2026-09-26 | Stale sensor in Auto mode ⇒ capped fallback: one pulse per window, ≤ 50 % of the daily budget, plus a notification | Accepted (owner) |
@@ -27,6 +27,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-020 | 2026-09-26 | Rain skip is bounded: wait for forecast rain only while moisture is ≤ 3 points below the low end (`RAIN_SKIP_MAX_DEFICIT`). Found in Terrarium `forecast-wrong` (79 h dry → 0.1 h) | Accepted |
 | DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
 | DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
+| DEC-023 | 2026-09-28 | **Vein is Eclipse Mosquitto**, configured and supervised by `tendrix-vein`, not an embedded `rumqttd`. Exercises the fallback DEC-008 already allowed for: rumqttd has no publish/subscribe authorization hook, so it cannot enforce PRO-030…032, and SAF-001 depends on that enforcement | Accepted |
 
 ## Interactive session record — 2026-09-26
 
@@ -88,3 +89,47 @@ Weakening or deleting a test to make a build green is the specific failure this
 decision exists to prevent. For `SAF-` requirements it is not permitted at all;
 `docs/plan/traceability.md` must always name a test that fails without the
 behaviour.
+
+### DEC-023 — Vein is Mosquitto, not embedded rumqttd
+Supersedes the broker half of DEC-008, which already named Mosquitto as the
+fallback "if ACL or load needs aren't met". The ACL need is not met.
+
+`rumqttd` 0.20 offers exactly two security controls:
+
+* `external_auth`, a `Fn(client_id, username, password) -> bool` invoked **once,
+  at connect time**; and
+* `validate-tenant-prefix`, which namespaces every topic by the client
+  certificate's CN so tenants cannot see each other.
+
+Neither can express PRO-030. Tenant prefixing isolates devices *from each other*
+but says nothing about who may publish within a prefix, and the hub services
+have to reach into device topics, so they cannot be separate tenants. Searching
+the crate for an authorization hook finds only wire-protocol `NotAuthorized`
+reason codes — there is no callback on publish or subscribe to hang a rule on.
+
+This matters more than a normal feature gap. `docs/plan/traceability.md` maps
+**SAF-001** ("no valve opens except through Heartwood") to "Vein ACL tests
+(P1-T07)". The architecture's central safety claim is that Cambium, the app and
+the cloud can only *ask*; the broker is what makes that true at runtime rather
+than by convention. A broker that cannot refuse a publish to `dev/+/cmd` leaves
+SAF-001 resting on every service being well-behaved.
+
+Two further points against rumqttd here:
+
+* Its certificate features (`verify-client-cert`, `validate-tenant-prefix`)
+  require a TLS feature, and its `use-rustls` default pulls the `rustls-webpki`
+  advisories in DEVELOPMENT.md finding 20.
+* Mosquitto's `pattern` ACLs with `%c`/`%u` substitution express PRO-031
+  ("devices may publish only to their own `dev/<own_id>/…`") directly, and
+  `per_listener_settings` lets the service listener and the device listener carry
+  different rules — which is the two-listener split HUB-030 already describes.
+
+**The cost, stated plainly:** the hub gains an external process and a packaging
+dependency, and Tendrix loses the "one static Rust binary" property for this one
+service. `tendrix-vein` therefore owns the configuration rather than the
+protocol: it renders `mosquitto.conf`, the ACL files and the credentials from
+the site configuration, validates them, and supervises the broker.
+
+Not chosen: EMQX (already used for Canopy, DEC-015) would blow NFR-001's 150 MB
+hub budget on its Erlang VM; writing an authorizing MQTT proxy in front of
+rumqttd means writing a broker.

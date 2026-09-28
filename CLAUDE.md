@@ -58,6 +58,16 @@ cargo run --release -p tendrix-terrarium -- --list
 (cd genome && buf lint)                             # wire contracts (PRO-005)
 ```
 
+One-time setup: the Vein enforcement tests run a real broker, so they need
+
+```sh
+sudo apt install mosquitto mosquitto-clients
+```
+
+They fail with that instruction rather than skipping — they are the traceability
+entry for SAF-001, and a test that passes when its dependency is absent proves
+nothing.
+
 All of them must pass before a task is done. `--all-features` is not optional:
 a test file behind `#![cfg(feature = "…")]` compiles to an empty binary and
 reports success when its feature is off (DEVELOPMENT.md finding 14). CI (`.github/workflows/ci.yml`) runs

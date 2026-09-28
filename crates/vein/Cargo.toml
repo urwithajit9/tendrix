@@ -1,0 +1,37 @@
+[package]
+name = "tendrix-vein"
+description = "Vein: the Grove Hub's MQTT broker — configuration, ACLs and supervision of Mosquitto."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-hub-common = { path = "../hub-common" }
+tendrix-seed = { path = "../seed" }
+thiserror = "2.0"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "signal", "fs"] }
+anyhow = "1.0"
+# Mosquitto's password file is PBKDF2-HMAC-SHA512 in its own `$7$` encoding.
+# Generating it here rather than shelling out to `mosquitto_passwd` keeps
+# credential generation working on a hub that has only the broker installed.
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+rand = "0.8"
+subtle = "2.6"
+
+[dev-dependencies]
+# MQTT 5 for the enforcement tests: under 3.1.1 a denied publish is silently
+# discarded, so a test cannot tell "refused" from "delivered". No TLS feature —
+# the device listener is driven through mosquitto_pub instead, which keeps the
+# rustls-webpki advisories (DEVELOPMENT.md finding 20) out of the tree.
+rumqttc = { version = "0.24", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tempfile = "3"
+
+[lints]
+workspace = true

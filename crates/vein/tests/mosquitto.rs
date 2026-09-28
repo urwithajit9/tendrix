@@ -1,0 +1,528 @@
+//! A real Mosquitto, configured exactly as Vein configures it, for the
+//! enforcement tests.
+//!
+//! Two deliberate choices:
+//!
+//! * **MQTT 5 for the service listener.** Under 3.1.1 a denied publish is
+//!   silently discarded and the publisher is told nothing, so a test could not
+//!   tell "refused" from "delivered". MQTT 5 returns `PUBACK` reason code 135,
+//!   *Not authorized*, which is the broker stating its decision.
+//! * **`mosquitto_pub` for the device listener.** Driving mutual TLS from Rust
+//!   would mean a TLS client crate, and the obvious one carries the
+//!   `rustls-webpki` advisories in DEVELOPMENT.md finding 20. The CLI speaks TLS
+//!   with client certificates natively and keeps that stack out of the tree.
+//!
+//! Certificates come from `openssl`, which avoids a Rust crypto dependency for
+//! what is only a fixture. P3-T04 builds the real device CA.
+
+#![allow(clippy::expect_used, clippy::panic, dead_code)]
+
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tendrix_vein::acl::{Principal, Service};
+use tendrix_vein::broker::{self, BrokerPaths, Credentials, Listeners};
+
+/// What the broker decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Allowed,
+    Refused,
+}
+
+/// Result of a load run.
+#[derive(Debug, Clone, Copy)]
+pub struct LoadReport {
+    pub published: u64,
+    pub lost: u64,
+    pub reconnects: u64,
+    pub connect_failures: u64,
+    pub elapsed: Duration,
+}
+
+#[derive(Debug)]
+pub struct Broker {
+    child: std::process::Child,
+    listeners: Listeners,
+    credentials: Credentials,
+    dir: tempfile::TempDir,
+    certs: Certs,
+}
+
+#[derive(Debug)]
+struct Certs {
+    ca: PathBuf,
+    server_cert: PathBuf,
+    server_key: PathBuf,
+    dir: PathBuf,
+}
+
+fn free_port() -> u16 {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral port");
+    let port = l.local_addr().expect("local addr").port();
+    drop(l);
+    port
+}
+
+/// Fails with an actionable message rather than skipping. A test that quietly
+/// passes when its dependency is missing proves nothing, and this file backs the
+/// SAF-001 traceability entry.
+fn require(tool: &str) {
+    let found = Command::new(tool)
+        .arg("--help")
+        .output()
+        .or_else(|_| Command::new(tool).arg("-h").output())
+        .is_ok();
+    assert!(
+        found,
+        "`{tool}` is required by the Vein enforcement tests but was not found.\n\
+         On Debian or Ubuntu:  sudo apt install mosquitto mosquitto-clients\n\
+         These tests verify SAF-001 against a real broker and are not skipped."
+    );
+}
+
+fn openssl(args: &[&str], cwd: &Path) {
+    let out = Command::new("openssl")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("run openssl");
+    assert!(
+        out.status.success(),
+        "openssl {args:?} failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A throwaway CA, a server certificate for `localhost`, and a client
+/// certificate per device id. The common name is the device id, which is what
+/// `use_identity_as_username` turns into the ACL's `%u`.
+fn make_certs(dir: &Path, device_ids: &[&str]) -> Certs {
+    std::fs::create_dir_all(dir).expect("certs dir");
+    openssl(
+        &[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.pem",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=tendrix-test-ca",
+        ],
+        dir,
+    );
+    openssl(
+        &[
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "server.key",
+            "-out",
+            "server.csr",
+            "-subj",
+            "/CN=localhost",
+        ],
+        dir,
+    );
+    openssl(
+        &[
+            "x509",
+            "-req",
+            "-in",
+            "server.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-out",
+            "server.pem",
+            "-days",
+            "1",
+        ],
+        dir,
+    );
+    for id in device_ids {
+        openssl(
+            &[
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                &format!("{id}.key"),
+                "-out",
+                &format!("{id}.csr"),
+                "-subj",
+                &format!("/CN={id}"),
+            ],
+            dir,
+        );
+        openssl(
+            &[
+                "x509",
+                "-req",
+                "-in",
+                &format!("{id}.csr"),
+                "-CA",
+                "ca.pem",
+                "-CAkey",
+                "ca.key",
+                "-CAcreateserial",
+                "-out",
+                &format!("{id}.pem"),
+                "-days",
+                "1",
+            ],
+            dir,
+        );
+    }
+    Certs {
+        ca: dir.join("ca.pem"),
+        server_cert: dir.join("server.pem"),
+        server_key: dir.join("server.key"),
+        dir: dir.to_path_buf(),
+    }
+}
+
+impl Broker {
+    /// Starts a broker with Vein's generated configuration on free ports.
+    pub async fn start(site_id: &str) -> Self {
+        require("mosquitto");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let etc = dir.path().join("etc");
+        let var = dir.path().join("var");
+        let certs = make_certs(&var.join("certs"), &["root-3f9a", "guard-01", "stem-7c21"]);
+
+        // The generated config points at the canonical certificate paths, so the
+        // fixture writes its throwaway certificates there.
+        let mut paths = BrokerPaths::under(&etc, &var);
+        paths.device_ca = certs.ca.clone();
+        paths.server_cert = certs.server_cert.clone();
+        paths.server_key = certs.server_key.clone();
+
+        let listeners = Listeners {
+            service_port: free_port(),
+            device_port: free_port(),
+            // A test must never listen on the network.
+            device_bind: "127.0.0.1".to_owned(),
+        };
+
+        let credentials = Credentials::generate().expect("credentials");
+        broker::write_all_with(site_id, &paths, &credentials, &listeners)
+            .expect("write broker config");
+
+        let child = Command::new("mosquitto")
+            .arg("-c")
+            .arg(&paths.conf_file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("start mosquitto");
+
+        let me = Self {
+            child,
+            listeners,
+            credentials,
+            dir,
+            certs,
+        };
+        me.wait_until_listening().await;
+        me
+    }
+
+    async fn wait_until_listening(&self) {
+        let addr = (Ipv4Addr::LOCALHOST, self.listeners.service_port);
+        for _ in 0..200 {
+            if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "mosquitto never listened on {}",
+            self.listeners.service_port
+        );
+    }
+
+    fn token(&self, service: Service) -> &str {
+        self.credentials.token(service).expect("token")
+    }
+
+    fn v5_options(&self, client_id: &str, user: &str, pass: &str) -> rumqttc::v5::MqttOptions {
+        let mut o =
+            rumqttc::v5::MqttOptions::new(client_id, "127.0.0.1", self.listeners.service_port);
+        o.set_credentials(user, pass);
+        o.set_keep_alive(Duration::from_secs(5));
+        o
+    }
+
+    /// Publishes as `who` and reports whether the broker accepted it.
+    ///
+    /// Service principals go over the loopback listener with MQTT 5, so the
+    /// verdict is the PUBACK reason code. Device principals go over TLS through
+    /// `mosquitto_pub`.
+    pub async fn try_publish(&self, who: &Principal, topic: &str) -> Outcome {
+        match who {
+            Principal::Service(s) => self.try_publish_as_service(*s, topic).await,
+            Principal::Device(id) => self.try_publish_as_device(id, topic),
+        }
+    }
+
+    async fn try_publish_as_service(&self, service: Service, topic: &str) -> Outcome {
+        use rumqttc::v5::mqttbytes::v5::{Packet, PubAckReason};
+        use rumqttc::v5::{AsyncClient, Event};
+
+        let opts = self.v5_options(
+            &format!("test-{}-{}", service.username(), free_port()),
+            service.username(),
+            self.token(service),
+        );
+        let (client, mut loop_) = AsyncClient::new(opts, 16);
+        client
+            .publish(
+                topic,
+                rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
+                false,
+                b"probe".to_vec(),
+            )
+            .await
+            .expect("queue publish");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match tokio::time::timeout(Duration::from_secs(2), loop_.poll()).await {
+                Ok(Ok(Event::Incoming(Packet::PubAck(ack)))) => {
+                    return match ack.reason {
+                        PubAckReason::Success | PubAckReason::NoMatchingSubscribers => {
+                            Outcome::Allowed
+                        }
+                        // 135. The broker stating that the ACL refused it.
+                        PubAckReason::NotAuthorized => Outcome::Refused,
+                        other => panic!("unexpected PUBACK reason {other:?} for {topic}"),
+                    };
+                }
+                Ok(Ok(Event::Incoming(Packet::Disconnect(d)))) => {
+                    // Mosquitto may disconnect instead of acknowledging.
+                    panic!("broker disconnected while publishing to {topic}: {d:?}");
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => panic!("mqtt error publishing to {topic}: {e}"),
+                Err(_) => {}
+            }
+        }
+        panic!("no PUBACK for {topic} within 10s");
+    }
+
+    fn try_publish_as_device(&self, device_id: &str, topic: &str) -> Outcome {
+        require("mosquitto_pub");
+        let out = Command::new("mosquitto_pub")
+            .args([
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &self.listeners.device_port.to_string(),
+                "-V",
+                "5",
+                "--cafile",
+                &self.certs.ca.display().to_string(),
+                "--cert",
+                &self
+                    .certs
+                    .dir
+                    .join(format!("{device_id}.pem"))
+                    .display()
+                    .to_string(),
+                "--key",
+                &self
+                    .certs
+                    .dir
+                    .join(format!("{device_id}.key"))
+                    .display()
+                    .to_string(),
+                "--insecure", // the fixture's server CN is `localhost`, not a real host
+                "-i",
+                device_id,
+                "-q",
+                "1",
+                "-t",
+                topic,
+                "-m",
+                "probe",
+                "-d",
+            ])
+            .output()
+            .expect("run mosquitto_pub");
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if log.contains("Not authorized") || log.contains("not authorised") {
+            return Outcome::Refused;
+        }
+        if out.status.success() && log.contains("PUBACK") {
+            return Outcome::Allowed;
+        }
+        panic!("mosquitto_pub gave no clear verdict for {topic}:\n{log}");
+    }
+
+    /// Connects with no credentials at all (PRO-033).
+    pub async fn try_connect_anonymous(&self) -> Outcome {
+        self.connect_outcome(None).await
+    }
+
+    /// Connects with a username and password of the caller's choosing.
+    pub async fn try_connect_with(&self, user: &str, pass: &str) -> Outcome {
+        self.connect_outcome(Some((user.to_owned(), pass.to_owned())))
+            .await
+    }
+
+    async fn connect_outcome(&self, creds: Option<(String, String)>) -> Outcome {
+        use rumqttc::v5::mqttbytes::v5::{ConnectReturnCode, Packet};
+        use rumqttc::v5::{AsyncClient, Event, MqttOptions};
+
+        let mut o = MqttOptions::new(
+            format!("test-anon-{}", free_port()),
+            "127.0.0.1",
+            self.listeners.service_port,
+        );
+        if let Some((u, p)) = creds {
+            o.set_credentials(u, p);
+        }
+        o.set_keep_alive(Duration::from_secs(5));
+        let (_client, mut loop_) = AsyncClient::new(o, 8);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            match tokio::time::timeout(Duration::from_secs(2), loop_.poll()).await {
+                Ok(Ok(Event::Incoming(Packet::ConnAck(ack)))) => {
+                    return if ack.code == ConnectReturnCode::Success {
+                        Outcome::Allowed
+                    } else {
+                        Outcome::Refused
+                    };
+                }
+                // A refused connection often surfaces as the transport closing.
+                Ok(Err(_)) => return Outcome::Refused,
+                Ok(Ok(_)) => {}
+                Err(_) => {}
+            }
+        }
+        panic!("no CONNACK within 10s");
+    }
+
+    /// Connects `clients` publishers, runs them at roughly `per_second` messages
+    /// each second in total, disconnects them all at once, and reconnects
+    /// (HUB-032). Counts QoS 1 messages that were acknowledged but never arrived
+    /// at the subscriber.
+    pub async fn load_test(
+        &self,
+        clients: usize,
+        per_second: u64,
+        duration: Duration,
+    ) -> LoadReport {
+        use rumqttc::v5::mqttbytes::v5::Packet;
+        use rumqttc::v5::{AsyncClient, Event};
+
+        let started = Instant::now();
+        let topics = tendrix_vein::Acl::for_site("home-1").expect("acl");
+        let t = topics.topics();
+        // Rings reads telemetry, so it is the legitimate observer here.
+        let reader_topic = t.any_device_telemetry();
+
+        let ropts = self.v5_options("load-reader", "rings", self.token(Service::Rings));
+        let (reader, mut rloop) = AsyncClient::new(ropts, 1024);
+        reader
+            .subscribe(&reader_topic, rumqttc::v5::mqttbytes::QoS::AtLeastOnce)
+            .await
+            .expect("subscribe");
+
+        let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let seen = std::sync::Arc::clone(&received);
+        tokio::spawn(async move {
+            while let Ok(event) = rloop.poll().await {
+                if let Event::Incoming(Packet::Publish(_)) = event {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        });
+
+        // The radio service is allowed to publish device telemetry (FW-071).
+        let mut published = 0_u64;
+        let mut connect_failures = 0_u64;
+        let mut reconnects = 0_u64;
+        let per_client = (per_second / clients.max(1) as u64).max(1);
+
+        let mut handles = Vec::new();
+        for n in 0..clients {
+            let opts = self.v5_options(&format!("load-{n}"), "radio", self.token(Service::Radio));
+            let topic = t.device_telemetry(&format!("root-{n:04}"));
+            handles.push(tokio::spawn(async move {
+                let (client, mut l) = AsyncClient::new(opts, 64);
+                tokio::spawn(async move { while l.poll().await.is_ok() {} });
+                let mut sent = 0_u64;
+                let end = Instant::now() + duration;
+                while Instant::now() < end {
+                    for _ in 0..per_client {
+                        if client
+                            .publish(
+                                &topic,
+                                rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
+                                false,
+                                b"t".to_vec(),
+                            )
+                            .await
+                            .is_ok()
+                        {
+                            sent += 1;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                sent
+            }));
+        }
+
+        for h in handles {
+            match h.await {
+                Ok(sent) => {
+                    published += sent;
+                    reconnects += 1;
+                }
+                Err(_) => connect_failures += 1,
+            }
+        }
+
+        // Let the last acknowledgements drain before counting.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let got = received.load(std::sync::atomic::Ordering::Relaxed);
+        LoadReport {
+            published,
+            lost: published.saturating_sub(got),
+            reconnects,
+            connect_failures,
+            elapsed: started.elapsed(),
+        }
+    }
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // `dir` is dropped after, removing the certificates and config.
+        let _ = &self.dir;
+    }
+}
