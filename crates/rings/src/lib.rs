@@ -19,6 +19,8 @@
 //! Rings never decides anything. It stores what it is told and answers
 //! questions, so it holds no safety responsibility of its own.
 
+pub mod subscriber;
+
 use std::path::Path;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

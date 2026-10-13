@@ -1,0 +1,88 @@
+[package]
+name = "tendrix-hub"
+description = "The Grove Hub as one installable package: every service, its unit, and its user."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# This crate exists only to carry the packaging metadata. One `.deb` rather
+# than one per service, because the services are always installed together on
+# a hub and five packages would mean five sets of inter-dependencies for no
+# benefit to anyone installing it. `trowel` ships with them: an installer
+# needs it on the machine, not on their laptop.
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.deb]
+name = "tendrix-hub"
+maintainer = "Tendrix team"
+copyright = "Tendrix"
+# Raspberry Pi OS (bookworm) on a Pi 4 or 5 (NFR-001).
+depends = "$auto, mosquitto, systemd, adduser"
+section = "utils"
+priority = "optional"
+extended-description = """\
+Smart watering and plant monitoring for homes, balconies and small gardens.
+Installs Vein (the local broker's supervisor), Heartwood (the safety
+supervisor), Cambium (the rules engine), Rings (history), the local REST API
+and the trowel CLI, each as its own systemd unit running as its own user."""
+assets = [
+    ["../../target/release/tendrix-vein", "usr/bin/", "755"],
+    ["../../target/release/tendrix-heartwood", "usr/bin/", "755"],
+    ["../../target/release/tendrix-cambium", "usr/bin/", "755"],
+    ["../../target/release/tendrix-rings", "usr/bin/", "755"],
+    ["../../target/release/tendrix-api", "usr/bin/", "755"],
+    ["../../target/release/trowel", "usr/bin/", "755"],
+    ["../../packaging/config/site.toml.example", "etc/tendrix/", "644"],
+    ["../../packaging/config/heartwood.toml.example", "etc/tendrix/", "644"],
+    ["../../README.md", "usr/share/doc/tendrix-hub/README.md", "644"],
+]
+maintainer-scripts = "../../packaging/maintainer"
+# One entry per unit. cargo-deb discovers units by name, so a single entry
+# would find only `tendrix-hub.service` — which does not exist — and the
+# package would install six binaries and nothing to run them. That failure is
+# silent apart from a warning, so `make deb` checks the built archive.
+#
+# `enable` so the services come up on the next boot; `start = false` because
+# there is no site.toml yet on a fresh install, so every service would fail
+# its first start and leave a journal full of errors that are not the problem.
+# postinst says what to do instead.
+[[package.metadata.deb.systemd-units]]
+unit-name = "tendrix-vein"
+unit-scripts = "../../packaging/systemd"
+enable = true
+start = false
+restart-after-upgrade = true
+
+[[package.metadata.deb.systemd-units]]
+unit-name = "tendrix-heartwood"
+unit-scripts = "../../packaging/systemd"
+enable = true
+start = false
+restart-after-upgrade = true
+
+[[package.metadata.deb.systemd-units]]
+unit-name = "tendrix-cambium"
+unit-scripts = "../../packaging/systemd"
+enable = true
+start = false
+restart-after-upgrade = true
+
+[[package.metadata.deb.systemd-units]]
+unit-name = "tendrix-rings"
+unit-scripts = "../../packaging/systemd"
+enable = true
+start = false
+restart-after-upgrade = true
+
+[[package.metadata.deb.systemd-units]]
+unit-name = "tendrix-api"
+unit-scripts = "../../packaging/systemd"
+enable = true
+start = false
+restart-after-upgrade = true

@@ -1,0 +1,20 @@
+#!/bin/sh
+# The service users and /var/lib/tendrix are left behind on `remove` and on
+# `purge` alike.
+#
+# Deliberate. The directories hold a garden's history and Heartwood's saved
+# safety state, and a purge that deleted them would turn a reinstall into a
+# hub that has forgotten it was locked out. Removing a garden's records is a
+# decision for the person, not for a package manager.
+set -e
+
+case "$1" in
+  purge)
+    echo "tendrix: /var/lib/tendrix and the tendrix-* users were left in place." >&2
+    echo "         Remove them by hand if you really want the history gone." >&2
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

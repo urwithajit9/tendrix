@@ -1,0 +1,60 @@
+# /etc/tendrix/heartwood.toml — safety limits and the valve map.
+#
+# This is the file that decides what the hub is physically allowed to do.
+# Every value is validated on load and the defaults are the conservative
+# ones, so an omitted setting is never the dangerous choice.
+#
+# Never widen a limit to make something work. If a limit seems wrong, it is
+# worth understanding why before changing it — `max_daily_s` below
+# `max_run_s`, for instance, is rejected outright because no run could ever
+# complete and every cycle would look like a hardware fault.
+
+# One of: mains_master (a master valve gates the supply), mains (no master
+# valve), pump. mains_master and pump both need a [master] output below.
+supply = "mains_master"
+
+# The longest a single valve may stay open, and the most any one valve may
+# run in a local day (SAF-002, SAF-003). Both are enforced by Heartwood, not
+# by the rules engine, so a bug in Cambium cannot exceed them.
+max_run_s = 1200
+max_daily_s = 3600
+
+# At most this many valves at once — usually 1, because most domestic supplies
+# cannot feed two zones at the pressure a drip line needs (SAF-004).
+max_concurrent = 1
+
+# Set to false if there is no flow meter. With one, Heartwood can tell a
+# blocked line from a working one (SAF-024) and a stuck valve from a closed
+# one (SAF-023), which is most of what it can detect at all.
+has_flow_meter = true
+
+# Leak sensors. If every one of them is offline, watering stops: a leak
+# detector nobody is listening to is not a leak detector (SAF-026).
+guards = [50, 51]
+
+# Below this air temperature, watering is refused and anything open is closed:
+# a wet line that freezes splits (SAF-032). Comment out indoors.
+frost_guard_c = 2.0
+
+# One block per zone valve. `expected_lpm` scales the flow thresholds
+# (SAF-025) — leave it out until `trowel flow-test <zone>` has measured it
+# rather than guessing, because a wrong value degrades leak and no-flow
+# detection in one direction or the other.
+[[valve]]
+id = 1
+stem = "stem-a"
+output = 1
+# expected_lpm = 1.6
+
+[[valve]]
+id = 2
+stem = "stem-a"
+output = 2
+# expected_lpm = 1.6
+
+# The master valve or pump output. It must not be an output a zone valve
+# uses: a master that shares an output cannot gate the supply, so close
+# verification could never work (DEC-017).
+[master]
+stem = "stem-a"
+output = 5

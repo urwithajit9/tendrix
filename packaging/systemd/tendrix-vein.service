@@ -1,0 +1,40 @@
+# Tendrix Vein — the local MQTT broker
+#
+# Vein supervises Mosquitto, which owns the broker's configuration and\n# persistence. It listens for devices on the LAN (PRO-030), so it is one of\n# the two units that may reach the network.\n#
+# Generated shape is checked by crates/hub-common/tests/units.rs against
+# spec 02 §2.5 and SEC-006. Edit both together.
+
+[Unit]
+Description=Tendrix Vein — the local MQTT broker
+Documentation=https://github.com/urwithajit9/tendrix
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/tendrix-vein
+Restart=always
+RestartSec=1
+WatchdogSec=10
+User=tendrix-vein
+Group=tendrix
+ReadWritePaths=/etc/mosquitto /var/lib/mosquitto
+# SEC-006: least privilege. Each line closes a door that, left open, turns a
+# bug in this one service into a compromised hub.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

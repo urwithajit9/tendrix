@@ -11,7 +11,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use tendrix_vein::acl::Service;
-use tendrix_vein::broker::{self, BrokerPaths, Credentials};
+use tendrix_vein::broker::{self, BrokerPaths, Credentials, DeviceListener, Listeners};
 
 fn paths() -> BrokerPaths {
     BrokerPaths::default_layout()
@@ -378,4 +378,131 @@ fn the_deployed_paths_are_ones_apparmor_permits() {
         .persistence_dir
         .to_string_lossy()
         .starts_with("/var/lib/mosquitto"));
+}
+
+/// The layout test above checks `default_layout()`. The binary has to *use*
+/// it — and until P1-T15 it did not: `main` built its paths from
+/// `TENDRIX_ETC`, which defaults to `/etc/tendrix`, so a deployed hub wrote
+/// `/etc/tendrix/mosquitto/tendrix.conf` and AppArmor refused to let the
+/// broker read it (finding 22). The layout was pinned in one place and
+/// computed in another, and nothing compared them.
+///
+/// So this is the test that matters: the paths the binary resolves with no
+/// environment set are exactly the ones AppArmor permits.
+#[test]
+fn the_paths_the_binary_resolves_are_the_deployed_ones() {
+    let resolved = BrokerPaths::from_env(|_| None);
+    assert_eq!(
+        resolved,
+        BrokerPaths::default_layout(),
+        "the binary's default broker paths are not the deployed layout"
+    );
+}
+
+/// A test or a development run needs to put them somewhere writable, so the
+/// override exists — but it is a separate variable from `TENDRIX_ETC`,
+/// because the broker's files and the hub's configuration genuinely live in
+/// different places and conflating them is what caused the bug above.
+#[test]
+fn the_broker_paths_can_be_moved_for_a_development_run() {
+    let resolved = BrokerPaths::from_env(|key| match key {
+        "TENDRIX_BROKER_ETC" => Some("/tmp/t/etc".to_owned()),
+        "TENDRIX_BROKER_VAR" => Some("/tmp/t/var".to_owned()),
+        _ => None,
+    });
+    assert_eq!(
+        resolved.conf_file,
+        std::path::Path::new("/tmp/t/etc/mosquitto/tendrix.conf")
+    );
+    assert_eq!(
+        resolved.persistence_dir,
+        std::path::Path::new("/tmp/t/var/mosquitto")
+    );
+}
+
+/// `TENDRIX_ETC` moves the hub's own configuration and must not drag the
+/// broker's files with it — that coupling was the bug.
+#[test]
+fn moving_the_hub_config_does_not_move_the_brokers_files() {
+    let resolved = BrokerPaths::from_env(|key| match key {
+        "TENDRIX_ETC" => Some("/tmp/somewhere/else".to_owned()),
+        _ => None,
+    });
+    assert_eq!(resolved, BrokerPaths::default_layout());
+}
+
+/// A hub on its first boot has no device certificates: the CA is created when
+/// devices are provisioned (P3-T04), not when the package is installed. Until
+/// P1-T15 the rendered config named those files unconditionally, and
+/// Mosquitto refuses to start when `cafile` does not exist — so a freshly
+/// installed hub could not bring up its broker at all, and therefore could
+/// not run the local API either.
+///
+/// The fixture never saw it because it generates certificates before starting
+/// the broker, which is the same shape as finding 22: the test provided
+/// something the deployment did not.
+#[test]
+fn the_device_listener_is_omitted_until_its_certificates_exist() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let p = BrokerPaths::under(dir.path(), dir.path());
+    // Nothing on disk yet, so this is what the binary would decide.
+    assert_eq!(DeviceListener::for_paths(&p), DeviceListener::Disabled);
+    let conf = broker::render_conf_with(
+        "home-1",
+        &p,
+        &Listeners::spec_default(),
+        DeviceListener::for_paths(&p),
+    )
+    .expect("render");
+    // Directives, not raw text: the comment explaining the omission mentions
+    // `cafile` by name, and matching on that would pass for the wrong reason.
+    let directives = |c: &str| -> Vec<String> {
+        c.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+    let set = directives(&conf);
+    assert!(
+        !set.iter().any(|l| l.starts_with("cafile")),
+        "the config names a CA that does not exist, so mosquitto will not start:\n{conf}"
+    );
+    assert_eq!(
+        set.iter().filter(|l| l.starts_with("listener ")).count(),
+        1,
+        "expected only the service listener:\n{conf}"
+    );
+    assert!(
+        conf.contains("not yet listening") && conf.contains("ca_certificates"),
+        "nothing in the file explains why devices cannot connect yet, so the \
+         next person to read it has only an absence to go on:\n{conf}"
+    );
+
+    // Once provisioning has written them, the listener appears.
+    for f in [&p.device_ca, &p.server_cert, &p.server_key] {
+        if let Some(parent) = f.parent() {
+            std::fs::create_dir_all(parent).expect("dir");
+        }
+        std::fs::write(f, "x").expect("write");
+    }
+    assert_eq!(DeviceListener::for_paths(&p), DeviceListener::Enabled);
+    let conf = broker::render_conf_with(
+        "home-1",
+        &p,
+        &Listeners::spec_default(),
+        DeviceListener::for_paths(&p),
+    )
+    .expect("render");
+    let set = directives(&conf);
+    assert!(
+        set.iter().any(|l| l.starts_with("cafile"))
+            && set.iter().any(|l| l == "require_certificate true"),
+        "the device listener did not come back once its certificates existed:\n{conf}"
+    );
+    assert_eq!(
+        set.iter().filter(|l| l.starts_with("listener ")).count(),
+        2,
+        "both listeners should be configured once provisioning has run:\n{conf}"
+    );
 }

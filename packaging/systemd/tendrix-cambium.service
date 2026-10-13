@@ -1,0 +1,47 @@
+# Tendrix Cambium — the watering rules engine
+#
+# Its heartbeat is load-bearing: Heartwood closes every valve if these stop\n# arriving (SAF-009), so a Cambium that hangs stops watering rather than\n# continuing unsupervised. That is why the watchdog matters more than the\n# restart speed.\n#
+# Generated shape is checked by crates/hub-common/tests/units.rs against
+# spec 02 §2.5 and SEC-006. Edit both together.
+
+[Unit]
+Description=Tendrix Cambium — the watering rules engine
+Documentation=https://github.com/urwithajit9/tendrix
+After=tendrix-vein.service tendrix-heartwood.service
+Requires=tendrix-vein.service tendrix-heartwood.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/tendrix-cambium
+Restart=always
+RestartSec=1
+WatchdogSec=10
+User=tendrix-cambium
+Group=tendrix
+# The broker refuses anonymous clients (PRO-033). systemd reads this file as
+# root and hands it to this service alone, so no service can read another's
+# token — which matters because the per-principal ACL is what keeps SAF-001.
+LoadCredential=mqtt:/var/lib/tendrix/vein/tokens/cambium
+ReadWritePaths=/var/lib/tendrix/cambium
+IPAddressAllow=localhost
+IPAddressDeny=any
+# SEC-006: least privilege. Each line closes a door that, left open, turns a
+# bug in this one service into a compromised hub.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

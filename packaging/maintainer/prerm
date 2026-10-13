@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stopping the hub stops watering, which is the safe direction: Heartwood's
+# Stem leases close every valve within 90 s of it going quiet (FW-050), so an
+# uninstall mid-run cannot leave water flowing.
+set -e
+
+#DEBHELPER#
+
+exit 0

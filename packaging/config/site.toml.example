@@ -1,0 +1,25 @@
+# /etc/tendrix/site.toml — who this hub is and where.
+#
+# Copy to site.toml and edit. The hub refuses to start until it exists, and
+# validates every field on load (spec 05 §5.1): a file that parses but says
+# something impossible is rejected with the field named, because a hub that
+# will not start is only useful if you can tell what to change.
+
+# Appears in every MQTT topic, so it must be topic-safe: letters, digits and
+# dashes. Changing it later re-keys the whole hub.
+site_id = "home-1"
+name = "Balcony"
+
+# Used for the weather outlook only, at about 1 km precision (SEC-020). It is
+# not sent anywhere unless the hub is paired with Canopy.
+lat = 37.56
+lon = 126.98
+
+# Local time, in seconds. Seoul is UTC+9. This decides when watering windows
+# and quiet hours fall, so getting it wrong waters the garden at the wrong
+# time of day rather than failing visibly.
+utc_offset_s = 32400
+
+# Leave commented out for a hub that never talks to the cloud. Watering does
+# not need it (PRD-021, NFR-004).
+# cloud_endpoint = "https://canopy.example"

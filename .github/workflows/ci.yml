@@ -69,6 +69,49 @@ jobs:
       - name: HUB-044 — a year of history
         run: cargo test --release -p tendrix-rings --test capacity -- --ignored --nocapture
 
+  e2e:
+    # P1-T15's Done-when. A whole hub — the real binaries, a real broker,
+    # simulated hardware — including the chaos test, which SIGKILLs services
+    # mid-run and checks that no safety limit was broken.
+    #
+    # Separate from `check` because it is slow and because its failures mean
+    # something different: `check` says the code is wrong, this says the
+    # *system* is.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto mosquitto-clients
+      - name: make e2e
+        run: make e2e
+
+  package:
+    # The .deb for a Raspberry Pi (NFR-001). Built on every push rather than
+    # only on a release, because packaging breaks quietly: a binary renamed,
+    # a unit not picked up, a maintainer script that no longer splices. The
+    # verification script checks the built archive, not the metadata.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-deb and cross
+        # `cross` brings its own linker and C runtime in a container, so the
+        # result does not depend on what happens to be installed on a runner.
+        run: |
+          cargo install cargo-deb --locked
+          cargo install cross --git https://github.com/cross-rs/cross --locked
+      - name: Build the .deb for aarch64
+        run: make deb-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tendrix-hub-aarch64-deb
+          path: target/aarch64-unknown-linux-gnu/debian/*.deb
+          if-no-files-found: error
+
   deny:
     # Supply-chain gate (SEC-007, P1-T01): licences, advisories, banned crates
     # and dependency sources. Configuration is in deny.toml.

@@ -49,6 +49,48 @@ impl From<Qos> for rumqttc::QoS {
     }
 }
 
+/// Spec 05 §5.3: the service listener.
+pub const DEFAULT_PORT: u16 = 1883;
+
+/// Which port the broker is on.
+///
+/// Deployed hubs never set this; `make dev` and the chaos test do, so that a
+/// whole hub can run on free ports without colliding with a Mosquitto the
+/// developer already has on 1883. One function rather than the constant
+/// inlined into five binaries, because an override that half the services
+/// honour is worse than none.
+#[must_use]
+pub fn broker_port() -> u16 {
+    std::env::var("TENDRIX_MQTT_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
+}
+
+/// This service's broker credentials, if it has any.
+///
+/// Three places, in order:
+///
+/// 1. `TENDRIX_MQTT_TOKEN` — what `make dev` and the tests set.
+/// 2. `$CREDENTIALS_DIRECTORY/mqtt` — systemd's `LoadCredential`, which is
+///    how a deployed hub does it. systemd reads the file as root and exposes
+///    it to this service alone, so one service cannot read another's token
+///    even though they share a machine.
+/// 3. Nothing, for a broker that allows anonymous clients (the test
+///    fixtures).
+///
+/// The username is the service's ACL principal, so it must match
+/// `vein::acl::Service::username`.
+#[must_use]
+pub fn broker_credentials(username: &str) -> Option<(String, String)> {
+    if let Ok(token) = std::env::var("TENDRIX_MQTT_TOKEN") {
+        return Some((username.to_owned(), token));
+    }
+    let dir = std::env::var("CREDENTIALS_DIRECTORY").ok()?;
+    let token = std::fs::read_to_string(std::path::Path::new(&dir).join("mqtt")).ok()?;
+    Some((username.to_owned(), token.trim().to_owned()))
+}
+
 /// How to reach the broker.
 #[derive(Debug, Clone)]
 pub struct BusConfig {

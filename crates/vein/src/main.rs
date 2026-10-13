@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context as _};
 use tendrix_hub_common::{config, shutdown, telemetry, watchdog};
-use tendrix_vein::broker::{self, BrokerPaths};
+use tendrix_vein::broker::{self, BrokerPaths, Listeners};
 use tracing::{error, info, warn};
 
 const MOSQUITTO: &str = "mosquitto";
@@ -37,14 +37,24 @@ async fn run() -> anyhow::Result<ExitCode> {
     let etc = PathBuf::from(std::env::var("TENDRIX_ETC").unwrap_or_else(|_| "/etc/tendrix".into()));
     let var =
         PathBuf::from(std::env::var("TENDRIX_VAR").unwrap_or_else(|_| "/var/lib/tendrix".into()));
-    let paths = BrokerPaths::under(&etc, &var);
+    // Not `under(&etc, …)`: the broker's files are not the hub's
+    // configuration, and AppArmor decides where they may live (finding 22).
+    let paths = BrokerPaths::from_env(|k| std::env::var(k).ok());
 
     let site = config::load_site(&etc.join("site.toml")).context("loading site.toml")?;
     info!(site = %site.site_id, "configuring Vein");
 
     let credentials = broker::load_or_create_credentials(&var.join("vein/credentials"))
         .context("loading service credentials")?;
-    broker::write_all(&site.site_id, &paths, &credentials).context("writing broker config")?;
+    // Each service's token where its unit's `LoadCredential` will look for
+    // it. Without this every service is refused by the broker, which is
+    // exactly what a fresh install did before P1-T15.
+    broker::write_tokens(&broker::token_dir(&var), &credentials)
+        .context("writing service tokens")?;
+
+    let listeners = Listeners::from_env(|k| std::env::var(k).ok());
+    broker::write_all_with(&site.site_id, &paths, &credentials, &listeners)
+        .context("writing broker config")?;
 
     // `mosquitto -c <conf>` with an unreadable or invalid file fails at startup,
     // which under `Restart=always` is a restart loop. Checking first turns that

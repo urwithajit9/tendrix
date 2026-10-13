@@ -1,0 +1,66 @@
+#!/bin/sh
+# Creates the service users and the directories each one may write.
+#
+# SEC-006: every service runs as its own user, and `ProtectSystem=strict` in
+# the units means each gets back exactly one directory. Heartwood's is its
+# own for a specific reason — another service able to write its saved safety
+# state could corrupt the file, and a corrupt file starts the hub locked out
+# (HUB-012).
+#
+# Idempotent throughout: dpkg runs this again on every upgrade.
+set -e
+
+GROUP=tendrix
+
+add_service_user() {
+    user="$1"
+    state="$2"
+    if ! getent passwd "$user" >/dev/null; then
+        adduser --system --no-create-home --ingroup "$GROUP" \
+                --home /nonexistent --shell /usr/sbin/nologin "$user"
+    fi
+    if [ -n "$state" ]; then
+        mkdir -p "$state"
+        chown "$user:$GROUP" "$state"
+        # The group may read — trowel and support bundles run as a person in
+        # the tendrix group — but nothing outside it.
+        chmod 750 "$state"
+    fi
+}
+
+case "$1" in
+  configure)
+    if ! getent group "$GROUP" >/dev/null; then
+        addgroup --system "$GROUP"
+    fi
+
+    mkdir -p /etc/tendrix /var/lib/tendrix
+    chown root:"$GROUP" /etc/tendrix
+    chmod 750 /etc/tendrix
+    chown root:"$GROUP" /var/lib/tendrix
+    chmod 751 /var/lib/tendrix
+
+    add_service_user tendrix-vein      ""
+    add_service_user tendrix-heartwood /var/lib/tendrix/heartwood
+    add_service_user tendrix-cambium   /var/lib/tendrix/cambium
+    add_service_user tendrix-rings     /var/lib/tendrix/rings
+    add_service_user tendrix-api       /var/lib/tendrix/api
+
+    # Vein writes Mosquitto's configuration and credentials. The flat layout
+    # under /etc/mosquitto is not a preference: AppArmor confines mosquitto to
+    # that directory, and a config anywhere else is one it cannot read
+    # (DEVELOPMENT.md finding 22).
+    mkdir -p /etc/mosquitto
+    chown root:"$GROUP" /etc/mosquitto
+    chmod 2770 /etc/mosquitto
+
+    if [ ! -f /etc/tendrix/site.toml ]; then
+        echo "tendrix: no /etc/tendrix/site.toml yet — copy site.toml.example and edit it," >&2
+        echo "         then: systemctl start tendrix-vein && trowel pair" >&2
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

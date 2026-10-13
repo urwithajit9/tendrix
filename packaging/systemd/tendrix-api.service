@@ -1,0 +1,45 @@
+# Tendrix local REST API
+#
+# The one hub service a stranger's device can reach (HUB-060), so it gets\n# its own user and its own directory and is allowed to write neither\n# Heartwood's state nor Cambium's database. Losing it costs the app its\n# local path and nothing else — watering carries on (PRD-021).\n#
+# Generated shape is checked by crates/hub-common/tests/units.rs against
+# spec 02 §2.5 and SEC-006. Edit both together.
+
+[Unit]
+Description=Tendrix local REST API
+Documentation=https://github.com/urwithajit9/tendrix
+After=tendrix-vein.service
+Requires=tendrix-vein.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/tendrix-api
+Restart=always
+RestartSec=1
+WatchdogSec=30
+User=tendrix-api
+Group=tendrix
+# The broker refuses anonymous clients (PRO-033). systemd reads this file as
+# root and hands it to this service alone, so no service can read another's
+# token — which matters because the per-principal ACL is what keeps SAF-001.
+LoadCredential=mqtt:/var/lib/tendrix/vein/tokens/hub-api
+ReadWritePaths=/var/lib/tendrix/api
+# SEC-006: least privilege. Each line closes a door that, left open, turns a
+# bug in this one service into a compromised hub.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

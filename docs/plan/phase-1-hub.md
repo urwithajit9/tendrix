@@ -281,7 +281,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Each fault endpoint triggers the expected alarm end-to-end — leak locks out (SAF-020), stem-offline closed by the lease (HUB-007), stuck valve caught (SAF-023)
   - [x] Running hub + devsim keeps the garden as well as Terrarium on no more water (DEC-024, replacing the ±10 % volume match)
 
-### P1-T11 — Rings (history) ✅ (library; the MQTT subscriber lands with P1-T15's wiring)
+### P1-T11 — Rings (history) ✅
 - **Spec:** HUB-040…044 · **Depends on:** P1-T06 · **Size:** L · 🤖
 - **Do:** subscribe and store; hourly aggregation job; retention job; query functions used by hub-api; upload cursors for Pollen.
 - **Result:** `crates/rings`, SQLite via `sqlx`, 21 tests. The schema follows
@@ -304,6 +304,7 @@ driven by simulated devices, with the safety core in charge.
 - **Deliberately not here:** the MQTT subscriber loop. Rings' storage and query
   logic is testable on its own, and the wiring belongs with the other services
   in P1-T15; building it now would mean a service with nothing to subscribe to.
+  **Landed with P1-T15** as `rings::subscriber` and the `tendrix-rings` binary.
 - **Done when:**
   - [x] 1 simulated year for 20 zones at 10-min readings: DB < 2 GB, hourly query < 100 ms — 5.3 MiB, 1.2 ms
 
@@ -352,12 +353,29 @@ driven by simulated devices, with the safety core in charge.
   - [x] All three scenarios have regression tests in `crates/terrarium/tests`
 - **Result:** `World` now models Stem leases (outputs off 90 s after the link is lost). `hub-restart`: crash mid-run and during a leak lockout; lockout kept, no watering until repaired. `stem-unreachable`: valve physically closed within the lease; watering resumes when the Stem returns. `forecast-wrong` **found a design flaw**: repeated wrong rain forecasts left plants 79 h too dry. Fixed in Seed with `RAIN_SKIP_MAX_DEFICIT` (3 points): waiting for rain is allowed only while moisture is at most 3 points below the low end (now 0.1 h, and real-rain scenarios unchanged). Noted: one `StemUnreachable` notification per valve — grouping is a Cambium follow-up.
 
-### P1-T15 — End-to-end harness and packaging ⬜
+### P1-T15 — End-to-end harness and packaging ✅
 - **Spec:** 02 §2.5, SEC-006 · **Depends on:** P1-T07…T12 · **Size:** L · 🤖
 - **Do:** `Makefile` targets `dev`, `e2e`; e2e test in Rust or Python driving devsim faults and asserting on `hub/action`; systemd units with sandboxing; `.deb` packaging (`cargo-deb`) for Raspberry Pi OS (aarch64); cross-compilation in CI (`cross` or `cargo zigbuild`).
 - **Done when:**
-  - [ ] `make e2e` green in CI
-  - [ ] Chaos test: random `kill -9` of services during e2e; no SAF violation
+  - [x] `make e2e` green in CI — a new `e2e` job; SAF-001 against a real broker, a whole hub against devsim, then the chaos test
+  - [x] Chaos test: random `kill -9` of services during e2e; no SAF violation — `crates/devsim/tests/chaos.rs`
+- **Result:** One `.deb` (`crates/hub-package`) with every service, its unit and
+  its user; `make dev`, `make e2e`, `make deb`, `make deb-arm64`. Also the Rings
+  service binary, which P1-T11 deferred here.
+  The units are checked by `crates/hub-common/tests/units.rs` against spec 02
+  §2.5 and SEC-006 — each service its own user, the full sandbox, and write
+  access to *only* its own state directory.
+  **`make dev` found four faults that made the packaged hub unstartable**
+  (finding 43): Vein wrote its broker config where AppArmor forbids it; a fresh
+  hub's broker could not start because the device listener named a certificate
+  authority that does not exist until P3-T04; no service could authenticate
+  because nothing gave it a token; and `trowel status` answered about whichever
+  broker happened to be on 1883. Every one was covered by a test that supplied
+  something the deployment does not.
+  The chaos test needed two rewrites before it tested anything (finding 44): the
+  first opened no valve at all and passed, and the second never left Heartwood
+  dead long enough for a Stem lease to matter — a Devsim mutated to ignore
+  leases outright still passed it.
 
 ### P1-T16 — Run on a Raspberry Pi 5 and measure 👤 ⬜
 - **Spec:** NFR-001, NFR-002 · **Depends on:** P1-T15 · **Size:** S · 👤 needs a Pi 5

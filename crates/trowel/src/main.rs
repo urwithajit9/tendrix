@@ -35,8 +35,11 @@ struct Cli {
     /// State directory.
     #[arg(long, env = "TENDRIX_VAR", default_value = "/var/lib/tendrix")]
     var: PathBuf,
-    /// Where the broker is listening.
-    #[arg(long, default_value_t = 1883)]
+    /// Where the broker is listening. Defaults to `TENDRIX_MQTT_PORT` if set,
+    /// as the services do — without that, `trowel status` on a development
+    /// hub silently answers about whichever Mosquitto happens to be on 1883
+    /// and reports a healthy garden as "nothing has ever published".
+    #[arg(long, default_value_t = tendrix_hub_common::bus::broker_port())]
     port: u16,
     #[command(subcommand)]
     command: Cmd,
@@ -111,6 +114,13 @@ async fn run() -> anyhow::Result<()> {
     }
 }
 
+/// The token Vein wrote for `trowel`, if this machine has one.
+fn trowel_token(var: &Path) -> Option<(String, String)> {
+    let path = var.join("vein/tokens/trowel");
+    let token = std::fs::read_to_string(path).ok()?;
+    Some(("trowel".to_owned(), token.trim().to_owned()))
+}
+
 async fn connect(cli: &Cli, site_id: &str) -> anyhow::Result<Bus> {
     let _ = site_id;
     Bus::connect(BusConfig {
@@ -118,9 +128,11 @@ async fn connect(cli: &Cli, site_id: &str) -> anyhow::Result<Bus> {
         host: "127.0.0.1".to_owned(),
         port: cli.port,
         keep_alive: Duration::from_secs(10),
-        credentials: std::env::var("TENDRIX_MQTT_TOKEN")
-            .ok()
-            .map(|t| ("trowel".to_owned(), t)),
+        // Trowel is run by a person, so there is no systemd credential in
+        // the middle; it reads the token Vein leaves group-readable for
+        // whoever is in the `tendrix` group.
+        credentials: tendrix_hub_common::bus::broker_credentials("trowel")
+            .or_else(|| trowel_token(&cli.var)),
     })
     .await
     .context("connecting to Vein (is tendrix-vein running?)")

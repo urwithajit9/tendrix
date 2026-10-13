@@ -1,0 +1,88 @@
+# Tendrix — the commands CI runs, so a developer can run the same ones.
+#
+# Nothing here is a wrapper for its own sake: every target is either in the CI
+# workflow or needed to reproduce something CI does.
+
+CARGO ?= cargo
+# The architecture a Grove Hub actually is (NFR-001): Raspberry Pi OS on a
+# Pi 4 or 5.
+DEB_TARGET ?= aarch64-unknown-linux-gnu
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show this help
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
+	  | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+# --- the checks CI runs ----------------------------------------------------
+
+.PHONY: fmt
+fmt: ## Format everything
+	$(CARGO) fmt --all
+
+.PHONY: lint
+lint: ## Clippy, on both feature sets
+	$(CARGO) fmt --all -- --check
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	# Not optional: a test behind `#![cfg(feature = "…")]` compiles to an
+	# empty binary and reports success when its feature is off
+	# (DEVELOPMENT.md finding 14).
+	$(CARGO) clippy --workspace --all-targets --all-features -- -D warnings
+
+.PHONY: test
+test: ## The unit and integration tests
+	$(CARGO) test --workspace
+	$(CARGO) test --workspace --all-features
+
+.PHONY: deny
+deny: ## Licences, advisories and sources
+	$(CARGO) deny check
+
+.PHONY: check
+check: lint test deny ## Everything a push should pass
+
+# --- end to end ------------------------------------------------------------
+
+.PHONY: e2e
+e2e: ## The end-to-end suite: a whole hub, real broker, simulated hardware
+	# The chaos test runs the real binaries, so they have to exist first.
+	$(CARGO) build --workspace
+	# SAF-001 against a real broker, not just the model.
+	$(CARGO) test -p tendrix-vein --test enforcement
+	# A whole hub against simulated devices, including the local API path.
+	$(CARGO) test -p tendrix-devsim --test hub
+	# And the one that kills things: real processes, real SIGKILL, real time.
+	$(CARGO) test -p tendrix-devsim --test chaos -- --ignored --nocapture
+
+.PHONY: dev
+dev: ## Run a hub locally against simulated devices (Ctrl-C to stop)
+	$(CARGO) build --workspace
+	./scripts/dev.sh
+
+# --- packaging -------------------------------------------------------------
+
+.PHONY: deb
+deb: ## Build the .deb for this machine and check what is in it
+	$(CARGO) build --release --workspace
+	$(CARGO) deb -p tendrix-hub --no-build
+	./scripts/verify-deb.sh
+
+.PHONY: deb-arm64
+deb-arm64: ## Build the .deb for a Raspberry Pi (aarch64)
+	# `cross` rather than a host toolchain: it brings its own linker and C
+	# runtime in a container, so the result does not depend on what happens
+	# to be installed here (or on a CI runner).
+	cross build --release --workspace --target $(DEB_TARGET)
+	$(CARGO) deb -p tendrix-hub --no-build --target $(DEB_TARGET)
+	DEB_TARGET=$(DEB_TARGET) ./scripts/verify-deb.sh
+
+# --- housekeeping ----------------------------------------------------------
+
+.PHONY: terrarium
+terrarium: ## Run every simulator scenario and write the report
+	$(CARGO) run --release -p tendrix-terrarium -- --out terrarium-out
+
+.PHONY: clean
+clean: ## Remove build output
+	$(CARGO) clean

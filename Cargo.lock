@@ -2499,6 +2499,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrix-hub"
+version = "0.1.0"
+
+[[package]]
 name = "tendrix-hub-api"
 version = "0.1.0"
 dependencies = [
@@ -2559,10 +2563,14 @@ dependencies = [
 name = "tendrix-rings"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "prost",
  "sqlx",
  "tempfile",
+ "tendrix-genome",
  "tendrix-hub-common",
  "tendrix-seed",
+ "tendrix-vein",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

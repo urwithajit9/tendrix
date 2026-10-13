@@ -16,15 +16,16 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **333 tests**.
+  `crates/terrarium`. The workspace is at **378 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
-  P1-T13 ✅, P1-T14 ✅. **SAF-001 is now enforced and verified against
+  P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
   a real broker**, not just by convention (DEC-023).
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **Next:** P1-T15 (e2e + packaging), then P1-T16 (needs a Pi 5, 👤).
+* **Next:** P1-T16 — install the `.deb` on a Raspberry Pi 5 and measure
+  (👤, needs hardware). Phase 1 is otherwise complete.
   Still owed: HUB-010 (SIGHUP reload, deferred out of P1-T08) and a
   `core-vX.Y.Z` retag — `core-v0.1.0` no longer describes the shared crates
   after P1-T01 changed `PlantProfile`, which blocks Phase 2 firmware work.
@@ -47,6 +48,10 @@ pure safety-critical core. Start with:
 7. One task per branch/PR where possible: `p1-t02-stale-fallback`.
 
 ## Commands
+
+`make help` lists everything below; `make check` is fmt, clippy and tests,
+and `make dev` runs a whole hub on this machine (which is how P1-T15 found
+four faults that no unit test could — DEVELOPMENT.md finding 43).
 
 ```sh
 cargo fmt --all
@@ -153,5 +158,6 @@ around these (scripts, checklists, test code) so the owner's part is short.
   `core-vX.Y.Z`, then update the tag in the dependent repositories.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
-✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,hub-api,trowel,devsim,terrarium}`,
+✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,hub-api,trowel,hub-package,devsim,terrarium}`,
+`Makefile`, `packaging/{systemd,config,maintainer}`, `scripts/`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

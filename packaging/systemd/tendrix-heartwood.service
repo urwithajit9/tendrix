@@ -1,0 +1,47 @@
+# Tendrix Heartwood — the safety supervisor
+#
+# The tightest watchdog in the hub, and the shortest restart. While\n# Heartwood is down nothing can open a valve — but nothing can close one on\n# a timer either, and only the Stem leases are holding the line (FW-050).\n# Its saved safety state is its own directory: another service able to write\n# it could corrupt the file, and a corrupt file starts the hub locked out\n# (HUB-012).\n#
+# Generated shape is checked by crates/hub-common/tests/units.rs against
+# spec 02 §2.5 and SEC-006. Edit both together.
+
+[Unit]
+Description=Tendrix Heartwood — the safety supervisor
+Documentation=https://github.com/urwithajit9/tendrix
+After=tendrix-vein.service
+Requires=tendrix-vein.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/tendrix-heartwood
+Restart=always
+RestartSec=1
+WatchdogSec=5
+User=tendrix-heartwood
+Group=tendrix
+# The broker refuses anonymous clients (PRO-033). systemd reads this file as
+# root and hands it to this service alone, so no service can read another's
+# token — which matters because the per-principal ACL is what keeps SAF-001.
+LoadCredential=mqtt:/var/lib/tendrix/vein/tokens/heartwood
+ReadWritePaths=/var/lib/tendrix/heartwood
+IPAddressAllow=localhost
+IPAddressDeny=any
+# SEC-006: least privilege. Each line closes a door that, left open, turns a
+# bug in this one service into a compromised hub.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

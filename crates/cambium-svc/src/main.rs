@@ -76,11 +76,9 @@ async fn run() -> anyhow::Result<()> {
     let bus = Bus::connect(BusConfig {
         client_id: "cambium".to_owned(),
         host: "127.0.0.1".to_owned(),
-        port: 1883,
+        port: tendrix_hub_common::bus::broker_port(),
         keep_alive: Duration::from_secs(10),
-        credentials: std::env::var("TENDRIX_MQTT_TOKEN")
-            .ok()
-            .map(|t| ("cambium".to_owned(), t)),
+        credentials: tendrix_hub_common::bus::broker_credentials("cambium"),
     })
     .await
     .context("connecting to Vein")?;

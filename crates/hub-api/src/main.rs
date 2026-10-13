@@ -86,11 +86,9 @@ async fn run() -> anyhow::Result<()> {
     let bus = Bus::connect(BusConfig {
         client_id: "hub-api".to_owned(),
         host: "127.0.0.1".to_owned(),
-        port: 1883,
+        port: tendrix_hub_common::bus::broker_port(),
         keep_alive: Duration::from_secs(10),
-        credentials: std::env::var("TENDRIX_MQTT_TOKEN")
-            .ok()
-            .map(|t| ("hub-api".to_owned(), t)),
+        credentials: tendrix_hub_common::bus::broker_credentials("hub-api"),
     })
     .await
     .context("connecting to Vein")?;
@@ -135,6 +133,12 @@ async fn run() -> anyhow::Result<()> {
         }
     });
 
+    // A deployed hub never sets this; `make dev` and the chaos test do.
+    let port = std::env::var("TENDRIX_API_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_PORT);
+
     let (cert, key) = load_or_create_identity(&CertPaths::under(&var), &site.site_id)
         .context("the TLS certificate")?;
 
@@ -142,7 +146,7 @@ async fn run() -> anyhow::Result<()> {
     // advertisement. A failure here is not fatal — the app can still be given
     // an address by hand, and refusing to serve because mDNS is unavailable
     // would be the worse trade.
-    let _mdns = match advertise(&site.site_id, DEFAULT_PORT) {
+    let _mdns = match advertise(&site.site_id, port) {
         Ok(d) => Some(d),
         Err(e) => {
             warn!(error = ?e, "could not advertise over mDNS; the app will need an address");
@@ -152,9 +156,9 @@ async fn run() -> anyhow::Result<()> {
 
     watchdog::ready();
     tokio::spawn(watchdog::run());
-    info!(port = DEFAULT_PORT, "the local API is running");
+    info!(port, "the local API is running");
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT));
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
     serve_tls(
         addr,
         routes::router(state),

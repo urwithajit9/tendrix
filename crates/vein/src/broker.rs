@@ -93,6 +93,54 @@ impl BrokerPaths {
     pub fn default_layout() -> Self {
         Self::under(Path::new("/etc"), Path::new("/var/lib"))
     }
+
+    /// The paths the `tendrix-vein` binary uses, resolved from the
+    /// environment.
+    ///
+    /// Deliberately **not** derived from `TENDRIX_ETC`. The hub's own
+    /// configuration and the broker's files live in different places, and
+    /// coupling them is how a deployed hub came to write
+    /// `/etc/tendrix/mosquitto/tendrix.conf` — a path AppArmor forbids the
+    /// broker from reading, with "Unable to open config file" as the only
+    /// clue (DEVELOPMENT.md finding 22).
+    ///
+    /// `lookup` is the environment, taken as an argument so the resolution
+    /// itself can be tested rather than only the constant it falls back to.
+    #[must_use]
+    pub fn from_env(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let etc = lookup("TENDRIX_BROKER_ETC").unwrap_or_else(|| "/etc".to_owned());
+        let var = lookup("TENDRIX_BROKER_VAR").unwrap_or_else(|| "/var/lib".to_owned());
+        Self::under(Path::new(&etc), Path::new(&var))
+    }
+}
+
+/// Whether the device listener is configured at all.
+///
+/// Its certificate material does not exist until devices are provisioned
+/// (P3-T04), and Mosquitto refuses to start when `cafile` names a file it
+/// cannot read — so a hub on its first boot would have no broker, and
+/// therefore no local API, and therefore no way to provision anything.
+///
+/// Kept as a decision the caller makes rather than a `Path::exists` inside
+/// the renderer: rendering stays pure and testable, and the one place that
+/// looks at the filesystem says so in its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceListener {
+    Enabled,
+    /// Left out, with a comment in the file explaining why.
+    Disabled,
+}
+
+impl DeviceListener {
+    /// Enabled exactly when every file the listener needs is present.
+    #[must_use]
+    pub fn for_paths(paths: &BrokerPaths) -> Self {
+        if paths.device_ca.exists() && paths.server_cert.exists() && paths.server_key.exists() {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
 }
 
 /// Which ports the two listeners use, and what the device listener binds to.
@@ -108,6 +156,23 @@ pub struct Listeners {
 }
 
 impl Listeners {
+    /// The listeners the binary uses, resolved from the environment.
+    ///
+    /// A deployed hub sets none of these and gets [`Listeners::spec_default`].
+    /// `make dev` and the chaos test set them so a whole hub can run on free
+    /// ports beside a Mosquitto the developer already has on 1883, and bind
+    /// the device listener to loopback so a test never listens on the network.
+    #[must_use]
+    pub fn from_env(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let port =
+            |key: &str, fallback: u16| lookup(key).and_then(|v| v.parse().ok()).unwrap_or(fallback);
+        Self {
+            service_port: port("TENDRIX_MQTT_PORT", SERVICE_PORT),
+            device_port: port("TENDRIX_DEVICE_PORT", DEVICE_PORT),
+            device_bind: lookup("TENDRIX_DEVICE_BIND").unwrap_or_else(|| "0.0.0.0".to_owned()),
+        }
+    }
+
     /// The ports spec 05 §5.3 and HUB-030 specify.
     #[must_use]
     pub fn spec_default() -> Self {
@@ -132,7 +197,13 @@ impl Default for Listeners {
 /// it, so an unsafe id must stop the whole render rather than produce rules that
 /// do not mean what they say.
 pub fn render_conf(site_id: &str, paths: &BrokerPaths) -> Result<String, BrokerError> {
-    render_conf_with(site_id, paths, &Listeners::spec_default())
+    // A fully provisioned hub: the shape the deployment tests assert.
+    render_conf_with(
+        site_id,
+        paths,
+        &Listeners::spec_default(),
+        DeviceListener::Enabled,
+    )
 }
 
 /// As [`render_conf`], with the listeners chosen by the caller.
@@ -143,6 +214,7 @@ pub fn render_conf_with(
     site_id: &str,
     paths: &BrokerPaths,
     listeners: &Listeners,
+    devices: DeviceListener,
 ) -> Result<String, BrokerError> {
     // Validates the site id, even though the prefix is not used in this file:
     // refusing here means `tendrix-vein` cannot start with an id that would
@@ -182,32 +254,62 @@ pub fn render_conf_with(
          password_file {passwd}\n\
          acl_file {services_acl}\n\
          \n\
-         # ---- devices: mutual TLS, identity from the certificate (SEC-002) ---\n\
-         # use_identity_as_username is what makes %u in the device ACL mean this\n\
-         # certificate's common name; without it every device shares one identity\n\
-         # and PRO-031 cannot be enforced.\n\
-         listener {device_port} {device_bind}\n\
-         max_connections 300\n\
-         allow_anonymous false\n\
-         cafile {ca}\n\
-         certfile {cert}\n\
-         keyfile {key}\n\
-         require_certificate true\n\
-         use_identity_as_username true\n\
-         tls_version tlsv1.3\n\
-         acl_file {devices_acl}\n",
+",
         persistence = paths.persistence_dir.display(),
         service_port = listeners.service_port,
-        device_port = listeners.device_port,
         passwd = paths.passwd_file.display(),
         services_acl = paths.services_acl.display(),
-        ca = paths.device_ca.display(),
-        cert = paths.server_cert.display(),
-        key = paths.server_key.display(),
-        devices_acl = paths.devices_acl.display(),
-        device_bind = listeners.device_bind,
     ));
+
+    if devices == DeviceListener::Enabled {
+        c.push_str(&format!(
+            "# ---- devices: mutual TLS, identity from the certificate (SEC-002) ---\n\
+             # use_identity_as_username is what makes %u in the device ACL mean this\n\
+             # certificate's common name; without it every device shares one identity\n\
+             # and PRO-031 cannot be enforced.\n\
+             listener {device_port} {device_bind}\n\
+             max_connections 300\n\
+             allow_anonymous false\n\
+             cafile {ca}\n\
+             certfile {cert}\n\
+             keyfile {key}\n\
+             require_certificate true\n\
+             use_identity_as_username true\n\
+             tls_version tlsv1.3\n\
+             acl_file {devices_acl}\n",
+            device_port = listeners.device_port,
+            device_bind = listeners.device_bind,
+            ca = paths.device_ca.display(),
+            cert = paths.server_cert.display(),
+            key = paths.server_key.display(),
+            devices_acl = paths.devices_acl.display(),
+        ));
+    } else {
+        c.push_str(&format!(
+            "# ---- devices: not yet listening -------------------------------------\n\
+             # No device certificate authority at {ca}, so there is nothing to\n\
+             # authenticate a device against (SEC-002). The listener is left out\n\
+             # rather than configured, because Mosquitto will not start with a\n\
+             # cafile it cannot read, and a hub that will not start cannot be\n\
+             # used to provision anything. Vein rewrites this file once the\n\
+             # certificates exist.\n",
+            ca = paths.device_ca.display(),
+        ));
+    }
     Ok(c)
+}
+
+/// Where Vein leaves each service's token for systemd to pick up.
+///
+/// One file per service rather than one shared file, and `LoadCredential` in
+/// each unit rather than an `EnvironmentFile`: systemd reads these as root
+/// and hands each one to a single service, so a token stays unreadable by
+/// every other service even though they all run on the same machine. Sharing
+/// one file would let any service speak as any other, and the per-principal
+/// ACL is the only thing keeping Cambium from commanding a Stem (SAF-001).
+#[must_use]
+pub fn token_dir(var: &Path) -> PathBuf {
+    var.join("vein/tokens")
 }
 
 /// Service tokens and the password file they hash into.
@@ -338,6 +440,33 @@ pub fn write_all(
     write_all_with(site_id, paths, credentials, &Listeners::spec_default())
 }
 
+/// Writes each service's token where its unit's `LoadCredential` expects it.
+///
+/// # Errors
+/// If a file cannot be written.
+pub fn write_tokens(dir: &Path, credentials: &Credentials) -> Result<(), BrokerError> {
+    std::fs::create_dir_all(dir).map_err(|source| BrokerError::Io {
+        path: dir.display().to_string(),
+        source,
+    })?;
+    for service in Service::all() {
+        let Some(token) = credentials.token(service) else {
+            continue;
+        };
+        // Trowel is run by a person, not by systemd, so there is no root in
+        // the middle to hand it the file — it is read directly by whoever is
+        // in the `tendrix` group. Every other token stays owner-only, and
+        // systemd passes those on.
+        let mode = if service == Service::Trowel {
+            0o640
+        } else {
+            0o600
+        };
+        write_private(&dir.join(service.username()), token.as_bytes(), mode)?;
+    }
+    Ok(())
+}
+
 /// As [`write_all`], with the listeners chosen by the caller.
 ///
 /// # Errors
@@ -349,7 +478,9 @@ pub fn write_all_with(
     listeners: &Listeners,
 ) -> Result<(), BrokerError> {
     let acl = Acl::for_site(site_id)?;
-    let conf = render_conf_with(site_id, paths, listeners)?;
+    // The one place that looks at the filesystem to decide, so a hub whose
+    // devices are not provisioned yet still gets a broker it can start.
+    let conf = render_conf_with(site_id, paths, listeners, DeviceListener::for_paths(paths))?;
 
     for dir in [
         paths.conf_file.parent(),

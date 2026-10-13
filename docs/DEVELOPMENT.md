@@ -401,6 +401,54 @@ choices:
     (an exhaustive `match`, so a new variant stops it compiling, plus a count,
     so a variant missing from `all()` stops it passing).
 
+43. **Nothing had ever run the deployment path, so everything on it was
+    broken.** (P1-T15.) Every service had tests, the workspace was green, and
+    a hub installed from the package could not have started. Four separate
+    faults, found in the order a person installing one would hit them:
+    * **Vein wrote its broker config where AppArmor forbids it.** The deployed
+      layout was pinned by a test against `BrokerPaths::default_layout()`, and
+      the binary called `BrokerPaths::under(TENDRIX_ETC, …)` — producing
+      `/etc/tendrix/mosquitto/tendrix.conf`, which finding 22 is precisely
+      about. The layout was asserted in one place and computed in another, and
+      nothing compared them. There is now a `from_env` that both use.
+    * **A fresh hub's broker could not start at all.** The rendered config
+      always declared the device listener, whose `cafile` does not exist until
+      devices are provisioned (P3-T04), and Mosquitto refuses to start when it
+      cannot read one. So: no broker, therefore no local API, therefore no way
+      to provision the certificates that would have fixed it. The listener is
+      now omitted, with a comment in the file saying why.
+    * **No service could authenticate.** Mosquitto runs with
+      `allow_anonymous false` (PRO-033) and every binary read its token from
+      `TENDRIX_MQTT_TOKEN` — which nothing set. Five services, all looping on
+      "not authorised". Vein now writes one token file per principal and each
+      unit takes it with `LoadCredential`, so systemd reads it as root and
+      hands it to one service; sharing a file would let any service speak as
+      any other, and the per-principal ACL is what keeps SAF-001.
+    * **`trowel status` answered about the wrong broker.** Its `--port`
+      defaulted to 1883 while the services honoured `TENDRIX_MQTT_PORT`, so on
+      a development hub it connected to whatever Mosquitto the machine already
+      had and reported a healthy garden as "Heartwood has published nothing".
+      Confidently wrong, which is worse than an error.
+    **What they share:** each was covered by a test that supplied something the
+    deployment does not — certificates the fixture generates, an environment
+    the test sets, a path only the test calls. `make dev` exists so that path
+    is executed by a person, routinely, and not first discovered on a Pi.
+
+44. **An end-to-end test that exercises nothing passes.** (P1-T15.) The first
+    chaos test ran in ten seconds, killed seventy services, opened **no valve
+    at all**, and was green. Cambium had no zones configured, and the real
+    binaries run on the wall clock while the simulated world was racing ahead
+    of them, so nothing ever watered.
+    Fixing that was not enough either. With services killed and restarted
+    inside the same second — which is what `Restart=always` does — Heartwood is
+    never gone long enough for a Stem lease to matter, and a Devsim mutated to
+    **ignore leases entirely** still passed. The test now has two phases: rapid
+    kills for the systemd case, and one sustained outage longer than a lease
+    for the case the lease exists for. With that, the mutation fails it.
+    Both guards are now assertions rather than hopes — `ever_opened` and
+    `lease_closed_an_output`. A test whose subject never happened should say so
+    instead of reporting success.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -581,6 +629,33 @@ One thing the e2e needed: the devsim harness steps a simulated minute at a
 time, which makes a 60-second flow test exactly one reading. That test runs
 the simulator at the 5 s cadence a Stem really reports flow at while an output
 is on (FW-056).
+
+### P1-T15 (done)
+
+End-to-end harness and packaging: the `Makefile`, the systemd units, one
+`.deb`, the chaos test, and the Rings service P1-T11 deferred.
+
+**One package, not five.** The services are always installed together, so five
+`.deb`s would mean five sets of inter-dependencies for no benefit to anyone
+installing it. `crates/hub-package` exists only to carry that metadata.
+`trowel` ships with them: an installer needs it on the hub, and `trowel pair`
+is what makes the local API usable at all.
+
+**The units are tested.** A unit file only runs on a real hub, which is the
+worst place to discover a missing `WatchdogSec` or a service running as root,
+and nothing else in the workspace would catch either. `crates/hub-common/tests/units.rs`
+reads the files and compares them to spec 02 §2.5 and SEC-006 — including that
+each service may write *only* its own state directory, because one able to
+write Heartwood's saved state could corrupt it, and a corrupt file starts the
+hub locked out (HUB-012).
+
+**`make dev` runs the whole hub on this machine**, in `target/dev`, on free
+ports, against a copy of Mosquitto (finding 22). That target is what found
+every fault in finding 43 — the deployment path had never been executed by
+anything.
+
+Still deliberately absent: Pollen and Graft units, which are later phases, and
+the device listener until P3-T04 provisions a certificate authority.
 
 ## Next steps
 
