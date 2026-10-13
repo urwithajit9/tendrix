@@ -199,7 +199,14 @@ async fn the_model_agrees_with_the_broker_on_every_case() {
 
 /// The shape of HUB-032's load test at a size that fits a normal test run: a
 /// fleet connects, publishes QoS 1 traffic, is disconnected all at once, and
-/// reconnects. Nothing acknowledged may be lost.
+/// reconnects. Nothing the broker **acknowledged** may be lost.
+///
+/// "Acknowledged" is the load-bearing word, and the earlier version of this
+/// test did not honour it — it counted messages the client had merely queued,
+/// which made it fail on a busy machine for reasons that had nothing to do
+/// with Mosquitto (DEVELOPMENT.md finding 40). What is asserted now is the
+/// property HUB-032 actually needs: once the broker says it has a message, it
+/// delivers it, across a disconnect.
 ///
 /// The full requirement — 200 clients, 50 msg/s, 10 minutes — runs as
 /// `cargo test -p tendrix-vein --test enforcement -- --ignored load`, because ten
@@ -207,18 +214,25 @@ async fn the_model_agrees_with_the_broker_on_every_case() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_storm_does_not_lose_acknowledged_messages() {
     let broker = Broker::start(SITE).await;
-    let report = broker.load_test(40, 10, Duration::from_secs(5)).await;
+    let report = broker.load_test(40, 10, Duration::from_secs(6)).await;
+    // The whole report, because the three numbers say which end lost them and
+    // a bare count does not: see `LoadReport`.
     assert_eq!(
         report.lost, 0,
-        "{} of {} acknowledged QoS 1 messages were lost",
-        report.lost, report.published
+        "{} of {} acknowledged QoS 1 messages were lost ({:?})",
+        report.lost, report.acknowledged, report
     );
     assert!(
-        report.published > 100,
+        report.acknowledged > 100,
         "the load test barely ran: {} messages",
-        report.published
+        report.acknowledged
     );
     assert_eq!(report.connect_failures, 0, "clients failed to reconnect");
+    assert_eq!(
+        report.reconnects, 40,
+        "only {} of 40 clients published again after being cut off",
+        report.reconnects
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -229,8 +243,8 @@ async fn load_hub_032_full() {
     assert_eq!(report.lost, 0, "QoS 1 messages lost under full load");
     assert_eq!(report.connect_failures, 0);
     println!(
-        "HUB-032: {} published, {} lost, {} reconnects in {:?}",
-        report.published, report.lost, report.reconnects, report.elapsed
+        "HUB-032: {} acknowledged, {} lost, {} reconnects in {:?}",
+        report.acknowledged, report.lost, report.reconnects, report.elapsed
     );
 }
 

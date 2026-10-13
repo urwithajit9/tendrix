@@ -33,10 +33,27 @@ pub enum Outcome {
 }
 
 /// Result of a load run.
+///
+/// `acknowledged`, not "published", and the distinction is the whole point:
+/// `AsyncClient::publish().await` returns once the request is queued in the
+/// client, not when the broker has taken responsibility for it. Only a
+/// PUBACK is the broker's promise to deliver, so only acknowledged messages
+/// may be counted as lost when they do not arrive (DEVELOPMENT.md finding 40).
 #[derive(Debug, Clone, Copy)]
 pub struct LoadReport {
-    pub published: u64,
+    /// Messages handed to the client library. Not a promise of anything; kept
+    /// so that a failure says *where* the gap is. `queued > acknowledged`
+    /// means the client never got them to the broker; `acknowledged >
+    /// received` means the broker took them and the subscriber did not see
+    /// them, which is the only one that is Mosquitto's problem.
+    pub queued: u64,
+    /// Messages the broker returned a PUBACK for.
+    pub acknowledged: u64,
+    /// Messages the subscriber actually saw.
+    pub received: u64,
+    /// Acknowledged messages the subscriber never received.
     pub lost: u64,
+    /// Clients that came back after being cut off mid-run.
     pub reconnects: u64,
     pub connect_failures: u64,
     pub elapsed: Duration,
@@ -503,10 +520,18 @@ impl Broker {
         panic!("no CONNACK within 10s");
     }
 
-    /// Connects `clients` publishers, runs them at roughly `per_second` messages
-    /// each second in total, disconnects them all at once, and reconnects
-    /// (HUB-032). Counts QoS 1 messages that were acknowledged but never arrived
-    /// at the subscriber.
+    /// HUB-032's reconnect storm: a fleet connects, publishes QoS 1 traffic,
+    /// is cut off **all at once** mid-run, reconnects, and carries on. Nothing
+    /// the broker acknowledged may fail to reach the subscriber.
+    ///
+    /// Three things here are load-bearing, and each was a bug first
+    /// (DEVELOPMENT.md finding 40):
+    ///
+    /// * The subscription is **confirmed** before anything publishes.
+    /// * Only **acknowledged** messages are counted, and the client waits for
+    ///   its acknowledgements before being dropped.
+    /// * The clients really are disconnected and reconnected, which is what
+    ///   the requirement is about and what the earlier version only claimed.
     pub async fn load_test(
         &self,
         clients: usize,
@@ -515,86 +540,195 @@ impl Broker {
     ) -> LoadReport {
         use rumqttc::v5::mqttbytes::v5::Packet;
         use rumqttc::v5::{AsyncClient, Event};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
 
         let started = Instant::now();
-        let topics = tendrix_vein::Acl::for_site("home-1").expect("acl");
-        let t = topics.topics();
+        let acl = tendrix_vein::Acl::for_site("home-1").expect("acl");
+        let t = acl.topics();
         // Rings reads telemetry, so it is the legitimate observer here.
         let reader_topic = t.any_device_telemetry();
 
         let ropts = self.v5_options("load-reader", "rings", self.token(Service::Rings));
-        let (reader, mut rloop) = AsyncClient::new(ropts, 1024);
+        let (reader, mut rloop) = AsyncClient::new(ropts, 4096);
         reader
             .subscribe(&reader_topic, rumqttc::v5::mqttbytes::QoS::AtLeastOnce)
             .await
             .expect("subscribe");
+        // `subscribe().await` only queues the request — the packet has not
+        // reached the socket, let alone the broker. Publishing on that promise
+        // means the first messages arrive before the subscription exists and
+        // are correctly not delivered: a loss the harness invents and then
+        // reports as the broker's (finding 19, and finding 40 for this one).
+        await_suback(&mut rloop).await;
 
-        let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let seen = std::sync::Arc::clone(&received);
-        tokio::spawn(async move {
+        let received = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&received);
+        let reader_pump = tokio::spawn(async move {
             while let Ok(event) = rloop.poll().await {
                 if let Event::Incoming(Packet::Publish(_)) = event {
-                    seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    seen.fetch_add(1, Ordering::Relaxed);
                 }
             }
         });
 
-        // The radio service is allowed to publish device telemetry (FW-071).
-        let mut published = 0_u64;
-        let mut connect_failures = 0_u64;
-        let mut reconnects = 0_u64;
+        // One round per second. The fleet is cut off halfway through.
+        let rounds = duration.as_secs().max(2);
+        let cut_at = (rounds / 2).max(1);
         let per_client = (per_second / clients.max(1) as u64).max(1);
 
         let mut handles = Vec::new();
         for n in 0..clients {
+            // The radio service is allowed to publish device telemetry
+            // (FW-071), and the same client id each time, so the reconnect is
+            // a reconnect rather than a new client.
             let opts = self.v5_options(&format!("load-{n}"), "radio", self.token(Service::Radio));
             let topic = t.device_telemetry(&format!("root-{n:04}"));
             handles.push(tokio::spawn(async move {
-                let (client, mut l) = AsyncClient::new(opts, 64);
-                tokio::spawn(async move { while l.poll().await.is_ok() {} });
-                let mut sent = 0_u64;
-                let end = Instant::now() + duration;
-                while Instant::now() < end {
-                    for _ in 0..per_client {
-                        if client
-                            .publish(
-                                &topic,
-                                rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
-                                false,
-                                b"t".to_vec(),
-                            )
-                            .await
-                            .is_ok()
-                        {
-                            sent += 1;
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-                sent
+                let before = publish_rounds(opts.clone(), &topic, per_client, cut_at).await;
+                // The client was dropped at the end of that call: this is the
+                // storm. Everyone reconnects at roughly the same moment.
+                let after = publish_rounds(opts, &topic, per_client, rounds - cut_at).await;
+                (
+                    before.queued + after.queued,
+                    before.acked + after.acked,
+                    after.acked > 0,
+                )
             }));
         }
 
+        let mut queued = 0_u64;
+        let mut acknowledged = 0_u64;
+        let mut reconnects = 0_u64;
+        let mut connect_failures = 0_u64;
         for h in handles {
             match h.await {
-                Ok(sent) => {
-                    published += sent;
-                    reconnects += 1;
+                Ok((q, acked, came_back)) => {
+                    queued += q;
+                    acknowledged += acked;
+                    if came_back {
+                        reconnects += 1;
+                    } else {
+                        connect_failures += 1;
+                    }
                 }
                 Err(_) => connect_failures += 1,
             }
         }
 
-        // Let the last acknowledgements drain before counting.
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let got = received.load(std::sync::atomic::Ordering::Relaxed);
+        // Wait for the subscriber to go quiet rather than for a fixed time: a
+        // loaded machine takes longer, and a fixed sleep turns that into a
+        // phantom loss.
+        let mut last = received.load(Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let now = received.load(Ordering::Relaxed);
+            if now == last && now >= acknowledged {
+                break;
+            }
+            if now == last && Instant::now() > deadline {
+                break;
+            }
+            last = now;
+        }
+        reader_pump.abort();
+
+        let got = received.load(Ordering::Relaxed);
         LoadReport {
-            published,
-            lost: published.saturating_sub(got),
+            queued,
+            acknowledged,
+            received: got,
+            lost: acknowledged.saturating_sub(got),
             reconnects,
             connect_failures,
             elapsed: started.elapsed(),
         }
+    }
+}
+
+/// Drives an event loop until the broker confirms the subscription.
+async fn await_suback(loop_: &mut rumqttc::v5::EventLoop) {
+    use rumqttc::v5::mqttbytes::v5::Packet;
+    use rumqttc::v5::Event;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_secs(2), loop_.poll()).await {
+            Ok(Ok(Event::Incoming(Packet::SubAck(_)))) => return,
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => panic!("the subscriber's connection failed: {e}"),
+            Err(_) => {}
+        }
+    }
+    panic!("no SUBACK within 15 s");
+}
+
+/// What one segment of one client's run achieved.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    queued: u64,
+    acked: u64,
+}
+
+/// Publishes `per_round` messages a second for `rounds` seconds and returns
+/// how many were queued and how many the broker **acknowledged**.
+///
+/// The wait at the end is not politeness. `publish().await` hands the message
+/// to the client's request queue and returns; dropping the client discards
+/// whatever is still in that queue. Counting those as published — as the first
+/// version of this harness did — invents a loss at the end of every run.
+async fn publish_rounds(
+    opts: rumqttc::v5::MqttOptions,
+    topic: &str,
+    per_round: u64,
+    rounds: u64,
+) -> Segment {
+    use rumqttc::v5::mqttbytes::v5::Packet;
+    use rumqttc::v5::{AsyncClient, Event};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    let (client, mut l) = AsyncClient::new(opts, 256);
+    let acked = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&acked);
+    let pump = tokio::spawn(async move {
+        while let Ok(event) = l.poll().await {
+            if let Event::Incoming(Packet::PubAck(_)) = event {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
+
+    let mut queued = 0_u64;
+    for _ in 0..rounds {
+        for _ in 0..per_round {
+            if client
+                .publish(
+                    topic,
+                    rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
+                    false,
+                    b"t".to_vec(),
+                )
+                .await
+                .is_ok()
+            {
+                queued += 1;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while acked.load(Ordering::Relaxed) < queued && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let total = acked.load(Ordering::Relaxed);
+    drop(client);
+    pump.abort();
+    Segment {
+        queued,
+        acked: total,
     }
 }
 

@@ -304,6 +304,78 @@ choices:
       the Nursery rig (P5-T02), because a Stem that fell back to its 60 s idle
       rate while a valve was open would reproduce this for real.
 
+35. **A topic that is subscribed but never read is invisible.** (P1-T12.)
+    `cambium-svc` has listed `hub/cambium/cmd` in its subscriptions since
+    P1-T09, and its `apply` has handled every `SiteCommand` since then — but
+    nothing in the library turned the one into the other. The decode lived in
+    `main.rs`, so `absorb` quietly dropped every command, and the only caller
+    that would have noticed was a service that did not exist yet. hub-api is
+    the first writer of that topic, and the e2e test failed to compile rather
+    than failing at runtime, which is the lucky version of this. The fix is
+    `service::command_from`, used by both the binary and the test, so the
+    decode is in one place and has a test of its own.
+    **General form:** a subscription list and the code that handles each topic
+    are two separate statements of the same intent, and nothing checks they
+    agree. Worth a test per service that walks its own `subscriptions()`.
+
+36. **`Option<Extractor>` in axum 0.8 is a separate trait.** (P1-T12.) An
+    extractor implementing `FromRequest` cannot be used as `Option<T>` in a
+    handler; that needs `OptionalFromRequest` as well, and the failure is a
+    `Handler` trait bound error that names neither. Worth knowing because the
+    natural reading — "an optional body is just an optional extractor" — is
+    wrong, and the error points at the route, not the extractor.
+
+37. **What is on disk must not be what the client sends.** (P1-T12, SEC-002.)
+    API tokens are stored as salted-domain SHA-256 hashes, never in the clear.
+    The reason is `trowel bundle` (HUB-073): a support bundle is meant to be
+    sent to someone, and a token file in it would hand over the garden. The
+    test asserts the token *and a 12-character prefix of it* are absent from
+    the file, because a test for the whole string would pass against a file
+    that stored it in two halves.
+
+38. **An OpenAPI document written beside the router is a document that is
+    wrong.** (P1-T12, CLD-030.) The first version listed paths by hand and had
+    already drifted by the time the handlers were finished. `utoipa-axum`
+    registers the axum route and the documented path from the same
+    `#[utoipa::path]` attribute, so they cannot disagree; the remaining
+    freedom — a route registered on the router but not through `routes!` — is
+    what `tests/openapi.rs` checks.
+
+39. **Swapping one unmaintained crate out can bring another in.** (P1-T12.)
+    Avoiding `rustls-pemfile` (finding 20) led to `utoipa-axum` 0.2, which
+    depends on `paste` — also unmaintained (RUSTSEC-2024-0436). `utoipa-axum`
+    0.3 uses the maintained `pastey` fork instead. `cargo deny` caught it at
+    the point it was introduced, which is the whole argument for that job
+    being a gate rather than a report.
+
+
+40. **A load test that counts the wrong thing fails for the wrong reason.**
+    (P1-T07's harness, found when CI went red during P1-T13.)
+    `a_reconnect_storm_does_not_lose_acknowledged_messages` failed twice —
+    2 of 200 in CI, 14 of 200 locally when two full suites ran at once — and
+    passed otherwise. Three defects in the harness, all real, none of them
+    Mosquitto:
+    * It counted messages as "acknowledged" that had only been **queued**.
+      `rumqttc::AsyncClient::publish().await` returns after
+      `request_tx.send_async`, not on PUBACK (checked in its source), so the
+      assertion's own wording was false. Dropping the client discards whatever
+      is still in that queue.
+    * The subscription was not **confirmed** before publishing started — the
+      same mistake as finding 19, in a harness that never got that fix.
+      `subscribe().await` also only queues.
+    * It never disconnected or reconnected anyone, although its name and its
+      doc comment both said it did. `reconnects` counted completed tasks.
+    All three are fixed: PUBACKs are counted, the SUBACK is awaited, the fleet
+    really is cut off mid-run, and the final drain waits for the subscriber to
+    go quiet instead of sleeping two seconds.
+    **What is not established:** which defect caused the two observed
+    failures. Three attempts to reproduce — the single test under full CPU
+    load, the whole suite under load, and the *original* harness under the
+    same load — all passed 6/6. So the flake is not demonstrated fixed, only
+    the defects are. `LoadReport` now carries `queued`, `acknowledged` and
+    `received` and prints all three on failure, because the gap between a
+    given pair says which end lost the message and a bare count does not.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -402,6 +474,46 @@ machine or CI runner needs one installed and every build uses the same compiler.
 `buf lint` and `buf breaking` run in CI against `main`: the `.proto` files are
 consumed by four other repositories, so a breaking change has to be caught here
 (PRO-003, PRO-005).
+
+### P1-T12 (done)
+
+`hub-api` is the hub's local REST API: HTTPS on `:8443`, mDNS `_tendrix._tcp`,
+and the Canopy resource model under `/local/v1` (HUB-060…063, spec 07 §7.4).
+
+The shape of the crate is the decision worth recording. **The router and its
+state live in the library; TLS, mDNS and the MQTT connection live in the
+binary.** So the contract tests drive the real handlers through the real
+extractors with `tower::ServiceExt::oneshot` — no sockets, no certificate, no
+broker — and 25 of them run in under a second. The parts that genuinely need a
+socket are the parts that have no logic in them.
+
+The DTOs in `dto.rs` exist *instead of* serializing the domain types, and that
+is deliberate: `seed::Mode` serializes as `"Auto"` where the API promises
+`"auto"`, and `msg::Alarm` as `{"Leak":{…}}` where the app wants
+`{"kind":"leak",…}`. Binding the wire to the domain types would let a refactor
+in `seed` — a crate with no idea this API exists — break the phone in someone's
+pocket. **Canopy depends on this module in Phase 3** rather than redefining the
+shapes, which is what HUB-062 actually asks for.
+
+Three things the tests pin down, each mutation-checked:
+
+* every endpoint but `/health` refuses an unauthenticated request, and the
+  refusal is identical whatever went wrong;
+* a lockout clears only with `checklist_confirmed` (SAF-021);
+* a manual run outside 1–15 minutes is refused, not clamped (PRD-011).
+
+The fourth — the e2e — is in `crates/devsim/tests/hub.rs`, because that is
+where a whole hub already runs against simulated devices. A `POST .../water`
+reaches the simulated Stem's output in well under a second, through Cambium and
+Heartwood over a real broker, and the test also asserts hub-api published to
+`hub/cambium/cmd` **and nowhere else**: the valve opening proves the path
+works, and only the second assertion proves it did not take a shortcut past the
+rules engine.
+
+Still owed from this task: nothing, but `trowel pair` (P1-T13) is what writes
+the first token. Until then a freshly installed hub refuses every request and
+says so in its log, which is the correct posture but worth knowing before
+debugging one.
 
 ## Next steps
 
