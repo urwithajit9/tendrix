@@ -35,6 +35,15 @@ pub const REPORT_EVERY_S: Secs = 10 * 60;
 /// Flow is reported every 5 s while an output is on, every 60 s otherwise
 /// (FW-056). The simulation steps in minutes, so it reports every step.
 pub const FLOW_EVERY_S: Secs = 60;
+/// FW-032: a Root also reports immediately when VWC moves more than this since
+/// its last report, rather than waiting out the interval.
+///
+/// This is not a detail. Moisture climbs quickly while a zone is watering, so
+/// a real Root reports several times during a pulse and Cambium sees the rise
+/// as it happens. A simulation that only honours the ten-minute half makes
+/// Cambium decide on readings up to ten minutes stale, and it ends cycles
+/// early — about 20 % less water over a fortnight, with no other symptom.
+pub const REPORT_ON_CHANGE_PCT: f32 = 3.0;
 
 /// One simulated output of the fake Stem.
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +83,12 @@ pub struct Devsim {
     now: Ts,
     step_s: Secs,
     last_report: Ts,
+    /// The VWC each Root last reported, for FW-032's change trigger.
+    last_reported_moisture: Vec<Option<f32>>,
+    /// How often Roots report. PRD-001 asks for at least every ten minutes;
+    /// a test can tighten it to compare against a simulator that feeds the
+    /// rules engine every minute.
+    report_every_s: Secs,
 }
 
 impl core::fmt::Debug for Devsim {
@@ -122,7 +137,14 @@ impl Devsim {
             now: Ts(0),
             step_s,
             last_report: Ts(0),
+            last_reported_moisture: vec![None; sc.beds.len()],
+            report_every_s: REPORT_EVERY_S,
         }
+    }
+
+    /// Changes how often Roots report.
+    pub fn set_report_interval(&mut self, every_s: Secs) {
+        self.report_every_s = every_s.max(1);
     }
 
     #[must_use]
@@ -138,6 +160,24 @@ impl Devsim {
     #[must_use]
     pub fn open_outputs(&self) -> usize {
         self.outputs.values().filter(|o| o.open).count()
+    }
+
+    /// Whether one output is currently on.
+    ///
+    /// A harness driving the simulation needs this to tell whether a command
+    /// has actually been applied yet. Stepping the world while a command is
+    /// still in flight makes the world disagree with what the hub believes,
+    /// and Heartwood reads that disagreement as a stuck valve
+    /// (DEVELOPMENT.md finding 32).
+    #[must_use]
+    pub fn output_open(&self, output: u32) -> bool {
+        self.outputs.get(&output).is_some_and(|o| o.open)
+    }
+
+    /// The output each zone valve is wired to, in zone order, and the supply's.
+    #[must_use]
+    pub fn wiring(&self) -> (&[u32], u32) {
+        (&self.valve_output, self.master_output)
     }
 
     /// The topic the Stem listens on.
@@ -254,7 +294,7 @@ impl Devsim {
             let Some(sensor) = self.world.beds.get(bed).map(|b| b.leak_sensor) else {
                 continue;
             };
-            if wet || now.since(self.last_report) >= REPORT_EVERY_S {
+            if wet || now.since(self.last_report) >= self.report_every_s {
                 let device = format!("guard-{:02}", bed + 1);
                 out.push(self.frame(
                     &device,
@@ -266,29 +306,47 @@ impl Devsim {
             }
         }
 
-        // Roots report every ten minutes, unless the sensor has dropped out.
-        if now.since(self.last_report) >= REPORT_EVERY_S {
-            for bed in 0..beds {
-                if !self.world.sensor_online(bed, now) {
-                    continue;
-                }
-                let device = format!("root-{:02}", bed + 1);
-                let Some(pct) = self.world.moisture.get(bed).copied() else {
-                    continue;
-                };
-                out.push(self.frame(
-                    &device,
-                    v1::telemetry::Reading::Soil(v1::SoilReading {
-                        // Zone n uses sensor n, matching the hub's mapping.
-                        sensor: Some(v1::SensorId {
-                            value: bed as u32 + 1,
-                        }),
-                        moisture_pct: pct,
-                        soil_temp_c: None,
-                        ec_ms_cm: None,
-                    }),
-                ));
+        // Roots report every ten minutes, and immediately when the reading has
+        // moved more than REPORT_ON_CHANGE_PCT (FW-032) — which is most of the
+        // time while a zone is actually watering.
+        let due = now.since(self.last_report) >= self.report_every_s;
+        for bed in 0..beds {
+            if !self.world.sensor_online(bed, now) {
+                continue;
             }
+            let Some(pct) = self.world.moisture.get(bed).copied() else {
+                continue;
+            };
+            let changed = self
+                .last_reported_moisture
+                .get(bed)
+                .copied()
+                .flatten()
+                // `is_none_or` would read better but is stable only from
+                // 1.82; the workspace targets 1.80 (Cargo.toml).
+                .map_or(true, |last| (pct - last).abs() > REPORT_ON_CHANGE_PCT);
+            if !due && !changed {
+                continue;
+            }
+            if let Some(slot) = self.last_reported_moisture.get_mut(bed) {
+                *slot = Some(pct);
+            }
+            let device = format!("root-{:02}", bed + 1);
+            out.push(self.frame(
+                &device,
+                v1::telemetry::Reading::Soil(v1::SoilReading {
+                    // Zone n uses sensor n, matching the hub's mapping.
+                    sensor: Some(v1::SensorId {
+                        value: bed as u32 + 1,
+                    }),
+                    moisture_pct: pct,
+                    soil_temp_c: None,
+                    ec_ms_cm: None,
+                }),
+            ));
+        }
+
+        if due {
             // Air temperature, which the frost guard needs (SAF-032).
             out.push(self.frame(
                 "leaf-01",

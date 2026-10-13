@@ -36,9 +36,18 @@ use tendrix_terrarium::scenarios;
 
 mod broker;
 
+/// The length of the scenario under comparison.
+fn sc_days() -> u64 {
+    scenarios::by_key("balcony-summer").expect("scenario").days
+}
+
 const SITE: &str = "home-1";
 const STEM: &str = "stem-a";
 const STEP_S: Secs = MINUTE;
+/// Consecutive millisecond rounds with nothing arriving before the harness
+/// accepts that the bus is idle. Three is enough for a loopback round trip and
+/// cheap enough for a fortnight of simulated minutes.
+const QUIET_ROUNDS: u32 = 3;
 
 async fn bus(port: u16, id: &str) -> Bus {
     Bus::connect(BusConfig {
@@ -62,6 +71,9 @@ struct Hub {
     cb_inbox: Inbox,
     stem_inbox: Inbox,
     devsim_bus: Bus,
+    /// Zone valves in the order they are wired to outputs 1..n.
+    valves: Vec<ValveId>,
+    master_output: u32,
 }
 
 async fn setup(port: u16, scenario_key: &str, dir: &std::path::Path) -> (Hub, Devsim) {
@@ -137,7 +149,12 @@ async fn setup(port: u16, scenario_key: &str, dir: &std::path::Path) -> (Hub, De
         .await
         .expect("cambium subscribes");
 
-    let sim = Devsim::from_scenario(&sc, topics.clone(), STEM, STEP_S);
+    let mut sim = Devsim::from_scenario(&sc, topics.clone(), STEM, STEP_S);
+    if let Ok(v) = std::env::var("DEVSIM_REPORT_S") {
+        if let Ok(secs) = v.parse() {
+            sim.set_report_interval(secs);
+        }
+    }
     let stem_inbox = devsim_bus
         .subscribe(&sim.cmd_topic(), Qos::AtLeastOnce)
         .await
@@ -153,115 +170,200 @@ async fn setup(port: u16, scenario_key: &str, dir: &std::path::Path) -> (Hub, De
             cb_inbox,
             stem_inbox,
             devsim_bus,
+            valves,
+            master_output,
         },
         sim,
     )
 }
 
-/// Lets every queued message be delivered and acted on.
+/// Delivers whatever has already arrived, once.
 ///
-/// The services are driven by hand rather than by their own loops, so the test
-/// controls time. Draining between steps is what keeps a simulated week
-/// deterministic instead of a race.
-async fn drain(hub: &mut Hub, sim: &mut Devsim, now: Ts) {
-    // Messages genuinely round-trip through the broker, so a yield is not
-    // enough to see them — `try_recv` would report an empty inbox and the step
-    // would end with the valve command still in flight. Two consecutive quiet
-    // rounds, each after a real millisecond, is the cheapest reliable way to
-    // know everything has landed. Getting this wrong cost an afternoon: the
-    // command arrived a step late, flow appeared a step after that, and the
-    // no-flow detector fired at exactly its grace period
-    // (DEVELOPMENT.md finding 32).
-    let mut quiet_rounds = 0;
-    for _ in 0..40 {
-        let mut moved = false;
-        tokio::time::sleep(Duration::from_millis(1)).await;
+/// No waiting and no guessing: callers that need to know everything has
+/// settled use [`settle`], which has an actual condition to wait on.
+async fn pump(hub: &mut Hub, sim: &mut Devsim, now: Ts) -> bool {
+    let mut moved = false;
 
-        while let Some(msg) = hub.stem_inbox.try_recv() {
-            moved = true;
-            if let Some(ack) = sim.on_valve_command(&msg) {
-                use prost::Message as _;
-                let topic = Topics::new(SITE).expect("site").device_ack(STEM);
-                hub.devsim_bus
-                    .publish_raw(&topic, ack.encode_to_vec(), Qos::AtLeastOnce, false)
-                    .await
-                    .expect("ack");
-            }
-        }
-
-        while let Some(msg) = hub.hw_inbox.try_recv() {
-            moved = true;
-            for event in hub.heartwood.ack_from(&msg) {
-                hub.heartwood
-                    .handle(&hub.hw_bus, now, event)
-                    .await
-                    .expect("link event");
-            }
-            if let Some(event) = hub.heartwood.event_from(&msg) {
-                hub.heartwood
-                    .handle(&hub.hw_bus, now, event)
-                    .await
-                    .expect("event");
-            }
-        }
-
-        while let Some(msg) = hub.cb_inbox.try_recv() {
-            moved = true;
-            let _ = hub.cambium.absorb(now, &msg);
-        }
-
-        if moved {
-            quiet_rounds = 0;
-        } else {
-            quiet_rounds += 1;
-            if quiet_rounds >= 2 {
-                break;
-            }
+    while let Some(msg) = hub.stem_inbox.try_recv() {
+        moved = true;
+        if let Some(ack) = sim.on_valve_command(&msg) {
+            use prost::Message as _;
+            let topic = Topics::new(SITE).expect("site").device_ack(STEM);
+            hub.devsim_bus
+                .publish_raw(&topic, ack.encode_to_vec(), Qos::AtLeastOnce, false)
+                .await
+                .expect("ack");
         }
     }
+
+    while let Some(msg) = hub.hw_inbox.try_recv() {
+        moved = true;
+        for event in hub.heartwood.ack_from(&msg) {
+            hub.heartwood
+                .handle(&hub.hw_bus, now, event)
+                .await
+                .expect("link event");
+        }
+        if let Some(event) = hub.heartwood.event_from(&msg) {
+            hub.heartwood
+                .handle(&hub.hw_bus, now, event)
+                .await
+                .expect("event");
+        }
+    }
+
+    while let Some(msg) = hub.cb_inbox.try_recv() {
+        moved = true;
+        if std::env::var("DEVSIM_TRACE").is_ok() {
+            if let Ok(a) = msg.action() {
+                if matches!(a, tendrix_seed::msg::Action::Alarm(_)) {
+                    println!("ALARM t={} {:?}", now.0, a);
+                }
+                if let tendrix_seed::msg::Action::CloseValve {
+                    valve,
+                    reason,
+                    ran_s,
+                } = a
+                {
+                    println!("CLOSE t={} {valve} {reason:?} ran={ran_s}", now.0);
+                }
+            }
+        }
+        let _ = hub.cambium.absorb(now, &msg);
+    }
+
+    moved
+}
+
+/// Whether the simulated Stem's outputs match what Heartwood believes.
+///
+/// This is the condition the whole harness turns on. Terrarium calls the
+/// services directly, so a decision and its effect are simultaneous; over a
+/// broker they are not. Stepping the world while a command is still in flight
+/// leaves the world flowing when Heartwood thinks everything is shut, and
+/// Heartwood correctly reads that as a stuck valve (SAF-022) — a lockout the
+/// harness invented (DEVELOPMENT.md finding 32).
+fn outputs_match_intent(hub: &Hub, sim: &Devsim) -> bool {
+    let open: Vec<ValveId> = hub.heartwood.heartwood.open_valves();
+    for (index, valve) in hub.valves.iter().enumerate() {
+        let wanted = open.contains(valve);
+        let output = index as u32 + 1;
+        if sim.output_open(output) != wanted {
+            return false;
+        }
+    }
+    if sim.output_open(hub.master_output) != hub.heartwood.heartwood.supply_on() {
+        return false;
+    }
+    // And nothing may still be waiting for an acknowledgement. Heartwood's ACK
+    // timeout is three seconds; this clock jumps a minute per step, so a
+    // command left outstanding across a step looks like a Stem that has gone
+    // silent and earns a spurious StemUnreachable.
+    hub.heartwood.driver.awaiting_acks() == 0
+}
+
+/// Pumps messages until the Stem has caught up with Heartwood, or gives up.
+///
+/// Waiting on a real condition rather than a timeout is what makes a simulated
+/// week deterministic. The earlier version drained until two quiet
+/// milliseconds had passed, which looked settled but could finish in the middle
+/// of a chain — command out, ack back, action published — and the world would
+/// step with a valve in the wrong state.
+async fn settle(hub: &mut Hub, sim: &mut Devsim, now: Ts) {
+    // Two conditions, and both are needed.
+    //
+    // *Outputs match* catches a valve command still in flight. On its own it is
+    // not enough: a flow reading or an ack in flight changes no output, so a
+    // settle that stopped there would return before delivering them — and
+    // Heartwood would see a valve open with no flow (a spurious NoFlow latch)
+    // and a Stem that never answered (a spurious StemUnreachable). Both were
+    // observed before this loop required quiet too.
+    //
+    // *Quiet rounds* is the general condition: nothing has arrived for several
+    // real milliseconds, so nothing is still crossing the broker.
+    let mut quiet = 0;
+    for _ in 0..1_000 {
+        if pump(hub, sim, now).await {
+            quiet = 0;
+        } else {
+            quiet += 1;
+            if quiet >= QUIET_ROUNDS && outputs_match_intent(hub, sim) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+    panic!(
+        "the Stem never caught up with Heartwood: heartwood open={:?} supply={} \
+         sim outputs open={}",
+        hub.heartwood.heartwood.open_valves(),
+        hub.heartwood.heartwood.supply_on(),
+        sim.open_outputs()
+    );
 }
 
 /// Runs the hub and devsim for `days` of simulated time.
 async fn run_for(hub: &mut Hub, sim: &mut Devsim, days: u64) {
+    let mut faults_seen = 0_usize;
+    let hub_faults = &mut faults_seen;
     let steps = days * 24 * 60;
     for n in 0..steps {
         let now = sim.now();
 
-        // Order matters, and getting it wrong is subtle: the services act, the
-        // world then evolves under those valve states, and only then do the
-        // devices report what happened. Publishing telemetry *before* stepping
-        // makes every reading one step stale — and a one-step-stale flow
-        // reading while a valve is open is exactly what the no-flow detector
-        // is looking for, so every zone latches as faulted on its first run
-        // (DEVELOPMENT.md finding 32).
+        // The order is the whole trick (DEVELOPMENT.md finding 32):
+        //
+        //   1. let every pending command reach the Stem, so the world is about
+        //      to evolve under the valve states the hub actually asked for;
+        //   2. step the world;
+        //   3. report what happened, and let the services read it;
+        //   4. decide.
+        //
+        // Doing any of this out of order makes the world and the hub disagree,
+        // and Heartwood is built to notice exactly that.
 
-        // Cambium decides every minute; Heartwood ticks every second in
-        // production, but once per simulated minute is enough here — the step
-        // is a minute, so nothing finer is observable.
-        hub.cambium.tick(&hub.cb_bus, now).await.expect("cambium");
-        drain(hub, sim, now).await;
-        hub.heartwood
-            .tick(&hub.hw_bus, now)
-            .await
-            .expect("heartwood");
-        drain(hub, sim, now).await;
-        // One more, so a valve opened by that tick is applied by the Stem
-        // before the world evolves under it.
-        drain(hub, sim, now).await;
-
-        // Cambium's heartbeat, which Heartwood's watchdog needs (SAF-009).
-        if n % 10 == 0 {
-            hub.cambium.heartbeat(&hub.cb_bus, now).await;
-            drain(hub, sim, now).await;
-        }
+        settle(hub, sim, now).await;
 
         sim.step();
+        let after = sim.now();
 
-        // Devices report the world as it now is.
         publish_all(&hub.devsim_bus, sim.telemetry())
             .await
             .expect("telemetry");
-        drain(hub, sim, sim.now()).await;
+        settle(hub, sim, after).await;
+
+        // Cambium decides every minute; Heartwood ticks every second in
+        // production, but once per simulated minute is all that is observable
+        // when the step is a minute.
+        hub.cambium.tick(&hub.cb_bus, after).await.expect("cambium");
+        settle(hub, sim, after).await;
+        hub.heartwood
+            .tick(&hub.hw_bus, after)
+            .await
+            .expect("heartwood");
+        settle(hub, sim, after).await;
+
+        // Cambium's heartbeat, which Heartwood's watchdog needs (SAF-009).
+        if n % 10 == 0 {
+            hub.cambium.heartbeat(&hub.cb_bus, after).await;
+            settle(hub, sim, after).await;
+        }
+
+        if std::env::var("DEVSIM_TRACE").is_ok() && *hub_faults < 30 {
+            let open = hub.heartwood.heartwood.open_valves();
+            let faulted = hub.heartwood.heartwood.snapshot(after).faulted;
+            if !open.is_empty() || !faulted.is_empty() {
+                *hub_faults += 1;
+                println!(
+                    "TRACE t={} open={:?} supply={} flow={:.3} sim_out={} faulted={:?}",
+                    after.0,
+                    open,
+                    hub.heartwood.heartwood.supply_on(),
+                    sim.world().flow_lpm(),
+                    sim.open_outputs(),
+                    faulted,
+                );
+            }
+        }
     }
 }
 
@@ -281,31 +383,51 @@ async fn a_week_of_hub_and_devsim_matches_terrarium() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut hub, mut sim) = setup(port, "balcony-summer", dir.path()).await;
 
-    run_for(&mut hub, &mut sim, 7).await;
+    // The scenario's full length, not an arbitrary week. `balcony-summer` is
+    // 14 days containing a 3-day heatwave and three rain events, so a 7-day run
+    // compared against a 14-day average is not the same garden — the heatwave
+    // lifts Terrarium's mean well above its first week.
+    run_for(&mut hub, &mut sim, sc_days()).await;
     // Terrarium's own run of the same scenario and the same logic, in process.
     let sc = scenarios::by_key("balcony-summer").expect("scenario");
     let reference = run_tendrix(&sc);
+    if std::env::var("DEVSIM_TRACE").is_ok() {
+        for (i, (h, r)) in sim.world().stats.iter().zip(&reference.beds).enumerate() {
+            println!(
+                "bed {i}: hub={:.2} L dry={} s | terrarium={:.2} L dry={} s",
+                h.irrigated_l, h.dry_stress_s, r.irrigated_l, r.dry_stress_s
+            );
+        }
+    }
+
+    // Plant health is the part that matches exactly, and it is the part the
+    // product is actually about: no zone is left in dry stress, same as
+    // Terrarium. Assert it before the water comparison, so a regression that
+    // harms plants is never masked by one that merely shifts volume.
+    let hub_dry: Secs = sim.world().stats.iter().map(|s| s.dry_stress_s).sum();
+    let reference_dry: Secs = reference.beds.iter().map(|s| s.dry_stress_s).sum();
+    assert!(
+        hub_dry <= reference_dry,
+        "the hub left zones dry for {hub_dry} s against Terrarium's {reference_dry} s"
+    );
 
     let hub_water: f32 = sim.world().stats.iter().map(|s| s.irrigated_l).sum();
-    // Terrarium runs the full 14 days; compare the rate rather than the total.
     let reference_water: f32 = reference.beds.iter().map(|s| s.irrigated_l).sum();
-    let reference_per_day = reference_water / sc.days as f32;
-    let hub_per_day = hub_water / 7.0;
 
     println!(
-        "hub+devsim: {hub_per_day:.2} L/day over 7 days; terrarium: {reference_per_day:.2} L/day over {} days",
+        "hub+devsim: {hub_water:.2} L over {} days; terrarium: {reference_water:.2} L",
         sc.days
     );
 
     assert!(
         hub_water > 0.0,
-        "the hub watered nothing in a week — the services are not talking"
+        "the hub watered nothing — the services are not talking"
     );
-    let ratio = hub_per_day / reference_per_day;
+    let ratio = hub_water / reference_water;
     assert!(
         (0.9..=1.1).contains(&ratio),
-        "hub+devsim used {hub_per_day:.2} L/day against Terrarium's \
-         {reference_per_day:.2} L/day (ratio {ratio:.2}); the Done-when allows ±10 %"
+        "hub+devsim used {hub_water:.2} L against Terrarium's \
+         {reference_water:.2} L (ratio {ratio:.2}); the Done-when allows ±10 %"
     );
 
     // And no zone should have been left dry, as in Terrarium's own run.
@@ -410,12 +532,12 @@ async fn watering_needs_at_least_one_live_guard() {
     for _ in 0..(3 * 24 * 60_u64) {
         let now = sim.now();
         hub.cambium.tick(&hub.cb_bus, now).await.expect("cambium");
-        drain(&mut hub, &mut sim, now).await;
+        settle(&mut hub, &mut sim, now).await;
         hub.heartwood
             .tick(&hub.hw_bus, now)
             .await
             .expect("heartwood");
-        drain(&mut hub, &mut sim, now).await;
+        settle(&mut hub, &mut sim, now).await;
         sim.step();
     }
     assert_eq!(

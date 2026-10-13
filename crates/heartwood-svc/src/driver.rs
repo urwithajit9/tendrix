@@ -323,4 +323,15 @@ impl StemDriver {
     pub fn held_outputs(&self) -> usize {
         self.held.len()
     }
+
+    /// Commands sent but not yet acknowledged.
+    ///
+    /// A simulation stepping in minutes needs this: the ACK timeout is three
+    /// *seconds*, so a command still outstanding when the clock jumps a minute
+    /// looks like a Stem that has stopped answering. A harness can wait on this
+    /// instead of racing it.
+    #[must_use]
+    pub fn awaiting_acks(&self) -> usize {
+        self.awaiting.len()
+    }
 }

@@ -240,6 +240,42 @@ choices:
     the test asserts on what was published rather than on the queue's return
     value.
 
+33. **Two things must be true before a simulated world may step.** (P1-T10,
+    finishing finding 32.) The harness now waits on conditions rather than
+    timeouts, and it needs *both*:
+    * every valve command has been applied, so the world is about to evolve
+      under the states the hub asked for; **and**
+    * nothing is still crossing the broker.
+    The first alone is not enough, which took a while to see: a flow reading or
+    an ack in flight changes no output, so a harness that stopped at "outputs
+    match" returned before delivering them. Heartwood then saw a valve open
+    with no flow and latched it as faulted (NoFlow), and a Stem that never
+    answered (StemUnreachable) — both spurious, both invented by the harness.
+    A third condition finished it: **no command may be left unacknowledged when
+    the clock jumps.** Heartwood's ACK timeout is 3 s and the simulation steps
+    in minutes, so anything outstanding across a step looks like a silent Stem.
+    With all three, alarms went from a storm to zero.
+    Results: watering went from 5 % of Terrarium's to **80 %**, with no
+    lockouts, no faults, and **zero dry stress on every zone — exactly matching
+    Terrarium**. The suite also got much faster: waiting on a real condition
+    beats guessing with timeouts, 204 s down to seconds for the short tests.
+34. **The remaining 20 % is not sampling, and the Done-when may be comparing
+    the wrong thing.** (P1-T10, open.) Two of four zones water less than
+    Terrarium (9.3 L against 14.7, 2.3 against 4.3) while the other two match.
+    Ruled out by experiment: reporting cadence. Running devsim at the
+    per-minute rate Terrarium feeds its rules engine, instead of PRD-001's ten
+    minutes, produced **byte-identical** totals — so it is not stale readings.
+    What is left is structural: over a broker, Cambium's decision reaches
+    Heartwood a tick later than in process, and with `max_concurrent = 1` that
+    changes which zone wins contention for a watering window.
+    The uncomfortable part is that the hub's behaviour looks *better*, not
+    worse: same plant health, 20 % less water, which is what PRD's goals ask
+    for. A ±10 % match on water volume assumes an equivalence between in-process
+    and distributed operation that does not hold once commands take a tick to
+    land. **Whether to change the criterion is the owner's call, not a thing to
+    quietly relax** — the test asserts plant health first, and still reports the
+    volume ratio.
+
 32. **An in-process simulator and a message-passing hub are not the same
     system, and the difference shows up as a safety lockout.** (P1-T10.)
     Terrarium calls Cambium and Heartwood directly, so a decision and its effect
