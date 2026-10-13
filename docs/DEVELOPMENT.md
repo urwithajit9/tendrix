@@ -376,6 +376,31 @@ choices:
     `received` and prints all three on failure, because the gap between a
     given pair says which end lost the message and a bare count does not.
 
+41. **Writing an executable while other threads fork is a race, and the
+    kernel calls it `ETXTBSY`.** (P1-T13, in the Vein fixture.) The broker
+    fixture copies `mosquitto` so it runs unconfined (finding 22), and
+    `Broker::start` also spawns `openssl` for its certificates. With the tests
+    in parallel, one thread's `fork` holds a duplicate of every descriptor
+    this process has open — including, for the instant before its `exec`, the
+    write handle to another thread's fresh copy — and executing that copy is
+    then refused. `O_CLOEXEC` does not help: the window is *before* the exec
+    that would close it. It is transient by construction, so the fixture
+    retries.
+    **Worth noting how it surfaced:** adding one principal to the ACL matrix
+    lengthened one test and widened the overlap, taking it from 0 failures in
+    3 runs to 4 in 4. The race was always there; the change only made it
+    likely. A latent flake that an unrelated change can wake up is one more
+    argument for treating a red test as information rather than noise.
+
+42. **A new principal must not need a test to be remembered.** (P1-T13.)
+    `Service::Trowel` had to be added to the ACL, and the SAF-001 tests listed
+    the other services by hand — so a service added to the enum and forgotten
+    in those lists would never be checked against "only Heartwood may command
+    a Stem", with nothing to say so. The lists now derive from
+    `Service::all()`, and a test asserts that `all()` really is all of them
+    (an exhaustive `match`, so a new variant stops it compiling, plus a count,
+    so a variant missing from `all()` stops it passing).
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -514,6 +539,48 @@ Still owed from this task: nothing, but `trowel pair` (P1-T13) is what writes
 the first token. Until then a freshly installed hub refuses every request and
 says so in its log, which is the correct posture but worth knowing before
 debugging one.
+
+### P1-T13 (done)
+
+`crates/trowel` is the installer's CLI: `status`, `pair`, `flow-test`, `logs`
+and `bundle` (HUB-070…073). 25 tests.
+
+Trowel runs **on** the hub as the service user and reads the hub's own files
+rather than going through the local API — `pair` is what creates the first API
+token, so requiring one would be circular. It still actuates nothing:
+`flow-test` publishes a `WaterNow` on `hub/cambium/cmd` and the water arrives
+because Cambium and Heartwood agreed to it (SAF-033). `Service::Trowel` in the
+ACL may write that one topic and read what `status` reports, and nothing else
+— in particular not `hub/cmd`, because clearing a lockout needs a person who
+has confirmed the checklist (SAF-021), which is the app's job and not a
+command-line flag's.
+
+**`bundle` is the part that needed the care.** A diagnostic archive exists to
+be sent to someone, so it has two defences in order: an **allowlist** of files,
+then redaction of what is allowed through. The allowlist is the one that
+matters — redacting a swept-up directory fails in the direction where a file
+nobody anticipated (`pollen-refresh-token`, say) ships because no pattern
+matched it, while an allowlist fails the other way and costs "support asks for
+one more file". Files that are entirely secret — the DER key, the token table,
+Mosquitto's password file — are not redacted but excluded, because redacting a
+private key would mean deciding which of its bytes are secret. The databases
+are left out too: they say where the garden is and when the house is empty
+(SEC-020). The tests plant six real-shaped secrets and assert none survives,
+and — the half a secrets test cannot imply — that what is left still parses
+and is still worth sending.
+
+**`flow-test` refuses to guess.** `expected_lpm` is a safety input: SAF-025
+scales both `no_flow_lpm` and `unexpected_flow_lpm` by it, so too high a value
+means a blocked line still looks like it is flowing and too low means every
+run trips an alarm. The measurement therefore excludes the fill period, uses
+the median rather than the mean, and reports *inconclusive* — writing nothing
+— when the line is dead, unsteady, or under-sampled. Against devsim it lands
+within 5 % of the simulated bed's true rate.
+
+One thing the e2e needed: the devsim harness steps a simulated minute at a
+time, which makes a 60-second flow test exactly one reading. That test runs
+the simulator at the 5 s cadence a Stem really reports flow at while an output
+is on (FW-056).
 
 ## Next steps
 

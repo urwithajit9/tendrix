@@ -77,6 +77,21 @@ struct Hub {
 }
 
 async fn setup(port: u16, scenario_key: &str, dir: &std::path::Path) -> (Hub, Devsim) {
+    setup_with_step(port, scenario_key, dir, STEP_S).await
+}
+
+/// The same, with the simulated clock's step chosen by the caller.
+///
+/// A minute a step is right for a fortnight of watering, and wrong for a
+/// 60-second flow test: the whole run would be one step. HUB-071's test needs
+/// the 5 s cadence a Stem actually reports flow at while an output is on
+/// (FW-056).
+async fn setup_with_step(
+    port: u16,
+    scenario_key: &str,
+    dir: &std::path::Path,
+    step_s: Secs,
+) -> (Hub, Devsim) {
     let sc = scenarios::by_key(scenario_key).expect("scenario");
     let topics = Topics::new(SITE).expect("site");
 
@@ -149,7 +164,7 @@ async fn setup(port: u16, scenario_key: &str, dir: &std::path::Path) -> (Hub, De
         .await
         .expect("cambium subscribes");
 
-    let mut sim = Devsim::from_scenario(&sc, topics.clone(), STEM, STEP_S);
+    let mut sim = Devsim::from_scenario(&sc, topics.clone(), STEM, step_s);
     if let Ok(v) = std::env::var("DEVSIM_REPORT_S") {
         if let Ok(secs) = v.parse() {
             sim.set_report_interval(secs);
@@ -756,4 +771,140 @@ fn output_for(hub: &Hub, valve: ValveId) -> u32 {
         .position(|v| *v == valve)
         .map(|i| i as u32 + 1)
         .expect("the valve is wired to an output")
+}
+
+// ---------------------------------------------------------------------------
+// P1-T13 Done-when: a flow test against devsim lands within ±5 %
+// ---------------------------------------------------------------------------
+
+/// `trowel flow-test <zone>` measures a zone and writes `expected_lpm`
+/// (HUB-071), and the number has to be right to within ±5 %.
+///
+/// Why that tolerance is not arbitrary: SAF-025 scales Heartwood's flow
+/// thresholds by `expected_lpm`. Too high and a blocked line still looks like
+/// it is flowing, so SAF-024's no-flow latch never fires. Too low and every
+/// ordinary run trips an unexpected-flow alarm and locks the hub out. The
+/// simulated bed's `drip_lpm` is the truth the measurement is checked against.
+///
+/// Trowel is also not allowed to open the valve itself. It publishes a
+/// `WaterNow` on `hub/cambium/cmd` and the water arrives because Cambium and
+/// Heartwood agreed to it — the same path the app takes (SAF-033).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flow_test_against_devsim_measures_the_zone_within_five_percent() {
+    use tendrix_cambium_svc::service::command_from;
+    use tendrix_trowel::flow::{self, Measurement};
+
+    let port = broker::start().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Five seconds a step: a 60 s flow test needs more than one reading, and
+    // 5 s is what a Stem reports flow at while an output is on (FW-056).
+    let (mut hub, mut sim) = setup_with_step(port, "balcony-summer", dir.path(), 5).await;
+    let topics = Topics::new(SITE).expect("site");
+    let sc = scenarios::by_key("balcony-summer").expect("scenario");
+
+    // Warm up first, so the guards are alive and the tank has reported.
+    // Heartwood refuses to water without them (SAF-010), and that refusal
+    // would read here as a flow meter that never saw anything.
+    run_for(&mut hub, &mut sim, 1).await;
+
+    let zone = sc.zones.first().expect("a zone").id;
+    let valve = sc.zones.first().expect("a zone").valve;
+    let truth = sc.beds.first().expect("a bed").drip_lpm;
+    let output = output_for(&hub, valve);
+
+    // Trowel's own request, byte for byte.
+    let opened_at = sim.now();
+    let api_bus = bus(port, "trowel").await;
+    api_bus
+        .publish_raw(
+            &topics.cambium_cmd(),
+            flow::water_request(zone, opened_at, flow::RUN_S),
+            Qos::AtLeastOnce,
+            false,
+        )
+        .await
+        .expect("publish");
+
+    // Collect flow telemetry while the zone runs. The clock steps a minute at
+    // a time, so the run is one step; the samples come from the Stem's flow
+    // reports, decoded by Trowel's own `sample_from`.
+    let mut samples = Vec::new();
+    let mut flow_inbox = api_bus
+        .subscribe(&topics.any_device_telemetry(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut simulated = opened_at;
+    while samples.len() < 12 && std::time::Instant::now() < deadline {
+        while let Some(msg) = hub.cb_inbox.try_recv() {
+            if let Some(command) = command_from(&topics, &msg) {
+                hub.cambium
+                    .apply(&hub.cb_bus, simulated, command)
+                    .await
+                    .expect("cambium applies the request");
+            } else {
+                let _ = hub.cambium.absorb(simulated, &msg);
+            }
+        }
+        pump(&mut hub, &mut sim, simulated).await;
+
+        if sim.output_open(output) {
+            // One reporting interval of water.
+            sim.step();
+            simulated = sim.now();
+            publish_all(&hub.devsim_bus, sim.telemetry())
+                .await
+                .expect("telemetry");
+        }
+        while let Some(msg) = flow_inbox.try_recv() {
+            if let Some(s) = flow::sample_from(&topics, &msg, simulated) {
+                samples.push(s);
+            }
+        }
+        // Heartwood still has to renew the lease and close the valve when the
+        // run is up; without its tick this would be a flow test the hub was
+        // not supervising.
+        hub.heartwood
+            .tick(&hub.hw_bus, simulated)
+            .await
+            .expect("heartwood");
+        pump(&mut hub, &mut sim, simulated).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+
+    let measurement = flow::measure(&samples, opened_at);
+    let Measurement::Measured { lpm, .. } = measurement else {
+        panic!(
+            "the flow test was inconclusive against a healthy simulated line: \
+             {measurement} ({} samples, zone {zone} on output {output})",
+            samples.len()
+        );
+    };
+
+    let error = (lpm - truth).abs() / truth;
+    assert!(
+        error <= 0.05,
+        "measured {lpm:.3} L/min against a true {truth:.3} — {:.1} % out, \
+         and `expected_lpm` scales Heartwood's flow thresholds (SAF-025)",
+        error * 100.0
+    );
+
+    // And the measurement is written where Heartwood will read it.
+    let config = format!(
+        "supply = \"mains_master\"\n\n[[valve]]\nid = {}\nstem = \"stem-a\"\noutput = {output}\n\n[master]\nstem = \"stem-a\"\noutput = 99\n",
+        valve.0
+    );
+    let written = flow::set_expected_lpm(&config, valve, lpm).expect("write");
+    let parsed = tendrix_hub_common::config::parse_heartwood(&written).expect("valid");
+    let stored = parsed
+        .config
+        .expected_lpm
+        .get(&valve)
+        .copied()
+        .expect("expected_lpm was not written");
+    assert!(
+        (stored - lpm).abs() < 0.01,
+        "wrote {lpm}, read back {stored}"
+    );
 }

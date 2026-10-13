@@ -6,7 +6,7 @@ adds or modifies a safety test.
 
 | Requirement | Test(s) | Status |
 |---|---|---|
-| SAF-001 No valve opens except through Heartwood | `vein::acl` model tests (`only_heartwood_may_command_a_stem`, `no_one_but_heartwood_may_write_any_device_cmd_topic`, `exactly_one_user_may_write_device_commands`) **and** real-broker enforcement (`vein::enforcement::cambium_cannot_publish_a_valve_command`, `the_model_agrees_with_the_broker_on_every_case`) | ✅ |
+| SAF-001 No valve opens except through Heartwood | `vein::acl` model tests (`only_heartwood_may_command_a_stem`, `no_one_but_heartwood_may_write_any_device_cmd_topic`, `exactly_one_user_may_write_device_commands`, each enumerating `Service::all()` so a new service cannot be forgotten, with `the_service_list_is_complete` guarding that) **and** real-broker enforcement (`vein::enforcement::cambium_cannot_publish_a_valve_command`, `the_model_agrees_with_the_broker_on_every_case`) | ✅ |
 | SAF-002 Finite duration ≤ max_run | `heartwood::tests::run_time_is_clamped_to_max_run`; invariants | ✅ |
 | SAF-003 Daily budget | `heartwood::tests::daily_budget_limits_and_resets_next_day`; invariants | ✅ |
 | SAF-004 Max concurrent valves | `heartwood::tests::concurrent_valves_are_limited`; invariants | ✅ |
@@ -17,7 +17,7 @@ adds or modifies a safety test.
 | SAF-009 Engine watchdog | `heartwood::tests::silent_engine_closes_valves` | ✅ |
 | SAF-010 Persistent safety state | `heartwood::tests::snapshot_restore_keeps_lockout_faults_and_budget`, `restore_closes_and_charges_valves_that_were_open`, `lost_state_starts_locked_out`; invariants with restarts; heartwood-svc file persistence (P1-T08) | ✅ library / ⬜ svc |
 | SAF-020 Leak shut-off and lockout | `heartwood::tests::leak_closes_everything_and_locks_out_until_dry_and_reset`, `safety_close_shuts_supply_without_waiting`; `terrarium::injected_faults_are_caught` | ✅ |
-| SAF-021 Lockout cleared only when dry + confirmed | same leak test; `hub-api::a_lockout_reset_requires_the_checklist` (the API refuses a reset without `checklist_confirmed`); app checklist test (P4-T06) | ✅ / ⬜ app |
+| SAF-021 Lockout cleared only when dry + confirmed | same leak test; `hub-api::a_lockout_reset_requires_the_checklist` (the API refuses a reset without `checklist_confirmed`); `vein::acl::trowel_may_ask_cambium_and_nothing_else` (the CLI cannot write `hub/cmd` at all); app checklist test (P4-T06) | ✅ / ⬜ app |
 | SAF-022 Unexpected flow | `heartwood::tests::unexpected_flow_shuts_supply_and_locks_out` | ✅ |
 | SAF-023 Stuck valve via close verification | `heartwood::tests::stuck_valve_is_detected_by_close_verification`; `terrarium::injected_faults_are_caught` | ✅ |
 | SAF-024 No flow latch | `heartwood::tests::no_flow_closes_valves_and_alarms` | ✅ |

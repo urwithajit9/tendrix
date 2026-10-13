@@ -1,0 +1,43 @@
+[package]
+name = "tendrix-trowel"
+description = "The installer's CLI: status, pairing, flow tests, logs and diagnostic bundles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed", features = ["serde"] }
+tendrix-genome = { path = "../genome" }
+tendrix-hub-common = { path = "../hub-common" }
+tendrix-hub-api = { path = "../hub-api" }
+tendrix-cambium-svc = { path = "../cambium-svc" }
+tendrix-rings = { path = "../rings" }
+anyhow = "1.0"
+thiserror = "2.0"
+prost = "0.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process"] }
+tracing = "0.1"
+sha2 = "0.10"
+clap = { version = "4", features = ["derive", "env"] }
+# The redaction patterns in `bundle` are security-relevant and have to be
+# reviewable at a glance; hand-rolled scanning would not be.
+regex = "1"
+# `expected_lpm` is written back into a file a person hand-edits and comments.
+# A serializer round-trip would silently throw those comments away, so the
+# edit is surgical.
+toml_edit = "0.22"
+tar = "0.4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+tempfile = "3"
+toml = "0.8"
+tar = "0.4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[lints]
+workspace = true

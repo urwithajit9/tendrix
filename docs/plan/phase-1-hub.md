@@ -324,12 +324,26 @@ driven by simulated devices, with the safety core in charge.
   never decoded in the library — now `service::command_from`, used by both
   Cambium's binary and the e2e test (finding 35).
 
-### P1-T13 — Trowel CLI (hub-side basics) ⬜
+### P1-T13 — Trowel CLI (hub-side basics) ✅
 - **Spec:** HUB-070…073 · **Depends on:** P1-T08, P1-T12 · **Size:** M · 🤖
 - **Do:** `status`, `pair`, `flow-test <zone>` (writes `expected_lpm`), `logs`, `bundle` (redacted).
 - **Done when:**
-  - [ ] `flow-test` against devsim sets expected flow within ±5 %
-  - [ ] `bundle` output contains no secrets (test with planted secrets)
+  - [x] `flow-test` against devsim sets expected flow within ±5 % — `crates/devsim/tests/hub.rs`
+  - [x] `bundle` output contains no secrets (test with planted secrets) — six planted shapes, `crates/trowel/tests/bundle.rs`
+- **Result:** `crates/trowel`, 25 tests. Runs on the hub as the service user
+  and reads its files directly, because `pair` is what creates the first API
+  token. Actuates nothing: `flow-test` asks Cambium for a run and Heartwood
+  judges it (SAF-033), and the new `Service::Trowel` principal may write
+  `hub/cambium/cmd` and read what `status` reports — not `hub/cmd`, since
+  clearing a lockout needs the app's checklist (SAF-021).
+  `bundle` is allowlist-first and redaction-second: files that are entirely
+  secret are excluded rather than cleaned, and the databases are left out as
+  personal data (SEC-020). `flow-test` excludes the fill period, uses the
+  median, and reports *inconclusive* rather than writing a wrong
+  `expected_lpm` — which scales Heartwood's flow thresholds (SAF-025).
+  Also made the SAF-001 ACL tests enumerate from `Service::all()` instead of
+  hand-written lists (finding 42), and fixed an `ETXTBSY` race in the Vein
+  broker fixture that adding a principal woke up (finding 41).
 
 ### P1-T14 — New Terrarium scenarios ✅
 - **Spec:** 10 §10.2 · **Depends on:** P1-T02, P1-T03 · **Size:** M · 🤖

@@ -34,7 +34,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 271 tests, incl. randomized safety invariants
+cargo test --workspace                      # 333 tests, incl. randomized safety invariants
 cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list

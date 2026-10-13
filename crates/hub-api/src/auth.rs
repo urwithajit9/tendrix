@@ -114,6 +114,31 @@ impl Tokens {
         token
     }
 
+    /// Short labels for the tokens on file, in the order they are stored.
+    ///
+    /// Enough to tell two tokens apart in `trowel pair --list` and to name one
+    /// for revocation; not enough to be one. Deriving it here rather than in
+    /// Trowel keeps the hashing in a single place — two crates computing the
+    /// "same" fingerprint separately is how a revoke command stops matching.
+    #[must_use]
+    pub fn fingerprints(&self) -> Vec<String> {
+        self.hashes.iter().map(short).collect()
+    }
+
+    /// Removes the token with this fingerprint. `false` if none matched, so a
+    /// caller can tell "revoked" from "there was nothing to revoke".
+    pub fn revoke_by_fingerprint(&mut self, fingerprint: &str) -> bool {
+        let Some(found) = self
+            .hashes
+            .iter()
+            .find(|h| short(h) == fingerprint)
+            .copied()
+        else {
+            return false;
+        };
+        self.hashes.remove(&found)
+    }
+
     /// Reads the hash table from disk. A missing file is an empty table, not an
     /// error: a hub that has never been paired has no tokens yet.
     ///
@@ -156,6 +181,18 @@ impl Tokens {
         }
         write_private(path, out.as_bytes())
     }
+}
+
+/// The fingerprint of a token, without needing the table.
+#[must_use]
+pub fn fingerprint(token: &str) -> String {
+    short(&hash(token))
+}
+
+/// First five bytes of a hash, hex. Short enough to read out over the phone,
+/// long enough that two tokens on one hub will not collide.
+fn short(h: &[u8; 32]) -> String {
+    h.iter().take(5).map(|b| format!("{b:02x}")).collect()
 }
 
 fn hex_decode(s: &str) -> Result<[u8; 32], ()> {

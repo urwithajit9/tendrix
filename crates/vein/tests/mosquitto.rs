@@ -152,6 +152,41 @@ fn unconfined_mosquitto(dir: &Path) -> PathBuf {
     copy
 }
 
+/// Starts the broker, retrying while the freshly written copy is still held
+/// open for writing somewhere.
+///
+/// `ETXTBSY` here is not a mistake in the copy. These tests run in parallel,
+/// and `Broker::start` both writes an executable and spawns processes
+/// (`openssl` for the certificates). Between another thread's `fork` and its
+/// `exec` the child holds a duplicate of every descriptor this process has
+/// open — including, for that instant, the write handle to this copy. The
+/// kernel then refuses to execute it. `O_CLOEXEC` does not help, because the
+/// window is before the exec that would close it.
+///
+/// So it is transient by construction, and retrying is the fix rather than a
+/// papering-over (DEVELOPMENT.md finding 41).
+fn spawn_mosquitto(binary: &Path, conf: &Path) -> std::process::Child {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match Command::new(binary)
+            .arg("-c")
+            .arg(conf)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => return child,
+            Err(e)
+                if e.raw_os_error() == Some(26) /* ETXTBSY */
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => panic!("start mosquitto ({}): {e}", binary.display()),
+        }
+    }
+}
+
 fn openssl(args: &[&str], cwd: &Path) {
     let out = Command::new("openssl")
         .args(args)
@@ -293,13 +328,8 @@ impl Broker {
         broker::write_all_with(site_id, &paths, &credentials, &listeners)
             .expect("write broker config");
 
-        let mut child = Command::new(unconfined_mosquitto(dir.path()))
-            .arg("-c")
-            .arg(&paths.conf_file)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("start mosquitto");
+        let binary = unconfined_mosquitto(dir.path());
+        let mut child = spawn_mosquitto(&binary, &paths.conf_file);
 
         let log = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {

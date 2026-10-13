@@ -46,6 +46,8 @@ pub enum Service {
     Graft,
     /// The Grove radio bridge: republishes ESP-NOW node messages (FW-071).
     Radio,
+    /// The installer's CLI (HUB-070…074). Diagnoses and asks; never actuates.
+    Trowel,
 }
 
 impl Service {
@@ -60,12 +62,19 @@ impl Service {
             Self::HubApi => "hub-api",
             Self::Graft => "graft",
             Self::Radio => "radio",
+            Self::Trowel => "trowel",
         }
     }
 
     /// Every service, so callers cannot forget one when generating credentials.
     #[must_use]
-    pub const fn all() -> [Self; 7] {
+    /// Every service.
+    ///
+    /// The SAF-001 tests enumerate from this rather than listing principals by
+    /// hand: a service added to the enum but forgotten in a test's list would
+    /// go unchecked against "only Heartwood may command a Stem", and nothing
+    /// would say so.
+    pub const fn all() -> [Self; 8] {
         [
             Self::Heartwood,
             Self::Cambium,
@@ -74,6 +83,7 @@ impl Service {
             Self::HubApi,
             Self::Graft,
             Self::Radio,
+            Self::Trowel,
         ]
     }
 }
@@ -202,6 +212,20 @@ impl Acl {
                 Rule::write(t.cambium_cmd()),
                 Rule::read(any_dev("info")),
                 Rule::read(any_dev("telemetry")),
+                Rule::read(t.hub_action()),
+                Rule::read(t.any_zone_state()),
+                Rule::read(t.notify()),
+                Rule::read(t.safety_state()),
+            ],
+            // The installer's CLI. It asks Cambium for a watering run during
+            // `flow-test` (HUB-071) and reads everything `status` reports —
+            // and that is all. No `hub/cmd`: clearing a lockout needs a
+            // person who has confirmed the checklist (SAF-021), which is the
+            // app's job, not a command-line flag's.
+            Service::Trowel => vec![
+                Rule::write(t.cambium_cmd()),
+                Rule::read(any_dev("telemetry")),
+                Rule::read(any_dev("info")),
                 Rule::read(t.hub_action()),
                 Rule::read(t.any_zone_state()),
                 Rule::read(t.notify()),

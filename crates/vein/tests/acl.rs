@@ -60,6 +60,64 @@ fn allowed(who: &Principal, topic: &str, access: Access) {
 // Heartwood's knowledge, and every limit in Heartwood becomes advisory.
 // ---------------------------------------------------------------------------
 
+/// Every service except Heartwood.
+///
+/// Derived from [`Service::all`] rather than written out, so a service added
+/// later is checked against SAF-001 without anyone remembering to add it
+/// here. A hand-written list is how an unchecked principal gets in.
+fn everyone_but_heartwood() -> impl Iterator<Item = Service> {
+    Service::all()
+        .into_iter()
+        .filter(|s| *s != Service::Heartwood)
+}
+
+/// `all()` has to actually be all of them, or the lists above quietly shrink.
+///
+/// The match is exhaustive: a new variant stops this compiling until it is
+/// named, and the count stops it passing until `ALL` carries it too.
+#[test]
+fn the_service_list_is_complete() {
+    for s in Service::all() {
+        let named = match s {
+            Service::Heartwood
+            | Service::Cambium
+            | Service::Rings
+            | Service::Pollen
+            | Service::HubApi
+            | Service::Graft
+            | Service::Radio
+            | Service::Trowel => true,
+        };
+        assert!(named, "{s:?}");
+    }
+    assert_eq!(
+        Service::all().len(),
+        8,
+        "a service was added to the enum but not to Service::all()"
+    );
+}
+
+/// The installer's CLI asks Cambium and reads; it never actuates and never
+/// clears a lockout (that needs the app's checklist, SAF-021).
+#[test]
+fn trowel_may_ask_cambium_and_nothing_else() {
+    let t = topics();
+    let trowel = service(Service::Trowel);
+    allowed(&trowel, &t.cambium_cmd(), Access::Write);
+    for topic in [
+        t.hub_cmd(),
+        t.hub_action(),
+        t.safety_state(),
+        t.device_cmd("stem-7c21"),
+        t.notify(),
+    ] {
+        denied(&trowel, &topic, Access::Write);
+    }
+    for topic in [t.hub_action(), t.safety_state(), t.notify()] {
+        allowed(&trowel, &topic, Access::Read);
+    }
+}
+
 #[test]
 fn only_heartwood_may_command_a_stem() {
     let t = topics();
@@ -67,14 +125,7 @@ fn only_heartwood_may_command_a_stem() {
 
     allowed(&service(Service::Heartwood), &valve_cmd, Access::Write);
 
-    for other in [
-        Service::Cambium,
-        Service::Rings,
-        Service::Pollen,
-        Service::HubApi,
-        Service::Graft,
-        Service::Radio,
-    ] {
+    for other in everyone_but_heartwood() {
         denied(&service(other), &valve_cmd, Access::Write);
     }
     // Nor may a device — including the Stem that receives them.
@@ -93,7 +144,7 @@ fn no_one_but_heartwood_may_write_any_device_cmd_topic() {
         t.device_cmd("anything"),
         format!("{}/dev/+/cmd", t.prefix()),
     ] {
-        for other in [Service::Cambium, Service::Pollen, Service::HubApi] {
+        for other in everyone_but_heartwood() {
             denied(&service(other), &topic, Access::Write);
         }
     }
@@ -104,14 +155,7 @@ fn only_heartwood_may_publish_actions_and_safety_state() {
     let t = topics();
     for topic in [t.hub_action(), t.safety_state()] {
         allowed(&service(Service::Heartwood), &topic, Access::Write);
-        for other in [
-            Service::Cambium,
-            Service::Rings,
-            Service::Pollen,
-            Service::HubApi,
-            Service::Graft,
-            Service::Radio,
-        ] {
+        for other in everyone_but_heartwood() {
             denied(&service(other), &topic, Access::Write);
         }
     }

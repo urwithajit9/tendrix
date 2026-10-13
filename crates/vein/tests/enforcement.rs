@@ -150,6 +150,7 @@ async fn the_model_agrees_with_the_broker_on_every_case() {
         Principal::Service(Service::HubApi),
         Principal::Service(Service::Graft),
         Principal::Service(Service::Radio),
+        Principal::Service(Service::Trowel),
     ];
     let topics = [
         t.hub_cmd(),
