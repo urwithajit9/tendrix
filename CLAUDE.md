@@ -16,18 +16,17 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **206 tests**.
+  `crates/terrarium`. The workspace is at **233 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
-  P1-T06 ✅, P1-T07 ✅, P1-T11 ✅, P1-T14 ✅. **SAF-001 is now enforced and verified against
+  P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T11 ✅, P1-T14 ✅. **SAF-001 is now enforced and verified against
   a real broker**, not just by convention (DEC-023).
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **Next:** P1-T08 (`heartwood-svc`) and P1-T09 (`cambium-svc`) are the
-  remaining services → P1-T12 → P1-T13 → P1-T15. **P1-T10 (devsim) cannot be
-  finished before T08/T09**: its first Done-when needs a running hub, though the
-  plan lists only P1-T06 as its dependency. Phases 2 (firmware) and 3 (cloud)
-  can start in parallel; both only needed P1-T05.
+* **Next:** P1-T09 (`cambium-svc`) is the last service before P1-T10 (devsim)
+  can be finished → P1-T12 → P1-T13 → P1-T15. HUB-010 (SIGHUP reload) is
+  deferred out of P1-T08 and still owed. Phases 2 (firmware) and 3 (cloud) can
+  start in parallel; both only needed P1-T05.
 
 ## How to pick up a task
 
@@ -152,5 +151,5 @@ around these (scripts, checklists, test code) so the owner's part is short.
   `core-vX.Y.Z`, then update the tag in the dependent repositories.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
-✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,terrarium}`,
+✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,terrarium}`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

@@ -102,7 +102,7 @@ tendrix/
 │   ├── genome/        ✅  generated protobuf types (prost) + domain conversions
 │   ├── hub-common/    ✅  config loading, MQTT client, logging, sd_notify
 │   ├── vein/          ⬜  broker binary
-│   ├── heartwood-svc/ ⬜  Heartwood process (wraps the library)
+│   ├── heartwood-svc/ ✅  Heartwood process (wraps the library)
 │   ├── cambium-svc/   ⬜  Cambium process
 │   ├── rings/         ⬜  storage service
 │   ├── pollen/        ⬜  cloud sync

@@ -1,0 +1,315 @@
+//! The event loop: MQTT and a tick in, actions and leased commands out
+//! (HUB-002, HUB-003, HUB-008).
+//!
+//! The ordering here is a requirement, not an implementation detail. HUB-003
+//! says every `Action` is published to `hub/action` **before** the hardware is
+//! driven. If the order were reversed, a hub that died between the two would
+//! have opened a valve that no other service — and no person — ever saw
+//! recorded. Publishing first means the worst case is a recorded action that
+//! did not happen, which Cambium reconciles, rather than an unrecorded one that
+//! did.
+//!
+//! The loop owns the `Heartwood` and is the only thing that calls `handle`, so
+//! there is exactly one place where safety state changes and exactly one place
+//! that persists it.
+
+use prost::Message as _;
+use tendrix_genome::v1;
+use tendrix_heartwood::{Event, Heartwood};
+use tendrix_hub_common::bus::{Bus, Incoming, Qos};
+use tendrix_hub_common::config::HeartwoodSetup;
+use tendrix_hub_common::Topics;
+use tendrix_seed::msg::Action;
+use tendrix_seed::time::Ts;
+use tendrix_seed::SensorId;
+use tracing::{debug, error, info, warn};
+
+use crate::driver::StemDriver;
+use crate::state::StateFile;
+
+/// Something the hub can do to get a person's attention locally: the Grove
+/// Hub's buzzer and red LED (HUB-011). A no-op on a laptop.
+pub trait LocalAlarm: Send + Sync {
+    fn set(&self, sounding: bool);
+}
+
+/// Used where there is no buzzer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SilentAlarm;
+
+impl LocalAlarm for SilentAlarm {
+    fn set(&self, _sounding: bool) {}
+}
+
+/// Everything the loop needs.
+pub struct Service {
+    pub heartwood: Heartwood,
+    pub driver: StemDriver,
+    pub state: StateFile,
+    pub topics: Topics,
+    pub alarm: Box<dyn LocalAlarm>,
+    /// Set when the persisted state differs from what was last written.
+    dirty: bool,
+}
+
+impl core::fmt::Debug for Service {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Service")
+            .field("open_valves", &self.heartwood.open_valves())
+            .field("supply_on", &self.heartwood.supply_on())
+            .field("lockout", &self.heartwood.lockout())
+            .finish()
+    }
+}
+
+impl Service {
+    #[must_use]
+    pub fn new(
+        heartwood: Heartwood,
+        setup: &HeartwoodSetup,
+        state: StateFile,
+        topics: Topics,
+        alarm: Box<dyn LocalAlarm>,
+    ) -> Self {
+        Self {
+            heartwood,
+            driver: StemDriver::new(setup),
+            state,
+            topics,
+            alarm,
+            dirty: true,
+        }
+    }
+
+    /// The topics Heartwood listens on (HUB-002).
+    #[must_use]
+    pub fn subscriptions(&self) -> Vec<String> {
+        vec![
+            self.topics.hub_cmd(),
+            self.topics.any_device_telemetry(),
+            self.topics.any_device_ack(),
+            self.topics.cambium_heartbeat(),
+        ]
+    }
+
+    /// Feeds one event through Heartwood and does what its actions say.
+    ///
+    /// # Errors
+    /// If publishing fails. A failure to publish is not a reason to skip
+    /// driving the hardware when the action is a *close*: see below.
+    pub async fn handle(&mut self, bus: &Bus, now: Ts, event: Event) -> anyhow::Result<()> {
+        let actions = self.heartwood.handle(now, event);
+        if actions.is_empty() {
+            return Ok(());
+        }
+        self.dirty = true;
+
+        for action in &actions {
+            // HUB-003: publish first, then drive.
+            let encoded = v1::Action::from(*action).encode_to_vec();
+            if let Err(e) = bus
+                .publish_raw(&self.topics.hub_action(), encoded, Qos::AtLeastOnce, false)
+                .await
+            {
+                // Carrying on is deliberate. Not driving the hardware because
+                // the broker is unhappy would leave a valve open that Heartwood
+                // has decided to close, and closing is always the safe side.
+                error!(error = %e, ?action, "could not publish an action; driving anyway");
+            }
+
+            if let Action::Alarm(alarm) = action {
+                warn!(?alarm, "safety alarm");
+                if alarm.locks_out() {
+                    self.alarm.set(true);
+                }
+            }
+            if matches!(action, Action::LockoutCleared) {
+                self.alarm.set(false);
+            }
+
+            for out in self.driver.on_action(now, action) {
+                self.send(bus, &out).await;
+            }
+        }
+
+        self.persist(now)?;
+        self.publish_safety_state(bus, now).await;
+        Ok(())
+    }
+
+    /// The one-second tick (HUB-008), plus lease renewals and ACK chasing.
+    ///
+    /// # Errors
+    /// If the state cannot be persisted.
+    pub async fn tick(&mut self, bus: &Bus, now: Ts) -> anyhow::Result<()> {
+        let (send, events) = self.driver.poll(now);
+        for out in &send {
+            self.send(bus, out).await;
+        }
+        // A Stem that stopped answering is news for Heartwood, which closes the
+        // valve for accounting and refuses it until it is back (HUB-007).
+        for e in events {
+            Box::pin(self.handle(bus, now, e)).await?;
+        }
+        Box::pin(self.handle(bus, now, Event::Tick)).await?;
+        Ok(())
+    }
+
+    async fn send(&self, bus: &Bus, out: &crate::driver::Outgoing) {
+        let topic = self.topics.device_cmd(&out.stem);
+        let payload = out.command.encode_to_vec();
+        if let Err(e) = bus
+            .publish_raw(&topic, payload, Qos::AtLeastOnce, false)
+            .await
+        {
+            error!(error = %e, stem = %out.stem, "could not send a valve command");
+        } else {
+            debug!(
+                stem = %out.stem,
+                output = out.command.output,
+                open = out.command.open,
+                seq = out.command.seq,
+                "valve command"
+            );
+        }
+    }
+
+    fn persist(&mut self, now: Ts) -> anyhow::Result<()> {
+        if !self.dirty {
+            return Ok(());
+        }
+        self.state.save(&self.heartwood.snapshot(now))?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Retained on `hub/safety/state` so a restarting service or a reconnecting
+    /// app learns the posture without waiting for the next event (spec 06 §6.2).
+    async fn publish_safety_state(&self, bus: &Bus, now: Ts) {
+        let snap = self.heartwood.snapshot(now);
+        let state = v1::SafetyState {
+            at: now.0,
+            lockout: snap.lockout.map(v1::Alarm::from),
+            wet_sensors: snap.wet_sensors.into_iter().map(Into::into).collect(),
+            faulted_valves: snap.faulted.into_iter().map(Into::into).collect(),
+            open_valves: self
+                .heartwood
+                .open_valves()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            supply_on: self.heartwood.supply_on(),
+        };
+        if let Err(e) = bus
+            .publish_raw(
+                &self.topics.safety_state(),
+                state.encode_to_vec(),
+                Qos::AtLeastOnce,
+                true,
+            )
+            .await
+        {
+            warn!(error = %e, "could not publish the safety state");
+        }
+    }
+
+    /// Turns a message from the bus into a Heartwood event, if it is one.
+    ///
+    /// Anything unrecognised is dropped with a log line rather than guessed at:
+    /// a malformed telemetry frame must not become a plausible reading.
+    #[must_use]
+    pub fn event_from(&self, msg: &Incoming) -> Option<Event> {
+        let topic = &msg.topic;
+        if topic == &self.topics.hub_cmd() {
+            return match msg.command() {
+                Ok(c) => Some(Event::Command(c)),
+                Err(e) => {
+                    warn!(error = %e, "ignoring an undecodable command");
+                    None
+                }
+            };
+        }
+        if topic == &self.topics.cambium_heartbeat() {
+            return Some(Event::EngineHeartbeat);
+        }
+        let device = self.topics.device_in(topic)?;
+        if topic.ends_with("/ack") {
+            // Acks are handled by the driver, not Heartwood.
+            return None;
+        }
+        let t = v1::Telemetry::decode(msg.payload.as_slice())
+            .inspect_err(|e| warn!(error = %e, %device, "ignoring undecodable telemetry"))
+            .ok()?;
+        telemetry_event(&t)
+    }
+
+    /// Lets the driver see an ack before Heartwood does.
+    pub fn ack_from(&mut self, msg: &Incoming) -> Vec<Event> {
+        let Some(stem) = self.topics.device_in(&msg.topic) else {
+            return Vec::new();
+        };
+        if !msg.topic.ends_with("/ack") {
+            return Vec::new();
+        }
+        match v1::ValveAck::decode(msg.payload.as_slice()) {
+            Ok(ack) => {
+                if let Some(fault) = ack.fault {
+                    warn!(%stem, output = ack.output, fault, "stem reports an output fault");
+                }
+                self.driver.on_ack(stem, ack.seq)
+            }
+            Err(e) => {
+                warn!(error = %e, %stem, "ignoring an undecodable ack");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Replays the actions a restore produced, so the rest of the hub sees them.
+    ///
+    /// # Errors
+    /// If publishing fails.
+    pub async fn announce_restore(
+        &mut self,
+        bus: &Bus,
+        now: Ts,
+        actions: &[Action],
+    ) -> anyhow::Result<()> {
+        for action in actions {
+            let encoded = v1::Action::from(*action).encode_to_vec();
+            let _ = bus
+                .publish_raw(&self.topics.hub_action(), encoded, Qos::AtLeastOnce, false)
+                .await;
+            if let Action::Alarm(a) = action {
+                if a.locks_out() {
+                    self.alarm.set(true);
+                }
+            }
+        }
+        if let Some(lockout) = self.heartwood.lockout() {
+            info!(?lockout, "starting locked out");
+            self.alarm.set(true);
+        }
+        self.publish_safety_state(bus, now).await;
+        Ok(())
+    }
+}
+
+/// Maps a telemetry frame to the event Heartwood cares about, if any.
+///
+/// Heartwood listens for leaks, flow, tank level and air temperature. Soil
+/// moisture is Cambium's business, so it is not an event here.
+fn telemetry_event(t: &v1::Telemetry) -> Option<Event> {
+    use v1::telemetry::Reading;
+    match t.reading.as_ref()? {
+        Reading::Leak(l) => Some(Event::Leak {
+            sensor: SensorId(u16::try_from(l.sensor.as_ref()?.value).ok()?),
+            wet: l.wet,
+        }),
+        Reading::Flow(f) => Some(Event::Flow { lpm: f.lpm }),
+        Reading::Tank(t) => Some(Event::TankLevel { pct: t.level_pct }),
+        Reading::Climate(c) => Some(Event::AirTemp { c: c.air_temp_c }),
+        // Soil is Cambium's; weather does not reach Heartwood.
+        Reading::Soil(_) | Reading::Weather(_) => None,
+    }
+}

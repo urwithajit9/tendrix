@@ -179,12 +179,34 @@ driven by simulated devices, with the safety core in charge.
   - [x] Tests: Cambium's client cannot publish to `dev/x/cmd`; a device cannot publish to another device's topics; anonymous rejected
   - [x] Load test: 200 clients, 50 msg/s for 10 min, reconnect storm; no QoS 1 loss
 
-### P1-T08 — `heartwood-svc` ⬜
+### P1-T08 — `heartwood-svc` ✅ (HUB-010 SIGHUP reload deferred, see below)
 - **Spec:** HUB-002…013 · **Depends on:** P1-T03, P1-T06, P1-T07 · **Size:** XL · 🤖
 - **Do:** event loop (MQTT → `Event`s, 1 s tick), publish `Action`s then drive Stems with leases (open → lease 90 s, renew every 30 s), ACK tracking with retries → `StemUnreachable`, supply mapping, snapshot persistence (write temp + fsync + rename on every change), restore on start, SIGHUP reload rules, `hub/safety/state` retained publish, buzzer/LED via a `LocalAlarm` trait (no-op on laptops).
+- **Result:** `crates/heartwood-svc`, 26 tests. Split so the hard parts are
+  testable without a broker:
+  - `driver` (HUB-005…007, PRO-020…023) is pure — `poll(now)` returns the
+    commands to send and the events to feed back — so lease renewal, ACK
+    retries and sequence numbering are tested at any speed. 90 s lease renewed
+    every 30 s, which is PRO-023's "two missed renewals tolerated" expressed as
+    arithmetic, and a test asserts that relationship rather than the constants
+    alone. A retry reuses the same `seq`: a new number would let the Stem apply
+    the command twice (PRO-021).
+  - `state` (HUB-012, SAF-010) writes temp → fsync → rename, and syncs the
+    directory so the rename itself is durable. **An unreadable state file starts
+    the hub locked out**, not fresh: that is exactly the moment you cannot tell
+    whether there was a leak. Mutation check: making it forgiving fails 2 tests.
+  - `service` publishes every `Action` to `hub/action` *before* driving the
+    hardware (HUB-003). If publishing fails it drives anyway — refusing to close
+    a valve because the broker is unhappy is the wrong side to fail on.
+  - Integration tests run a real broker with a fake Stem, so a command published
+    to the wrong topic cannot pass.
+- **Deferred: HUB-010 (SIGHUP config reload).** It is an `S` requirement with no
+  Done-when box, and doing it properly means deferring the reload until every
+  valve is closed — which is easier to get right once `cambium-svc` exists to
+  generate real traffic. Not started; not pretended otherwise.
 - **Done when:**
-  - [ ] Integration tests with a fake Stem: lease renewals, missed ACKs, restart mid-run (no valve open after restart; budgets preserved)
-  - [ ] Corrupt state file ⇒ starts locked out with `StateLost`
+  - [x] Integration tests with a fake Stem: lease renewals, missed ACKs, restart mid-run (no valve open after restart; budgets preserved)
+  - [x] Corrupt state file ⇒ starts locked out with `StateLost`
 
 ### P1-T09 — `cambium-svc` ⬜
 - **Spec:** HUB-020…027 · **Depends on:** P1-T02, P1-T06 · **Size:** L · 🤖
@@ -194,7 +216,12 @@ driven by simulated devices, with the safety core in charge.
   - [ ] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
 
 ### P1-T10 — `devsim`: simulated devices for the real hub ⬜
-- **Spec:** 10 §10.1 · **Depends on:** P1-T06 · **Size:** L · 🤖
+- **Spec:** 10 §10.1 · **Depends on:** P1-T06, **P1-T08, P1-T09** · **Size:** L · 🤖
+- **Dependency corrected (P1-T11 review):** the listed dependency was P1-T06
+  alone, but both Done-when boxes measure a *running hub* — "hub + devsim
+  reproduces `balcony-summer`" and "each fault endpoint triggers the expected
+  alarm end-to-end" — which needs `heartwood-svc` and `cambium-svc`. devsim can
+  be built earlier; it cannot be finished earlier.
 - **Do:** binary that runs a Terrarium `World` in (optionally accelerated) real time and speaks MQTT like real devices: Root/Leaf/Guard telemetry, a fake Stem that honours leases, ACKs and flow, tank level. Fault injection via a small HTTP control API (`POST /faults/leak`, `/faults/stuck-valve`, `/faults/stem-offline`). Time acceleration ×60 for tests.
 - **Done when:**
   - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 %

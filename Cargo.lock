@@ -2207,6 +2207,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrix-heartwood-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "prost",
+ "rumqttd",
+ "serde_json",
+ "tempfile",
+ "tendrix-genome",
+ "tendrix-heartwood",
+ "tendrix-hub-common",
+ "tendrix-seed",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "tendrix-hub-common"
 version = "0.1.0"
 dependencies = [

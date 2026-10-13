@@ -227,6 +227,34 @@ impl Bus {
         Ok(Inbox(rx))
     }
 
+    /// Subscribes to several filters, delivering all of them into one inbox.
+    ///
+    /// A service listening on four topics wants one stream of messages, not
+    /// four it has to race. Each filter is confirmed by the broker before this
+    /// returns, for the reason in [`Self::subscribe`].
+    ///
+    /// # Errors
+    /// If a subscribe packet cannot be queued.
+    pub async fn subscribe_many(&self, filters: &[String], qos: Qos) -> Result<Inbox, BusError> {
+        let (tx, rx) = mpsc::channel(INBOX_DEPTH);
+        for filter in filters {
+            self.state.subs.lock().await.push(Subscription {
+                filter: filter.clone(),
+                qos,
+                tx: tx.clone(),
+            });
+            let (ack_tx, ack_rx) = oneshot::channel();
+            self.state.pending_acks.lock().await.push_back(ack_tx);
+            self.client.subscribe(filter, qos.into()).await?;
+            match tokio::time::timeout(SUBACK_PATIENCE, ack_rx).await {
+                Ok(Ok(())) => debug!(%filter, "subscription confirmed"),
+                Ok(Err(_)) => debug!(%filter, "bus closed while subscribing"),
+                Err(_) => warn!(%filter, "the broker did not confirm this subscription"),
+            }
+        }
+        Ok(Inbox(rx))
+    }
+
     /// # Errors
     /// If the publish cannot be queued.
     pub async fn publish_raw(

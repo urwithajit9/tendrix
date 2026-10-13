@@ -290,3 +290,54 @@ async fn subscribe_does_not_return_before_the_broker_has_confirmed() {
         assert_eq!(got.command().expect("decode"), Command::CloseAll);
     }
 }
+
+/// A service listens on several topics and wants one stream, not several to
+/// race. Every filter must reach the same inbox, and each must be live before
+/// `subscribe_many` returns — the same guarantee `subscribe` gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_inbox_can_serve_several_filters() {
+    let port = broker::start().await;
+    let topics = Topics::new("home-1").expect("site id");
+
+    let heartwood = bus(port, "heartwood-many").await;
+    let mut inbox = heartwood
+        .subscribe_many(
+            &[
+                topics.hub_cmd(),
+                topics.any_device_telemetry(),
+                topics.cambium_heartbeat(),
+            ],
+            Qos::AtLeastOnce,
+        )
+        .await
+        .expect("subscribe to several");
+
+    let other = bus(port, "sender-many").await;
+    for topic in [
+        topics.hub_cmd(),
+        topics.device_telemetry("root-1"),
+        topics.cambium_heartbeat(),
+    ] {
+        other
+            .publish_command(&topic, &Command::CloseAll, Qos::AtLeastOnce, false)
+            .await
+            .expect("publish");
+    }
+
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let got = tokio::time::timeout(PATIENCE, inbox.recv())
+            .await
+            .expect("all three should arrive")
+            .expect("bus open");
+        seen.push(got.topic);
+    }
+    seen.sort();
+    let mut want = vec![
+        topics.hub_cmd(),
+        topics.device_telemetry("root-1"),
+        topics.cambium_heartbeat(),
+    ];
+    want.sort();
+    assert_eq!(seen, want);
+}

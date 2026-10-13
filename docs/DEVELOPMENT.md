@@ -202,6 +202,26 @@ choices:
     remembering when Rings gains images or higher-rate sensors, since the
     headroom is real and available.
 
+27. **Publish the action, then move the hardware.** (P1-T08, HUB-003.) The
+    order is a requirement, not a detail. Reversed, a hub that died between the
+    two would have opened a valve that no service and no person ever saw
+    recorded. This way the worst case is a recorded action that did not happen,
+    which Cambium reconciles from the next `SafetyState`. The same reasoning
+    says the service drives the hardware even when the publish *fails*: refusing
+    to close a valve because the broker is unhappy fails on the wrong side.
+28. **A retry must reuse its sequence number.** (P1-T08, PRO-021.) The instinct
+    when resending is to allocate a fresh `seq`, but the Stem ignores stale or
+    replayed numbers specifically so a duplicate cannot act twice — so a retry
+    with a new number is a *second command*, not a retry. Reusing it means the
+    Stem applies whichever arrives first and drops the other, which is what
+    retrying is supposed to mean.
+29. **"Healthy" means acknowledging everything, including renewals.** (P1-T08.)
+    A driver test modelled a healthy Stem by acking its first command only, and
+    then failed because the service declared it unreachable. The service was
+    right: HUB-007 counts any unacknowledged command, and a lease renewal is a
+    command. The test was describing a Stem that answers once and then goes
+    quiet, which is not a healthy Stem.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -272,6 +292,16 @@ tied to what is actually enforced rather than to our reading of the manual.
 retention job and Pollen's upload cursors. The MQTT subscriber that feeds it is
 left to P1-T15's wiring — the storage logic is testable on its own, and a
 subscriber now would have nothing to subscribe to.
+
+### P1-T08 (done)
+
+`heartwood-svc` wraps the pure library in an event loop, a leased Stem driver
+and a state file. The split that made it tractable: the driver returns commands
+and events rather than performing I/O, so every timing rule in HUB-005…007 is a
+fast unit test, and the broker-backed tests only have to prove the wiring.
+
+Findings 27–29 came out of it. 27 and 28 are both about ordering and identity on
+the wire being load-bearing rather than incidental.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,
