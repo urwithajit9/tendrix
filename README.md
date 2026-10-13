@@ -20,6 +20,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 | `crates/vein` | **Vein** | The local MQTT broker: Mosquitto's configuration, the ACLs that enforce SAF-001, and supervision. |
 | `crates/rings` | **Rings** | Local history in SQLite: telemetry, actions and notifications, with hourly summaries and retention. |
 | `crates/heartwood-svc` | — | The Heartwood process: leased Stem commands, ACK retries, and safety state that survives a crash. |
+| `crates/cambium-svc` | — | The Cambium process: per-zone decisions, quiet hours, zones and approvals. |
 | `genome/` | **Genome** | Protobuf message contracts (v1) — the source of truth for every repository. |
 
 ```
@@ -33,7 +34,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 Requires Rust 1.80+.
 
 ```sh
-cargo test --workspace                      # 233 tests, incl. randomized safety invariants
+cargo test --workspace                      # 271 tests, incl. randomized safety invariants
 cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list

@@ -1,0 +1,32 @@
+[package]
+name = "tendrix-cambium-svc"
+description = "The Cambium process: per-zone decisions, notifications and zone state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed", features = ["serde"] }
+tendrix-cambium = { path = "../cambium", features = ["serde"] }
+tendrix-genome = { path = "../genome" }
+tendrix-hub-common = { path = "../hub-common" }
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio",
+  "sqlite",
+] }
+prost = "0.13"
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+tracing = "0.1"
+anyhow = "1.0"
+
+[dev-dependencies]
+tempfile = "3"
+rumqttd = { version = "0.20", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

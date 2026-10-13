@@ -1,0 +1,494 @@
+//! Each `CambiumCommand`, end to end (P1-T09 Done-when, HUB-023).
+//!
+//! The one these tests exist to protect: **"water now" is a request to
+//! Heartwood, not an action.** It must appear on `hub/cmd` as an `OpenValve`
+//! with `source: User`, so every limit applies to a person exactly as to
+//! automation (SAF-033). A shortcut here would undo SAF-001 from the inside —
+//! Vein stops Cambium reaching a Stem, but nothing stops Cambium deciding to
+//! try.
+
+// Test-harness helpers: `allow-expect-in-tests` and friends only cover `#[test]`
+// functions, not the helpers they call.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::time::Duration;
+
+use prost::Message as _;
+use tendrix_cambium::{Cambium, SiteConfig};
+use tendrix_cambium_svc::commands::SiteCommand;
+use tendrix_cambium_svc::quiet::{NotificationQueue, QuietHours};
+use tendrix_cambium_svc::service::Service;
+use tendrix_cambium_svc::store::Store;
+use tendrix_genome::v1;
+use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Qos};
+use tendrix_hub_common::Topics;
+use tendrix_seed::msg::{Command, CommandSource};
+use tendrix_seed::time::Ts;
+use tendrix_seed::zone::{Mode, ZoneConfig};
+use tendrix_seed::{Almanac, ValveId, ZoneId};
+
+mod broker;
+
+const PATIENCE: Duration = Duration::from_secs(10);
+const SITE: &str = "home-1";
+
+async fn bus(port: u16, id: &str) -> Bus {
+    Bus::connect(BusConfig {
+        client_id: id.to_owned(),
+        host: "127.0.0.1".to_owned(),
+        port,
+        keep_alive: Duration::from_secs(5),
+        credentials: None,
+    })
+    .await
+    .expect("connect")
+}
+
+async fn service(dir: &std::path::Path, topics: &Topics) -> Service {
+    let zones = vec![
+        ZoneConfig::new(ZoneId(1), "Basil", "basil", ValveId(1)).with_mode(Mode::Ask),
+        ZoneConfig::new(ZoneId(2), "Tomato", "tomato", ValveId(2)),
+    ];
+    let cambium = Cambium::new(SiteConfig::default(), Almanac::builtin(), zones).expect("cambium");
+    let store = Store::open(&dir.join("cambium.db")).await.expect("store");
+    Service::new(
+        cambium,
+        store,
+        NotificationQueue::new(QuietHours::none(), 0),
+        topics.clone(),
+    )
+}
+
+/// Heartwood's side of the bus.
+async fn heartwood(port: u16, topics: &Topics) -> Inbox {
+    bus(port, "heartwood-watch")
+        .await
+        .subscribe(&topics.hub_cmd(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe")
+}
+
+async fn next_command(inbox: &mut Inbox) -> Command {
+    let msg = tokio::time::timeout(PATIENCE, inbox.recv())
+        .await
+        .expect("a command should reach Heartwood")
+        .expect("bus open");
+    msg.command().expect("decode")
+}
+
+// ---------------------------------------------------------------------------
+
+/// PRD-011 and SAF-033 in one test.
+#[tokio::test(flavor = "multi_thread")]
+async fn water_now_asks_heartwood_rather_than_acting() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut hw = heartwood(port, &topics).await;
+    let b = bus(port, "cambium").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    svc.apply(
+        &b,
+        Ts(1_000),
+        SiteCommand::WaterNow {
+            zone: ZoneId(1),
+            duration_s: 300,
+        },
+    )
+    .await
+    .expect("water now");
+
+    match next_command(&mut hw).await {
+        Command::OpenValve {
+            valve,
+            duration_s,
+            source,
+        } => {
+            assert_eq!(valve, ValveId(1), "the wrong valve");
+            assert_eq!(duration_s, 300);
+            assert_eq!(
+                source,
+                CommandSource::User,
+                "a manual run must be attributed to the person (audit, spec 07 §7.4)"
+            );
+        }
+        other => panic!("expected an OpenValve, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn setting_a_mode_persists_and_publishes_the_zone() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let watcher = bus(port, "app").await;
+    let mut states = watcher
+        .subscribe(&topics.any_zone_state(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+
+    let b = bus(port, "cambium-2").await;
+    let mut svc = service(dir.path(), &topics).await;
+    svc.apply(
+        &b,
+        Ts(0),
+        SiteCommand::SetMode {
+            zone: ZoneId(1),
+            mode: Mode::Auto,
+        },
+    )
+    .await
+    .expect("set mode");
+
+    let msg = tokio::time::timeout(PATIENCE, states.recv())
+        .await
+        .expect("zone state should be published")
+        .expect("bus open");
+    assert_eq!(topics.zone_in(&msg.topic), Some(ZoneId(1)));
+
+    let stored = svc.store.zones().await.expect("zones");
+    let one = stored.iter().find(|z| z.id == ZoneId(1)).expect("zone 1");
+    assert_eq!(one.mode, Mode::Auto, "the mode was not persisted");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approving_records_it_for_the_zone() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-3").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    svc.apply(&b, Ts(1_000), SiteCommand::Approve { zone: ZoneId(1) })
+        .await
+        .expect("approve");
+    assert!(svc
+        .store
+        .is_approved(ZoneId(1), Ts(1_000))
+        .await
+        .expect("check"));
+    assert!(
+        !svc.store
+            .is_approved(ZoneId(2), Ts(1_000))
+            .await
+            .expect("check"),
+        "approving one zone approved another"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_zone_config_is_stored() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-4").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let cfg = ZoneConfig::new(ZoneId(1), "Renamed basil", "basil", ValveId(1)).outdoor();
+    svc.apply(&b, Ts(0), SiteCommand::SetZoneConfig(Box::new(cfg)))
+        .await
+        .expect("set config");
+
+    let stored = svc.store.zones().await.expect("zones");
+    let one = stored.iter().find(|z| z.id == ZoneId(1)).expect("zone 1");
+    assert_eq!(one.name, "Renamed basil");
+    assert!(one.outdoor);
+}
+
+/// PRD-012: Hold stops watering now, and does it the only way Cambium can —
+/// by asking Heartwood to close everything.
+#[tokio::test(flavor = "multi_thread")]
+async fn hold_closes_everything_and_blocks_new_requests() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut hw = heartwood(port, &topics).await;
+    let b = bus(port, "cambium-5").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    svc.apply(&b, Ts(1_000), SiteCommand::Hold { until: None })
+        .await
+        .expect("hold");
+    assert_eq!(
+        next_command(&mut hw).await,
+        Command::CloseAll,
+        "hold must stop what is running"
+    );
+    assert!(svc.is_held(Ts(1_000)), "the site is not on hold");
+    assert!(
+        svc.is_held(Ts(1_000_000)),
+        "a hold with no end time must not expire on its own"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timed_hold_expires_and_resume_clears_it() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-6").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    svc.apply(
+        &b,
+        Ts(1_000),
+        SiteCommand::Hold {
+            until: Some(Ts(2_000)),
+        },
+    )
+    .await
+    .expect("hold");
+    assert!(svc.is_held(Ts(1_500)));
+    assert!(!svc.is_held(Ts(2_000)), "a timed hold did not expire");
+
+    svc.apply(&b, Ts(1_500), SiteCommand::Resume)
+        .await
+        .expect("resume");
+    assert!(!svc.is_held(Ts(1_500)), "resume did not clear the hold");
+}
+
+/// A hold a person set before leaving must survive a reboot (PRD-012).
+#[tokio::test(flavor = "multi_thread")]
+async fn hold_and_away_survive_a_restart() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-7").await;
+    {
+        let mut svc = service(dir.path(), &topics).await;
+        svc.apply(&b, Ts(0), SiteCommand::Hold { until: None })
+            .await
+            .expect("hold");
+        svc.apply(&b, Ts(0), SiteCommand::SetAway { away: true })
+            .await
+            .expect("away");
+    }
+    let mut svc = service(dir.path(), &topics).await;
+    svc.load_switches().await.expect("load");
+    assert!(
+        svc.is_held(Ts(10_000)),
+        "the hub resumed watering because it rebooted"
+    );
+}
+
+/// HUB-027: an outlook older than six hours is unknown, so no rain skip and no
+/// heat boost. Six days of wrong forecasts is what DEC-020 came from; acting on
+/// a stale one is the same mistake with less excuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_weather_outlook_is_treated_as_unknown() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _b = bus(port, "cambium-8").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let outlook = tendrix_seed::decide::WeatherOutlook {
+        rain_next_12h_mm: 8.0,
+        max_temp_next_24h_c: Some(33.0),
+    };
+    let msg = tendrix_hub_common::bus::Incoming {
+        topic: topics.weather(),
+        payload: v1::WeatherOutlook::from(outlook).encode_to_vec(),
+    };
+    let _ = svc.absorb(Ts(1_000), &msg);
+
+    let fresh = svc.weather_now(Ts(1_000 + 3_600));
+    assert_eq!(fresh, outlook, "a fresh outlook was discarded");
+
+    let stale = svc.weather_now(Ts(1_000 + 7 * 3_600));
+    assert_eq!(
+        stale,
+        tendrix_seed::decide::WeatherOutlook::default(),
+        "a seven-hour-old outlook is still being used"
+    );
+    assert_eq!(
+        stale.max_temp_next_24h_c, None,
+        "no heat boost on stale data"
+    );
+}
+
+/// HUB-021: a new soil reading ticks immediately rather than waiting up to a
+/// minute. A zone crossing its trigger should not wait for the clock.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_soil_reading_asks_for_an_immediate_tick() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _b = bus(port, "cambium-9").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let telemetry = v1::Telemetry {
+        at: 1_000,
+        device_id: "root-1".to_owned(),
+        battery_mv: 3_000,
+        rssi_dbm: -60,
+        reading: Some(v1::telemetry::Reading::Soil(v1::SoilReading {
+            sensor: Some(v1::SensorId { value: 1 }),
+            moisture_pct: 21.0,
+            soil_temp_c: None,
+            ec_ms_cm: None,
+        })),
+    };
+    let msg = tendrix_hub_common::bus::Incoming {
+        topic: topics.device_telemetry("root-1"),
+        payload: telemetry.encode_to_vec(),
+    };
+    assert!(
+        svc.absorb(Ts(1_000), &msg),
+        "a soil reading should ask for an immediate tick (HUB-021)"
+    );
+
+    // And a reading for a sensor with no zone must not.
+    let mut other = telemetry.clone();
+    other.reading = Some(v1::telemetry::Reading::Soil(v1::SoilReading {
+        sensor: Some(v1::SensorId { value: 99 }),
+        moisture_pct: 21.0,
+        soil_temp_c: None,
+        ec_ms_cm: None,
+    }));
+    let msg = tendrix_hub_common::bus::Incoming {
+        topic: topics.device_telemetry("root-99"),
+        payload: other.encode_to_vec(),
+    };
+    assert!(
+        !svc.absorb(Ts(1_000), &msg),
+        "a reading for an unknown zone triggered a tick"
+    );
+}
+
+/// SAF-009: Heartwood closes everything if these stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heartbeat_reaches_heartwood() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let watcher = bus(port, "heartwood-hb").await;
+    let mut beats = watcher
+        .subscribe(&topics.cambium_heartbeat(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+
+    let b = bus(port, "cambium-10").await;
+    let svc = service(dir.path(), &topics).await;
+    svc.heartbeat(&b, Ts(1_000)).await;
+
+    let msg = tokio::time::timeout(PATIENCE, beats.recv())
+        .await
+        .expect("a heartbeat should arrive")
+        .expect("bus open");
+    let hb = v1::Heartbeat::decode(msg.payload.as_slice()).expect("decode");
+    assert_eq!(hb.service, "cambium");
+    assert_eq!(hb.at, 1_000);
+}
+
+/// While on hold, decisions still run — the app should still show a dry zone —
+/// but Heartwood is not asked to water.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_site_does_not_ask_heartwood_to_water() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut hw = heartwood(port, &topics).await;
+    let b = bus(port, "cambium-11").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    svc.apply(&b, Ts(1_000), SiteCommand::Hold { until: None })
+        .await
+        .expect("hold");
+    assert_eq!(next_command(&mut hw).await, Command::CloseAll);
+
+    // A very dry zone in Auto mode would normally be watered.
+    svc.cambium.set_mode(ZoneId(2), Mode::Auto);
+    svc.cambium.record_moisture(ZoneId(2), 5.0, Ts(1_000));
+    svc.tick(&b, Ts(1_100)).await.expect("tick");
+
+    let quiet = tokio::time::timeout(Duration::from_millis(600), hw.recv()).await;
+    assert!(
+        quiet.is_err(),
+        "the site is on hold but Heartwood was asked to water: {quiet:?}"
+    );
+}
+
+/// HUB-025 says *one* summary. Publishing the held notifications individually
+/// would wake someone with a burst of pushes at 07:00 — the exact thing quiet
+/// hours exist to avoid — so this checks the wire, not just the queue.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_quiet_hours_summary_is_a_single_message() {
+    use tendrix_cambium::Notification;
+    use tendrix_cambium_svc::quiet::QuietHours;
+
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let watcher = bus(port, "pollen").await;
+    let mut notes = watcher
+        .subscribe(&topics.notify(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+
+    let b = bus(port, "cambium-summary").await;
+    let mut svc = service(dir.path(), &topics).await;
+    svc.notifications = NotificationQueue::new(QuietHours::default_hours(), 0);
+
+    // Healthy readings for both zones, so the 07:00 tick produces nothing of
+    // its own — a fresh notification at 07:00 is not "held" and is correctly
+    // sent on its own, which would just obscure what this test is about.
+    let night = Ts(23 * 3_600);
+    for zone in 1..=2_u16 {
+        svc.cambium.record_moisture(ZoneId(zone), 40.0, night);
+    }
+
+    // Three routine notifications at 23:00, then the clock reaches 07:00.
+    for zone in 1..=3_u16 {
+        svc.notify_for_test(
+            &b,
+            night,
+            Notification::ZoneDry {
+                zone: ZoneId(zone),
+                pct: 20.0,
+            },
+        )
+        .await;
+    }
+    let quiet = tokio::time::timeout(Duration::from_millis(400), notes.recv()).await;
+    assert!(quiet.is_err(), "something was published during the night");
+
+    svc.tick(&b, Ts(24 * 3_600 + 7 * 3_600))
+        .await
+        .expect("tick");
+
+    // The 07:00 tick legitimately produces notifications of its own — the
+    // night-old readings are stale by then — so collect everything published
+    // and check the held ones arrived as exactly one summary and not
+    // individually.
+    let mut summaries = Vec::new();
+    let mut loose_zone_dry = 0;
+    while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(500), notes.recv()).await {
+        match v1::Notification::decode(msg.payload.as_slice())
+            .expect("decode")
+            .kind
+        {
+            Some(v1::notification::Kind::Summary(s)) => summaries.push(s),
+            Some(v1::notification::Kind::ZoneDry(_)) => loose_zone_dry += 1,
+            _ => {}
+        }
+    }
+
+    assert_eq!(
+        summaries.len(),
+        1,
+        "expected exactly one summary, got {}",
+        summaries.len()
+    );
+    assert_eq!(
+        summaries[0].items.len(),
+        3,
+        "the summary lost notifications"
+    );
+    assert_eq!(
+        loose_zone_dry, 0,
+        "a held notification was also sent on its own"
+    );
+}

@@ -388,6 +388,11 @@ message Notification {
     ZoneId zone = 1;
     uint64 last_seen = 2;
   }
+  // HUB-025: everything held through quiet hours, delivered as one message
+  // rather than a burst at 07:00. Nested, so it cannot nest again.
+  message Summary {
+    repeated Notification items = 1;
+  }
   uint64 at = 1;
   oneof kind {
     ZoneDry zone_dry = 10;
@@ -400,6 +405,7 @@ message Notification {
     Alarm safety = 17;
     bool lockout_cleared = 18;
     FallbackWatering fallback_watering = 19;
+    Summary summary = 20;
   }
 }
 

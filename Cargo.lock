@@ -2185,6 +2185,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrix-cambium-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "prost",
+ "rumqttd",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tendrix-cambium",
+ "tendrix-genome",
+ "tendrix-hub-common",
+ "tendrix-seed",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "tendrix-genome"
 version = "0.1.0"
 dependencies = [

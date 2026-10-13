@@ -103,7 +103,7 @@ tendrix/
 │   ├── hub-common/    ✅  config loading, MQTT client, logging, sd_notify
 │   ├── vein/          ⬜  broker binary
 │   ├── heartwood-svc/ ✅  Heartwood process (wraps the library)
-│   ├── cambium-svc/   ⬜  Cambium process
+│   ├── cambium-svc/   ✅  Cambium process
 │   ├── rings/         ⬜  storage service
 │   ├── pollen/        ⬜  cloud sync
 │   ├── graft/         ⬜  bridges

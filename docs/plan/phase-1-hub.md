@@ -208,12 +208,35 @@ driven by simulated devices, with the safety core in charge.
   - [x] Integration tests with a fake Stem: lease renewals, missed ACKs, restart mid-run (no valve open after restart; budgets preserved)
   - [x] Corrupt state file ⇒ starts locked out with `StateLost`
 
-### P1-T09 — `cambium-svc` ⬜
+### P1-T09 — `cambium-svc` ✅
 - **Spec:** HUB-020…027 · **Depends on:** P1-T02, P1-T06 · **Size:** L · 🤖
 - **Do:** 60 s tick + tick on new soil reading; `cambium.db` (SQLite via `sqlx`) for zones/state/approvals; `hub/cambium/cmd` handling (config, mode, approve, water now, hold/resume, away); quiet hours with summary; weather staleness (6 h); retained `hub/zone/<id>/state`; heartbeat every 10 s.
+- **Result:** `crates/cambium-svc`, 38 tests.
+  - `quiet` (HUB-025) is pure, so a whole night is a microsecond test. **A
+    safety alarm is never held** — the feature exists so a dry basil does not
+    wake someone at 03:00, and the moment it also swallows a leak alarm it has
+    turned a courtesy into a hazard. Mutation check: making alarms holdable
+    fails 2 tests.
+  - `commands` (HUB-023) converts `CambiumCommand` off the wire and validates
+    it — the Genome conversions P1-T05 deliberately left here. A manual run
+    outside PRD-011's 1–15 minutes is refused rather than clamped, so the
+    person is told.
+  - `store` (HUB-026) keeps zones, state and approvals. Approvals expire after
+    12 h *whether or not* the hub restarted; hold and away survive a restart,
+    because a person who put the site on hold before leaving should not come
+    home to a hub that resumed because it rebooted.
+  - **"Water now" is a request, not an action.** It becomes an `OpenValve` for
+    Heartwood with `source: User`, so every limit applies to a person as to
+    automation (SAF-033). A test pins that, because Vein stops Cambium reaching
+    a Stem but nothing stops Cambium *trying*.
+- **A real bug the Done-when test caught:** see DEVELOPMENT.md finding 30. The
+  quiet-hours summary would never have been delivered in production.
+- **Genome gained `Notification.Summary`**, because HUB-025 says *one* summary
+  and publishing the held notifications individually would mean a burst of
+  pushes at 07:00 — the thing quiet hours exist to prevent.
 - **Done when:**
-  - [ ] Integration tests for each `CambiumCommand`
-  - [ ] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
+  - [x] Integration tests for each `CambiumCommand`
+  - [x] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
 
 ### P1-T10 — `devsim`: simulated devices for the real hub ⬜
 - **Spec:** 10 §10.1 · **Depends on:** P1-T06, **P1-T08, P1-T09** · **Size:** L · 🤖

@@ -222,6 +222,24 @@ choices:
     command. The test was describing a Stem that answers once and then goes
     quiet, which is not a healthy Stem.
 
+30. **Detecting a transition is fragile when something else observes the same
+    clock.** (P1-T09, and the quiet-hours summary would never have been
+    delivered without the test that caught it.) The queue released its summary
+    on the edge from "quiet" to "not quiet", remembering the hour each call saw.
+    But Cambium's tick delivers its own fresh notifications *before* polling the
+    queue, and those calls recorded 07:00 on the way through — erasing the edge
+    before anything looked for it. Every unit test passed, because they called
+    the queue in isolation.
+    The fix is smaller than the bug: release when it is **not quiet and
+    something is held**. A question about the present state cannot be raced;
+    a question about a change between two observations can.
+31. **"One summary" is a statement about the wire.** (P1-T09, HUB-025.) Holding
+    notifications correctly and then publishing them one by one at 07:00
+    delivers exactly the burst of pushes quiet hours exist to prevent. Genome
+    gained `Notification.Summary` so the held set travels as one message, and
+    the test asserts on what was published rather than on the queue's return
+    value.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -302,6 +320,13 @@ fast unit test, and the broker-backed tests only have to prove the wiring.
 
 Findings 27–29 came out of it. 27 and 28 are both about ordering and identity on
 the wire being load-bearing rather than incidental.
+
+### P1-T09 (done)
+
+`cambium-svc` completes the hub's service set. Findings 30 and 31 both came from
+the single Done-when test that checks the summary on the wire — the unit tests
+around it were green throughout, which is the argument for that box being
+phrased the way it is.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,
