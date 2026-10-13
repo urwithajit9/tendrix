@@ -60,26 +60,38 @@ pub struct BrokerPaths {
 }
 
 impl BrokerPaths {
+    /// The layout, rooted at `etc` and `var` (normally `/etc` and `/var/lib`).
+    ///
+    /// Everything sits under `mosquitto/` rather than `tendrix/`, which looks
+    /// inconsistent with the rest of spec 05 and is deliberate: Debian and
+    /// Ubuntu confine `/usr/sbin/mosquitto` with AppArmor, and the shipped
+    /// profile grants read access to `/etc/mosquitto/*`,
+    /// `/etc/mosquitto/conf.d/**`, `/etc/mosquitto/certs/**` and
+    /// `/etc/mosquitto/ca_certificates/**`, plus one writable file under
+    /// `/var/lib/mosquitto`. A broker pointed at `/etc/tendrix/vein/` simply
+    /// reports "Unable to open config file" (DEVELOPMENT.md finding 22).
+    ///
+    /// Note the flat names: `/etc/mosquitto/*` matches direct children only, so
+    /// a `tendrix/` subdirectory would be unreadable.
     #[must_use]
     pub fn under(etc: &Path, var: &Path) -> Self {
-        let vein = etc.join("vein");
-        let certs = var.join("certs");
+        let m = etc.join("mosquitto");
         Self {
-            conf_file: vein.join("mosquitto.conf"),
-            services_acl: vein.join("acl.services"),
-            devices_acl: vein.join("acl.devices"),
-            passwd_file: vein.join("passwd"),
-            device_ca: certs.join("device-ca.pem"),
-            server_cert: certs.join("vein.pem"),
-            server_key: certs.join("vein.key"),
-            persistence_dir: var.join("vein"),
+            conf_file: m.join("tendrix.conf"),
+            services_acl: m.join("tendrix-acl.services"),
+            devices_acl: m.join("tendrix-acl.devices"),
+            passwd_file: m.join("tendrix-passwd"),
+            device_ca: m.join("ca_certificates/tendrix-device-ca.pem"),
+            server_cert: m.join("certs/vein.pem"),
+            server_key: m.join("certs/vein.key"),
+            persistence_dir: var.join("mosquitto"),
         }
     }
 
-    /// The default layout (spec 05).
+    /// Where a deployed hub keeps these files.
     #[must_use]
     pub fn default_layout() -> Self {
-        Self::under(Path::new("/etc/tendrix"), Path::new("/var/lib/tendrix"))
+        Self::under(Path::new("/etc"), Path::new("/var/lib"))
     }
 }
 
@@ -149,9 +161,10 @@ pub fn render_conf_with(
          persistence true\n\
          persistence_location {persistence}\n\
          \n\
-         # HUB-032: 200 devices plus the hub services, and a reconnect storm must\n\
-         # not drop queued QoS 1 messages.\n\
-         max_connections 300\n\
+         # HUB-032: a reconnect storm must not drop queued QoS 1 messages. These\n\
+         # two are global; max_connections is per-listener and appears in each\n\
+         # block below — setting it here would configure the *default* listener\n\
+         # and make Mosquitto open port 1883 as well.\n\
          max_queued_messages 5000\n\
          max_inflight_messages 200\n\
          \n\
@@ -164,6 +177,7 @@ pub fn render_conf_with(
          \n\
          # ---- services: loopback only, token authentication (PRO-033) --------\n\
          listener {service_port} 127.0.0.1\n\
+         max_connections 300\n\
          allow_anonymous false\n\
          password_file {passwd}\n\
          acl_file {services_acl}\n\
@@ -173,6 +187,7 @@ pub fn render_conf_with(
          # certificate's common name; without it every device shares one identity\n\
          # and PRO-031 cannot be enforced.\n\
          listener {device_port} {device_bind}\n\
+         max_connections 300\n\
          allow_anonymous false\n\
          cafile {ca}\n\
          certfile {cert}\n\

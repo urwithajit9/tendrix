@@ -6,7 +6,7 @@ adds or modifies a safety test.
 
 | Requirement | Test(s) | Status |
 |---|---|---|
-| SAF-001 No valve opens except through Heartwood | Vein ACL tests (P1-T07) | ⬜ |
+| SAF-001 No valve opens except through Heartwood | `vein::acl` model tests (`only_heartwood_may_command_a_stem`, `no_one_but_heartwood_may_write_any_device_cmd_topic`, `exactly_one_user_may_write_device_commands`) **and** real-broker enforcement (`vein::enforcement::cambium_cannot_publish_a_valve_command`, `the_model_agrees_with_the_broker_on_every_case`) | ✅ |
 | SAF-002 Finite duration ≤ max_run | `heartwood::tests::run_time_is_clamped_to_max_run`; invariants | ✅ |
 | SAF-003 Daily budget | `heartwood::tests::daily_budget_limits_and_resets_next_day`; invariants | ✅ |
 | SAF-004 Max concurrent valves | `heartwood::tests::concurrent_valves_are_limited`; invariants | ✅ |

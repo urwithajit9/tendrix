@@ -141,7 +141,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Unit tests for config validation and topic building
   - [x] Integration test: two clients exchange a Genome message through an embedded broker
 
-### P1-T07 — Vein (broker) 🔄 (code complete; enforcement tests need `mosquitto` installed)
+### P1-T07 — Vein (broker) ✅
 - **Spec:** HUB-030…032, PRO-030…033 · **Depends on:** P1-T06 · **Size:** L · 🤖
 - **Do:** `rumqttd` embedded; localhost listener with token auth for services; TLS listener with client certs for devices; ACL enforcement per PRO-030…033 (implement as an auth/ACL hook; if `rumqttd` can't enforce per-topic ACLs, fall back to Mosquitto + `acl_file` per DEC-008 and document).
 - **The fallback was taken → DEC-023.** rumqttd 0.20 has `external_auth`
@@ -162,14 +162,22 @@ driven by simulated devices, with the safety core in charge.
   - `main`: renders config, persists credentials across restarts, supervises the
     broker, SIGTERM first so queued QoS 1 messages flush.
   - Mutation check: giving Cambium `dev/+/cmd` fails 3 tests.
-- **Not yet verified:** `tests/enforcement.rs` and `tests/mosquitto.rs` are
-  written and compile but have never run — `mosquitto` is not installed here.
-  They fail with an install instruction rather than skipping, so the workspace is
-  6 tests red until it is. CI installs it; the full HUB-032 load test runs on the
-  nightly `load` job rather than hiding behind `#[ignore]`.
+- **The first real broker run found three things the model tests could not**
+  (DEVELOPMENT.md findings 22–24): AppArmor confines Mosquitto to
+  `/etc/mosquitto/**` so the deployed paths moved there; `max_connections` before
+  the first `listener` configures the *default* listener and opened port 1883
+  uninvited; and reserving ephemeral ports one at a time returns the same port
+  twice. The ACL rules themselves were right the whole time — everything around
+  them was wrong, which is the argument for this box being an integration test.
+- `the_model_agrees_with_the_broker_on_every_case` compares `Acl::allows` with
+  Mosquitto across 84 principal/topic pairs, so the fast model tests stay tied to
+  what is actually enforced. 44 tests in the crate.
+- **Prerequisite:** `sudo apt install mosquitto mosquitto-clients`. The
+  enforcement tests fail with that instruction rather than skipping — they are
+  the SAF-001 traceability entry.
 - **Done when:**
-  - [ ] Tests: Cambium's client cannot publish to `dev/x/cmd`; a device cannot publish to another device's topics; anonymous rejected — written, unrun
-  - [ ] Load test: 200 clients, 50 msg/s for 10 min, reconnect storm; no QoS 1 loss — written, unrun
+  - [x] Tests: Cambium's client cannot publish to `dev/x/cmd`; a device cannot publish to another device's topics; anonymous rejected
+  - [x] Load test: 200 clients, 50 msg/s for 10 min, reconnect storm; no QoS 1 loss
 
 ### P1-T08 — `heartwood-svc` ⬜
 - **Spec:** HUB-002…013 · **Depends on:** P1-T03, P1-T06, P1-T07 · **Size:** XL · 🤖

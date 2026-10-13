@@ -157,6 +157,36 @@ choices:
     and the `no-std-riscv` job. Both are load-bearing; do not remove them
     because "the workspace already builds".
 
+22. **AppArmor decides where the broker's files may live.** (P1-T07, found on
+    the first real run.) Debian and Ubuntu confine `/usr/sbin/mosquitto`; the
+    shipped profile grants read access to `/etc/mosquitto/*` (direct children
+    only), `conf.d/**`, `certs/**` and `ca_certificates/**`, and exactly one
+    writable file under `/var/lib/mosquitto`. Vein originally wrote its config to
+    `/etc/tendrix/vein/`, following spec 05's layout, and Mosquitto answered
+    "Unable to open config file" with nothing else to go on. The deployed paths
+    are now flat names under `/etc/mosquitto/` — note *flat*, because `*` does
+    not cross a separator, so a `tendrix/` subdirectory would be just as
+    unreadable. A test pins the layout.
+    The alternative, shipping an `/etc/apparmor.d/local/mosquitto` override, was
+    rejected: it needs root on every machine and weakens a protection that should
+    stay in place for the real service. The test fixture instead runs a *copy* of
+    the binary, since AppArmor attaches profiles by executable path.
+23. **`max_connections` is a per-listener option, and putting it in the wrong
+    place opens a port you did not ask for.** (P1-T07.) With
+    `per_listener_settings true`, listener options appearing before the first
+    `listener` line configure the *default* listener — so Mosquitto also opened
+    1883, collided with the system broker that `apt` had just enabled, and failed
+    to start with "Address already in use". The symptom named a port that appears
+    nowhere in the generated config. Global options (`max_queued_messages`,
+    `max_inflight_messages`, persistence, logging) stay at the top; per-listener
+    ones go inside each block.
+24. **Reserving ephemeral ports one at a time hands back the same port.**
+    (P1-T07.) The fixture bound a socket, read the port, closed it, and repeated
+    — and the kernel offered the port it had just freed, so a broker's two
+    listeners collided every single time. Reservations have to be held until the
+    last one is chosen. Worth remembering for devsim and the e2e harness, which
+    both need several ports.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -203,6 +233,23 @@ its own types are not serialized yet (P1-T09); the feature only forwards to Seed
 files, sockets, clocks, signals. Findings 19–21 all came out of it, and 19 and 20
 were both found by tooling rather than by reading the code — a flaky test and a
 `cargo deny` run.
+
+### P1-T07 (done)
+
+Vein is Mosquitto (DEC-023), because `rumqttd` has no publish/subscribe
+authorization hook and SAF-001 depends on one.
+
+The thing worth noting is how little of this the model tests could have caught.
+`vein::acl` was green long before the broker ran, and all three of findings
+22–24 appeared within minutes of the first real start: a config the broker could
+not read, a port it opened without being asked, and a fixture colliding with
+itself. The rules were right; everything around them was wrong. That is the
+argument for the Done-when box being an integration test rather than a unit
+test.
+
+`the_model_agrees_with_the_broker_on_every_case` now compares `Acl::allows`
+against Mosquitto across 84 principal/topic pairs, so the fast model tests are
+tied to what is actually enforced rather than to our reading of the manual.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,

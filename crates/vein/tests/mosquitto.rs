@@ -45,6 +45,10 @@ pub struct LoadReport {
 #[derive(Debug)]
 pub struct Broker {
     child: std::process::Child,
+    /// Mosquitto's stderr, drained in the background. A fixture that says only
+    /// "the broker never started" sends you looking in the wrong place; the
+    /// broker almost always says exactly what it disliked.
+    log: std::sync::Arc<std::sync::Mutex<String>>,
     listeners: Listeners,
     credentials: Credentials,
     dir: tempfile::TempDir,
@@ -59,11 +63,26 @@ struct Certs {
     dir: PathBuf,
 }
 
+/// Reserves `n` distinct free ports.
+///
+/// Every reservation is held until the last one is chosen. Binding and
+/// releasing one at a time hands back the *same* port on the next call — the
+/// kernel offers the port it just freed — so two listeners in one broker would
+/// collide every time.
+fn free_ports<const N: usize>() -> [u16; N] {
+    let held: Vec<TcpListener> = (0..N)
+        .map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral port"))
+        .collect();
+    let mut ports = [0_u16; N];
+    for (slot, l) in ports.iter_mut().zip(&held) {
+        *slot = l.local_addr().expect("local addr").port();
+    }
+    drop(held);
+    ports
+}
+
 fn free_port() -> u16 {
-    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind ephemeral port");
-    let port = l.local_addr().expect("local addr").port();
-    drop(l);
-    port
+    free_ports::<1>()[0]
 }
 
 /// Fails with an actionable message rather than skipping. A test that quietly
@@ -81,6 +100,39 @@ fn require(tool: &str) {
          On Debian or Ubuntu:  sudo apt install mosquitto mosquitto-clients\n\
          These tests verify SAF-001 against a real broker and are not skipped."
     );
+}
+
+/// Returns a path to a Mosquitto that can read a config in a temp directory.
+///
+/// Debian and Ubuntu confine `/usr/sbin/mosquitto` with AppArmor, and the
+/// profile allows only `/etc/mosquitto/**` and one file under
+/// `/var/lib/mosquitto`. A broker started on the packaged path simply reports
+/// "Unable to open config file" for anything a test writes.
+///
+/// AppArmor attaches profiles by executable path, so a copy at another path runs
+/// unconfined. That needs no privileges and does not touch the system profile —
+/// the alternative, editing `/etc/apparmor.d/local/mosquitto`, would require
+/// root on every machine that runs the tests and would weaken a protection that
+/// should stay in place for the real service.
+fn unconfined_mosquitto(dir: &Path) -> PathBuf {
+    let packaged = ["/usr/sbin/mosquitto", "/usr/bin/mosquitto"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists());
+    let Some(packaged) = packaged else {
+        // Not on a path we know: trust PATH and hope it is unconfined.
+        return PathBuf::from("mosquitto");
+    };
+    let copy = dir.join("mosquitto");
+    if std::fs::copy(&packaged, &copy).is_err() {
+        return packaged;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755));
+    }
+    copy
 }
 
 fn openssl(args: &[&str], cwd: &Path) {
@@ -212,9 +264,10 @@ impl Broker {
         paths.server_cert = certs.server_cert.clone();
         paths.server_key = certs.server_key.clone();
 
+        let [service_port, device_port] = free_ports::<2>();
         let listeners = Listeners {
-            service_port: free_port(),
-            device_port: free_port(),
+            service_port,
+            device_port,
             // A test must never listen on the network.
             device_bind: "127.0.0.1".to_owned(),
         };
@@ -223,7 +276,7 @@ impl Broker {
         broker::write_all_with(site_id, &paths, &credentials, &listeners)
             .expect("write broker config");
 
-        let child = Command::new("mosquitto")
+        let mut child = Command::new(unconfined_mosquitto(dir.path()))
             .arg("-c")
             .arg(&paths.conf_file)
             .stdout(std::process::Stdio::null())
@@ -231,8 +284,26 @@ impl Broker {
             .spawn()
             .expect("start mosquitto");
 
+        let log = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let sink = std::sync::Arc::clone(&log);
+            std::thread::spawn(move || {
+                use std::io::BufRead as _;
+                for line in std::io::BufReader::new(stderr)
+                    .lines()
+                    .map_while(Result::ok)
+                {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push_str(&line);
+                        g.push('\n');
+                    }
+                }
+            });
+        }
+
         let me = Self {
             child,
+            log,
             listeners,
             credentials,
             dir,
@@ -251,8 +322,11 @@ impl Broker {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!(
-            "mosquitto never listened on {}",
-            self.listeners.service_port
+            "mosquitto never listened on {}. Its own output:\n{}\n--- config ---\n{}",
+            self.listeners.service_port,
+            self.log.lock().map(|g| g.clone()).unwrap_or_default(),
+            std::fs::read_to_string(self.dir.path().join("etc/vein/mosquitto.conf"))
+                .unwrap_or_else(|e| format!("(could not read config: {e})"))
         );
     }
 
@@ -282,7 +356,7 @@ impl Broker {
 
     async fn try_publish_as_service(&self, service: Service, topic: &str) -> Outcome {
         use rumqttc::v5::mqttbytes::v5::{Packet, PubAckReason};
-        use rumqttc::v5::{AsyncClient, Event};
+        use rumqttc::v5::{AsyncClient, ConnectionError, Event, StateError};
 
         let opts = self.v5_options(
             &format!("test-{}-{}", service.username(), free_port()),
@@ -318,6 +392,12 @@ impl Broker {
                     panic!("broker disconnected while publishing to {topic}: {d:?}");
                 }
                 Ok(Ok(_)) => {}
+                // rumqttc's state machine treats a non-success PUBACK as a
+                // connection error rather than handing over the packet, so the
+                // broker's verdict arrives here instead of above.
+                Ok(Err(ConnectionError::MqttState(StateError::PubAckFail {
+                    reason: PubAckReason::NotAuthorized,
+                }))) => return Outcome::Refused,
                 Ok(Err(e)) => panic!("mqtt error publishing to {topic}: {e}"),
                 Err(_) => {}
             }

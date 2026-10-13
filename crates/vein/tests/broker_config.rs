@@ -10,16 +10,11 @@
 // functions, not the helpers they call.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use std::path::PathBuf;
-
 use tendrix_vein::acl::Service;
 use tendrix_vein::broker::{self, BrokerPaths, Credentials};
 
 fn paths() -> BrokerPaths {
-    BrokerPaths::under(
-        &PathBuf::from("/etc/tendrix"),
-        &PathBuf::from("/var/lib/tendrix"),
-    )
+    BrokerPaths::default_layout()
 }
 
 fn conf() -> String {
@@ -340,4 +335,47 @@ fn the_default_listeners_are_the_ones_the_spec_specifies() {
         l.device_bind, "0.0.0.0",
         "devices connect over Wi-Fi, so this one is not loopback"
     );
+}
+
+/// Debian and Ubuntu confine `/usr/sbin/mosquitto` with AppArmor. The shipped
+/// profile permits `/etc/mosquitto/*` (direct children only), `conf.d/**`,
+/// `certs/**`, `ca_certificates/**`, and one writable file under
+/// `/var/lib/mosquitto`. Paths outside that set produce "Unable to open config
+/// file" with no other clue, so the deployed layout has to stay inside it
+/// (DEVELOPMENT.md finding 22).
+#[test]
+fn the_deployed_paths_are_ones_apparmor_permits() {
+    let p = BrokerPaths::default_layout();
+
+    for (name, path) in [
+        ("conf_file", &p.conf_file),
+        ("services_acl", &p.services_acl),
+        ("devices_acl", &p.devices_acl),
+        ("passwd_file", &p.passwd_file),
+    ] {
+        let s = path.to_string_lossy();
+        assert!(
+            s.starts_with("/etc/mosquitto/"),
+            "{name} is outside /etc/mosquitto: {s}"
+        );
+        // `*` does not cross a separator, so these must be direct children.
+        let rest = s.trim_start_matches("/etc/mosquitto/");
+        assert!(
+            !rest.contains('/'),
+            "{name} is in a subdirectory, which `/etc/mosquitto/*` does not cover: {s}"
+        );
+    }
+
+    // Certificates have their own `**` rules, so subdirectories are fine there.
+    assert!(p
+        .device_ca
+        .to_string_lossy()
+        .starts_with("/etc/mosquitto/ca_certificates/"));
+    for cert in [&p.server_cert, &p.server_key] {
+        assert!(cert.to_string_lossy().starts_with("/etc/mosquitto/certs/"));
+    }
+    assert!(p
+        .persistence_dir
+        .to_string_lossy()
+        .starts_with("/var/lib/mosquitto"));
 }
