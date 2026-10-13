@@ -238,7 +238,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Integration tests for each `CambiumCommand`
   - [x] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
 
-### P1-T10 — `devsim`: simulated devices for the real hub ⬜
+### P1-T10 — `devsim`: simulated devices for the real hub 🔄 (built; 2 of 6 e2e tests failing on a harness problem)
 - **Spec:** 10 §10.1 · **Depends on:** P1-T06, **P1-T08, P1-T09** · **Size:** L · 🤖
 - **Dependency corrected (P1-T11 review):** the listed dependency was P1-T06
   alone, but both Done-when boxes measure a *running hub* — "hub + devsim
@@ -246,9 +246,32 @@ driven by simulated devices, with the safety core in charge.
   alarm end-to-end" — which needs `heartwood-svc` and `cambium-svc`. devsim can
   be built earlier; it cannot be finished earlier.
 - **Do:** binary that runs a Terrarium `World` in (optionally accelerated) real time and speaks MQTT like real devices: Root/Leaf/Guard telemetry, a fake Stem that honours leases, ACKs and flow, tank level. Fault injection via a small HTTP control API (`POST /faults/leak`, `/faults/stuck-valve`, `/faults/stem-offline`). Time acceleration ×60 for tests.
+- **Built:** `crates/devsim` runs a Terrarium `World` and speaks MQTT as real
+  devices do — Root soil, Guard leak, flow and tank telemetry, and a Stem that
+  **honours leases properly**. A simulated valve that stayed open until told
+  otherwise would never exercise the hub's lease renewal, and a bug there would
+  surface only on real hardware, which is the class of bug this exists to catch.
+  Fault injection over a small loopback HTTP API (`/faults/leak`,
+  `/faults/stuck-valve`, `/faults/stem-offline`, `/repair`, `/status`).
+- **4 of 6 end-to-end tests pass** against a real broker with Heartwood and
+  Cambium unmodified: an injected leak locks the hub out (SAF-020), an offline
+  Stem has its valve closed by the lease (HUB-007), a healthy garden raises no
+  lockout and spills nothing, and watering never starts with no live Guard
+  (SAF-026).
+- **2 failing, and the cause is the harness** (DEVELOPMENT.md finding 32): the
+  test loop lets a close command lag one simulated step behind the world, so
+  the world is still flowing when Heartwood believes everything is shut.
+  Heartwood correctly calls that `UnexpectedFlow` and locks out — close
+  verification doing its job on a situation the harness manufactures. The hub
+  then waters about a tenth of Terrarium's rate, and the stuck-valve test
+  cannot distinguish its injected fault from the artificial one.
+  **Left failing rather than ignored**: the ratio this test reports is the
+  number the Done-when is about, and weakening it would make the box
+  meaningless. The fix is to apply every pending command before stepping the
+  world.
 - **Done when:**
-  - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 %
-  - [ ] Each fault endpoint triggers the expected alarm end-to-end
+  - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 % — currently ~11 % of it, see above
+  - [ ] Each fault endpoint triggers the expected alarm end-to-end — leak and stem-offline pass; stuck-valve blocked by the same harness problem
 
 ### P1-T11 — Rings (history) ✅ (library; the MQTT subscriber lands with P1-T15's wiring)
 - **Spec:** HUB-040…044 · **Depends on:** P1-T06 · **Size:** L · 🤖

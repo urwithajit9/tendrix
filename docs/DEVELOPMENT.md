@@ -240,6 +240,30 @@ choices:
     the test asserts on what was published rather than on the queue's return
     value.
 
+32. **An in-process simulator and a message-passing hub are not the same
+    system, and the difference shows up as a safety lockout.** (P1-T10.)
+    Terrarium calls Cambium and Heartwood directly, so a decision and its effect
+    on the world happen in the same instant. Over a broker they do not: a valve
+    command takes a round trip, and if the simulated world steps before the
+    command lands, the world is still flowing when Heartwood believes everything
+    is shut. Heartwood calls that `UnexpectedFlow` and locks out — close
+    verification (DEC-017, SAF-022) working exactly as designed, on a situation
+    the harness invented. Watering drops to about a tenth of Terrarium's.
+    Three things worth keeping from this:
+    * The harness must apply every pending command before stepping the world.
+      Draining with `try_recv` after a bare `yield` is not enough; messages
+      genuinely round-trip, so the drain has to wait for them.
+    * The failure was invisible at first because nothing errored. The hub simply
+      watered less, and only a comparison against Terrarium's own numbers showed
+      it. That is the argument for the Done-when being a comparison rather than
+      "it waters".
+    * **For the real hub, not just the test:** close verification is sensitive
+      to how fresh the flow reading is. FW-056 has the Stem reporting flow every
+      5 s while an output is on, which is comfortably inside `flow_grace_s`, so
+      this is not a product bug today — but it is worth a deliberate check on
+      the Nursery rig (P5-T02), because a Stem that fell back to its 60 s idle
+      rate while a valve was open would reproduce this for real.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

@@ -142,6 +142,16 @@ impl Inbox {
     pub async fn recv(&mut self) -> Option<Incoming> {
         self.0.recv().await
     }
+
+    /// The next message if one is already waiting, without blocking.
+    ///
+    /// For callers that drive their own loop and need to drain what has
+    /// arrived: waiting on a timeout to discover an inbox is empty costs that
+    /// timeout every time, which over a long simulated run is most of the
+    /// wall-clock cost.
+    pub fn try_recv(&mut self) -> Option<Incoming> {
+        self.0.try_recv().ok()
+    }
 }
 
 #[derive(Debug)]

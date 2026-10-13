@@ -1,0 +1,31 @@
+[package]
+name = "tendrix-devsim"
+description = "Simulated Tendrix devices speaking MQTT to a real hub, with fault injection."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed" }
+tendrix-terrarium = { path = "../terrarium" }
+tendrix-genome = { path = "../genome" }
+tendrix-hub-common = { path = "../hub-common" }
+prost = "0.13"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "net", "io-util", "sync"] }
+tracing = "0.1"
+anyhow = "1.0"
+
+[dev-dependencies]
+tendrix-heartwood = { path = "../heartwood", features = ["serde"] }
+tendrix-cambium = { path = "../cambium", features = ["serde"] }
+tendrix-heartwood-svc = { path = "../heartwood-svc" }
+tendrix-cambium-svc = { path = "../cambium-svc" }
+rumqttd = { version = "0.20", default-features = false }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

@@ -23,10 +23,14 @@ pure safety-critical core. Start with:
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **Next:** P1-T10 (devsim), now that the hub services exist → P1-T12 →
-  P1-T13 → P1-T15. HUB-010 (SIGHUP reload) is deferred out of P1-T08 and still
-  owed. Phases 2 (firmware) and 3 (cloud) can start in parallel; both only
-  needed P1-T05.
+* **P1-T10 is 🔄 and the workspace is 2 tests red on purpose.** devsim is
+  built and 4 of its 6 end-to-end tests pass; the other two fail on a harness
+  ordering problem described in DEVELOPMENT.md finding 32 — the fix is to apply
+  every pending command before stepping the world. They are left failing rather
+  than ignored.
+* **Next:** finish P1-T10, then P1-T12 → P1-T13 → P1-T15. HUB-010 (SIGHUP
+  reload) is deferred out of P1-T08 and still owed. Phases 2 (firmware) and 3
+  (cloud) can start in parallel; both only needed P1-T05.
 
 ## How to pick up a task
 
@@ -151,5 +155,5 @@ around these (scripts, checklists, test code) so the owner's part is short.
   `core-vX.Y.Z`, then update the tag in the dependent repositories.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
-✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,terrarium}`,
+✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,devsim,terrarium}`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.
