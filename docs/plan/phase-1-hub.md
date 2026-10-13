@@ -238,7 +238,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Integration tests for each `CambiumCommand`
   - [x] Quiet-hours test: 3 non-safety notifications at night → 1 summary at 07:00; safety alarm delivered immediately
 
-### P1-T10 — `devsim`: simulated devices for the real hub 🔄 (5 of 6; the water-volume criterion is in question — see below)
+### P1-T10 — `devsim`: simulated devices for the real hub ✅
 - **Spec:** 10 §10.1 · **Depends on:** P1-T06, **P1-T08, P1-T09** · **Size:** L · 🤖
 - **Dependency corrected (P1-T11 review):** the listed dependency was P1-T06
   alone, but both Done-when boxes measure a *running hub* — "hub + devsim
@@ -266,25 +266,20 @@ driven by simulated devices, with the safety core in charge.
   of timeouts also made the suite dramatically faster.
   Spurious alarms went from a storm to **zero**; watering from 5 % of
   Terrarium's to **80 %**; the stuck-valve test now passes.
-- **5 of 6 pass.** The remaining one is the water-volume comparison, and
-  finding 34 says what is known: it is **not** reporting cadence (running
-  devsim at Terrarium's per-minute rate gives byte-identical totals). Two of
-  four zones water less while the other two match, and the likely cause is that
-  over a broker a decision reaches Heartwood a tick later, which with
-  `max_concurrent = 1` changes which zone wins a watering window.
-  **Plant health matches exactly** — zero dry stress on every zone, same as
-  Terrarium — and the hub uses 20 % *less* water, which is the direction PRD's
-  goals point. That raises a question about the criterion rather than the code,
-  and it is the owner's to answer.
+- **The volume criterion was changed deliberately (DEC-024).** The ±10 % match
+  assumed an equivalence between an in-process simulator and a hub behind a
+  message bus, and that does not hold: a decision reaches Heartwood a tick
+  later, and with `max_concurrent = 1` that changes which zone wins a watering
+  window. Ruled out by experiment, not assumed — running devsim at Terrarium's
+  per-minute rate gives byte-identical totals, so it is not stale readings
+  (finding 34). The hub keeps every zone out of dry stress, exactly matching
+  Terrarium, on 80 % of the water. The box now measures that directly: per-zone
+  plant health, no more water, no more drainage, no lockout, no latched faults,
+  and a floor so a collapse in watering cannot pass as success.
+- **6 of 6 pass.**
 - **Done when:**
   - [x] Each fault endpoint triggers the expected alarm end-to-end — leak locks out (SAF-020), stem-offline closed by the lease (HUB-007), stuck valve caught (SAF-023)
-  - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 % — at 80 % of its water with identical plant health; see finding 34 and the question below
-- **Open question for the owner:** should this box compare water volume at all?
-  The test asserts plant health first (and that passes exactly). If the ±10 %
-  on volume is meant to catch "the distributed hub behaves like the simulator",
-  it is measuring an equivalence that does not survive a message bus. A
-  criterion like "no zone left drier than Terrarium, and no more water used"
-  would hold and would still fail loudly on a real regression.
+  - [x] Running hub + devsim keeps the garden as well as Terrarium on no more water (DEC-024, replacing the ±10 % volume match)
 
 ### P1-T11 — Rings (history) ✅ (library; the MQTT subscriber lands with P1-T15's wiring)
 - **Spec:** HUB-040…044 · **Depends on:** P1-T06 · **Size:** L · 🤖

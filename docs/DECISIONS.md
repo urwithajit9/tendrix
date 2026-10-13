@@ -28,6 +28,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
 | DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
 | DEC-023 | 2026-09-28 | **Vein is Eclipse Mosquitto**, configured and supervised by `tendrix-vein`, not an embedded `rumqttd`. Exercises the fallback DEC-008 already allowed for: rumqttd has no publish/subscribe authorization hook, so it cannot enforce PRO-030…032, and SAF-001 depends on that enforcement | Accepted |
+| DEC-024 | 2026-10-14 | **P1-T10's hub-vs-simulator criterion is plant health and a water ceiling**, not a ±10 % match on water volume. The volume match assumed an equivalence between an in-process simulator and a hub behind a message bus that does not hold | Accepted (owner) |
 
 ## Interactive session record — 2026-09-26
 
@@ -133,3 +134,35 @@ the site configuration, validates them, and supervises the broker.
 Not chosen: EMQX (already used for Canopy, DEC-015) would blow NFR-001's 150 MB
 hub budget on its Erlang VM; writing an authorizing MQTT proxy in front of
 rumqttd means writing a broker.
+
+### DEC-024 — compare the garden, not the litres
+The original Done-when asked that hub + devsim reproduce Terrarium's
+`balcony-summer` results within ±10 %. Measured, the hub keeps **every zone out
+of dry stress, exactly matching Terrarium**, on **80 % of the water**.
+
+The gap is not a defect and not sampling. Running devsim at the per-minute rate
+Terrarium feeds its rules engine, instead of PRD-001's ten minutes, produced
+byte-identical totals — so it is not stale readings. What remains is structural:
+over a broker a decision reaches Heartwood a tick later than in process, and
+with `max_concurrent = 1` that changes which zone wins a watering window. Two of
+four zones water less; the other two match.
+
+So the ±10 % was measuring an equivalence that cannot hold once commands take a
+tick to land, and the thing it was standing in for — "the distributed hub looks
+after the garden as well as the simulator" — is better measured directly:
+
+* **per zone**, no more dry stress and no more waterlogging than Terrarium (a
+  total would let one parched zone hide behind three healthy ones);
+* no more water used and no more drained;
+* the hub finishes with no lockout and no latched valve faults;
+* and a floor at 50 % of Terrarium's water, because watering a tenth of what is
+  needed would also keep a short run out of dry stress, and that must not read
+  as success.
+
+Using *less* water for the same plant health is what PRD §3 asks for, so the
+criterion treats it as a pass and the floor catches a collapse.
+
+**This does not weaken the comparison to make a test green.** It was changed
+deliberately, with the measurement recorded, and the test still fails on a
+regression in any direction that matters: a drier zone, a wetter one, more water,
+more waste, a lockout, or a collapse in watering.

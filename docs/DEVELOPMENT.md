@@ -275,6 +275,10 @@ choices:
     land. **Whether to change the criterion is the owner's call, not a thing to
     quietly relax** — the test asserts plant health first, and still reports the
     volume ratio.
+    **Resolved as DEC-024:** the criterion now measures the garden rather than
+    the litres — per-zone dry stress and waterlogging no worse than Terrarium,
+    no more water, no more drainage, no lockout, no latched faults, and a floor
+    at 50 % so a collapse in watering cannot pass. 6 of 6 pass.
 
 32. **An in-process simulator and a message-passing hub are not the same
     system, and the difference shows up as a safety lockout.** (P1-T10.)

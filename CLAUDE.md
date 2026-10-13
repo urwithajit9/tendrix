@@ -18,19 +18,16 @@ pure safety-critical core. Start with:
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
   `crates/terrarium`. The workspace is at **271 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
-  P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T11 ✅, P1-T14 ✅. **SAF-001 is now enforced and verified against
+  P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T14 ✅. **SAF-001 is now enforced and verified against
   a real broker**, not just by convention (DEC-023).
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **P1-T10 is 🔄 and the workspace is 2 tests red on purpose.** devsim is
-  built and 4 of its 6 end-to-end tests pass; the other two fail on a harness
-  ordering problem described in DEVELOPMENT.md finding 32 — the fix is to apply
-  every pending command before stepping the world. They are left failing rather
-  than ignored.
-* **Next:** finish P1-T10, then P1-T12 → P1-T13 → P1-T15. HUB-010 (SIGHUP
-  reload) is deferred out of P1-T08 and still owed. Phases 2 (firmware) and 3
-  (cloud) can start in parallel; both only needed P1-T05.
+* **Next:** P1-T12 (hub-api) → P1-T13 (Trowel) → P1-T15 (e2e + packaging).
+  Still owed: HUB-010 (SIGHUP reload, deferred out of P1-T08) and a
+  `core-vX.Y.Z` retag — `core-v0.1.0` no longer describes the shared crates
+  after P1-T01 changed `PlantProfile`, which blocks Phase 2 firmware work.
+  Phase 3 (cloud) can start in parallel; it only needed P1-T05.
 
 ## How to pick up a task
 
