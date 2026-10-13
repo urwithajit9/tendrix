@@ -19,6 +19,11 @@ tracing = "0.1"
 anyhow = "1.0"
 
 [dev-dependencies]
+# P1-T12's second Done-when drives the real router through the real broker.
+tendrix-hub-api = { path = "../hub-api" }
+tendrix-rings = { path = "../rings" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
 tendrix-heartwood = { path = "../heartwood", features = ["serde"] }
 tendrix-cambium = { path = "../cambium", features = ["serde"] }
 tendrix-heartwood-svc = { path = "../heartwood-svc" }

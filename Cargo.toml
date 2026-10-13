@@ -5,6 +5,7 @@ members = [
     "crates/heartwood",
     "crates/cambium",
     "crates/genome",
+    "crates/hub-api",
     "crates/hub-common",
     "crates/cambium-svc",
     "crates/devsim",

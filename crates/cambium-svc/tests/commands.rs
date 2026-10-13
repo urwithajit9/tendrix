@@ -492,3 +492,71 @@ async fn the_quiet_hours_summary_is_a_single_message() {
         "a held notification was also sent on its own"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Decoding what arrives on `hub/cambium/cmd` (added with P1-T12)
+// ---------------------------------------------------------------------------
+
+/// `command_from` is the validation boundary for everything outside the hub:
+/// hub-api, Pollen and Graft all write this topic. What it accepts, Cambium
+/// acts on — so what it rejects matters more than what it accepts.
+#[test]
+fn only_a_valid_command_on_the_command_topic_is_decoded() {
+    use tendrix_cambium_svc::service::command_from;
+    use tendrix_hub_common::bus::Incoming;
+
+    let topics = Topics::new("home-1").expect("site");
+    let msg = |topic: String, payload: Vec<u8>| Incoming { topic, payload };
+
+    let good = v1::CambiumCommand {
+        at: 100,
+        kind: Some(v1::cambium_command::Kind::WaterNow(
+            v1::cambium_command::WaterNow {
+                zone: Some(v1::ZoneId { value: 1 }),
+                duration_s: 300,
+            },
+        )),
+    };
+    assert_eq!(
+        command_from(&topics, &msg(topics.cambium_cmd(), good.encode_to_vec())),
+        Some(SiteCommand::WaterNow {
+            zone: ZoneId(1),
+            duration_s: 300,
+        })
+    );
+
+    // The same message on another topic is not a command. Without this check a
+    // service that subscribed with a wildcard would act on its own output.
+    assert_eq!(
+        command_from(&topics, &msg(topics.hub_action(), good.encode_to_vec())),
+        None,
+        "a command was taken from a topic it did not arrive on"
+    );
+
+    // Undecodable bytes.
+    assert_eq!(
+        command_from(&topics, &msg(topics.cambium_cmd(), vec![0xff; 8])),
+        None
+    );
+
+    // Decodable but not valid: an hour-long manual run (PRD-011 allows 1–15
+    // minutes). Dropped here rather than clamped, so nobody is quietly given
+    // something they did not ask for.
+    let too_long = v1::CambiumCommand {
+        at: 100,
+        kind: Some(v1::cambium_command::Kind::WaterNow(
+            v1::cambium_command::WaterNow {
+                zone: Some(v1::ZoneId { value: 1 }),
+                duration_s: 3_600,
+            },
+        )),
+    };
+    assert_eq!(
+        command_from(
+            &topics,
+            &msg(topics.cambium_cmd(), too_long.encode_to_vec())
+        ),
+        None,
+        "an out-of-range manual run was accepted"
+    );
+}

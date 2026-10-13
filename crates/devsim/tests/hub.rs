@@ -588,3 +588,172 @@ async fn watering_needs_at_least_one_live_guard() {
     );
     let _ = SensorId(0);
 }
+
+// ---------------------------------------------------------------------------
+// P1-T12 Done-when: a water-now through the local API reaches the hardware
+// ---------------------------------------------------------------------------
+
+/// The second Done-when of P1-T12: **water-now via the API opens the fake
+/// Stem's valve within 1 s**.
+///
+/// This is the only test that exercises the whole chain a person's tap travels:
+///
+/// ```text
+/// POST /local/v1/.../water  →  hub/cambium/cmd  →  Cambium
+///                           →  hub/cmd          →  Heartwood
+///                           →  dev/stem-a/cmd   →  the Stem's output
+/// ```
+///
+/// Every hop is a real message over a real broker, and every service is the
+/// one that ships. What it is really protecting is the *shape* of that chain:
+/// hub-api must not reach a valve any other way. If someone later "optimises"
+/// the API by writing `cambium.db` directly or publishing an `OpenValve`
+/// itself, this test still passes — but the ACL (`vein::acl`) refuses it, and
+/// Heartwood never applies a limit it should have. So the assertion below is
+/// paired with one that the API published to Cambium and nowhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_water_now_through_the_api_opens_the_valve_within_a_second() {
+    use tendrix_cambium_svc::commands::SiteCommand;
+    use tendrix_hub_api::{ApiState, Outbox, SiteIdentity, Tokens};
+
+    const TOKEN: &str = "an-e2e-token-long-enough-to-be-real";
+
+    let port = broker::start().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut hub, mut sim) = setup(port, "balcony-summer", dir.path()).await;
+    let topics = Topics::new(SITE).expect("site");
+
+    // A day first, so the leak guards are alive and the tank has reported:
+    // Heartwood refuses to water without them (SAF-010), and a refusal here
+    // would look exactly like the API failing to reach it.
+    run_for(&mut hub, &mut sim, 1).await;
+    assert!(
+        hub.heartwood.heartwood.lockout().is_none(),
+        "locked out before the API was used"
+    );
+
+    // hub-api, wired as the service would be: its own store and history, and
+    // an outbox that goes onto the same broker.
+    let sc = scenarios::by_key("balcony-summer").expect("scenario");
+    let api_store = tendrix_cambium_svc::Store::open(&dir.path().join("api.db"))
+        .await
+        .expect("api store");
+    for zone in &sc.zones {
+        api_store.save_zone(zone).await.expect("zone");
+    }
+    let rings = tendrix_rings::Rings::open(&dir.path().join("rings.db"))
+        .await
+        .expect("rings");
+    let (outbox, mut outbox_rx) = Outbox::new();
+    let state = ApiState::new(
+        SiteIdentity {
+            id: SITE.to_owned(),
+            name: "Balcony".to_owned(),
+            lat: 37.56,
+            lon: 126.98,
+            utc_offset_s: 0,
+        },
+        api_store,
+        rings,
+        Tokens::with(&[TOKEN]),
+        outbox,
+        std::sync::Arc::new(tendrix_hub_common::SystemClock),
+    )
+    .expect("api state");
+
+    let zone = sc.zones.first().expect("a zone").id;
+    let valve = sc.zones.first().expect("a zone").valve;
+    assert!(
+        !sim.output_open(output_for(&hub, valve)),
+        "the valve was already open before the request"
+    );
+
+    // The request a phone would make.
+    let started = std::time::Instant::now();
+    let request = axum::http::Request::builder()
+        .method(axum::http::Method::POST)
+        .uri(format!("/local/v1/sites/{SITE}/zones/{}/water", zone.0))
+        .header(axum::http::header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(r#"{"duration_s":300}"#))
+        .expect("request");
+    let response = tower::ServiceExt::oneshot(tendrix_hub_api::router(state.clone()), request)
+        .await
+        .expect("response");
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::ACCEPTED,
+        "the API refused a valid water-now"
+    );
+
+    // What it published, and *only* what it published. hub-api may write
+    // `hub/cambium/cmd` and `hub/cmd`; anything else is a shortcut past the
+    // rules engine, and the broker would refuse it in production (SAF-033).
+    let published = outbox_rx.drain();
+    assert_eq!(
+        published.len(),
+        1,
+        "expected one message, got {published:?}"
+    );
+    let sent = published.first().expect("a message");
+    assert_eq!(
+        sent.topic,
+        topics.cambium_cmd(),
+        "hub-api published somewhere it has no business writing"
+    );
+
+    // Put it on the bus the way the service task would, then let Cambium act.
+    let api_bus = bus(port, "hub-api").await;
+    api_bus
+        .publish_raw(&sent.topic, sent.payload.clone(), Qos::AtLeastOnce, false)
+        .await
+        .expect("publish");
+
+    let now = sim.now();
+    let mut opened = false;
+    for _ in 0..1_000 {
+        // Cambium reads its command topic in the same loop as everything else.
+        while let Some(msg) = hub.cb_inbox.try_recv() {
+            if let Some(command) = tendrix_cambium_svc::service::command_from(&topics, &msg) {
+                assert!(
+                    matches!(command, SiteCommand::WaterNow { .. }),
+                    "the API sent {command:?}, not a water-now"
+                );
+                hub.cambium
+                    .apply(&hub.cb_bus, now, command)
+                    .await
+                    .expect("cambium applies the command");
+            } else {
+                let _ = hub.cambium.absorb(now, &msg);
+            }
+        }
+        pump(&mut hub, &mut sim, now).await;
+        if sim.output_open(output_for(&hub, valve)) {
+            opened = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    let took = started.elapsed();
+    assert!(
+        opened,
+        "the valve never opened: heartwood open={:?} supply={} sim outputs={}",
+        hub.heartwood.heartwood.open_valves(),
+        hub.heartwood.heartwood.supply_on(),
+        sim.open_outputs()
+    );
+    assert!(
+        took < Duration::from_secs(1),
+        "a water-now took {took:?} to reach the valve; HUB-060's budget is 1 s"
+    );
+}
+
+/// Which Stem output a valve is wired to, as `setup` wired them.
+fn output_for(hub: &Hub, valve: ValveId) -> u32 {
+    hub.valves
+        .iter()
+        .position(|v| *v == valve)
+        .map(|i| i as u32 + 1)
+        .expect("the valve is wired to an output")
+}

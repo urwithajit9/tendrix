@@ -29,6 +29,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
 | DEC-023 | 2026-09-28 | **Vein is Eclipse Mosquitto**, configured and supervised by `tendrix-vein`, not an embedded `rumqttd`. Exercises the fallback DEC-008 already allowed for: rumqttd has no publish/subscribe authorization hook, so it cannot enforce PRO-030…032, and SAF-001 depends on that enforcement | Accepted |
 | DEC-024 | 2026-10-14 | **P1-T10's hub-vs-simulator criterion is plant health and a water ceiling**, not a ±10 % match on water volume. The volume match assumed an equivalence between an in-process simulator and a hub behind a message bus that does not hold | Accepted (owner) |
+| DEC-025 | 2026-10-14 | **The REST wire types live in `tendrix-hub-api::dto`, and Canopy depends on that module rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out | Accepted |
 
 ## Interactive session record — 2026-09-26
 
@@ -166,3 +167,30 @@ criterion treats it as a pass and the floor catches a collapse.
 deliberately, with the measurement recorded, and the test still fails on a
 regression in any direction that matters: a drier zone, a wetter one, more water,
 more waste, a lockout, or a collapse in watering.
+
+### DEC-025 — one definition of the REST shapes, not two
+HUB-062 says the hub serves "the same resource model and JSON shapes as the
+Canopy REST API". A client — the app, the Home Assistant integration — is
+supposed to be unable to tell which it is talking to, and to switch between
+them by changing a prefix.
+
+Two implementations of that promise is one too many. If Canopy defines its own
+`Zone` struct in Phase 3, the two drift the first time either side adds a
+field, and nothing in either codebase notices: each has tests, each passes, and
+the app discovers it on someone's balcony. So the shapes are defined once, in
+`crates/hub-api/src/dto.rs`, and Canopy depends on that module.
+
+Two consequences worth stating, because they are the cost of the decision:
+
+* **`dto` must not depend on hub-only machinery.** It holds serde types and
+  conversions from the domain types, nothing else — no database handles, no
+  bus. Canopy populates the same structs from Postgres.
+* **The DTOs are deliberately *not* the domain types.** `seed::Mode`
+  serializes as `"Auto"` where the API promises `"auto"`, and `msg::Alarm` as
+  `{"Leak":{…}}` where the app wants `{"kind":"leak",…}`. Deriving `Serialize`
+  on the domain types and skipping this module would make a refactor in `seed`
+  — a crate with no idea the API exists — a breaking change for every client.
+
+The contract tests in `crates/hub-api/tests/api.rs` are what makes this
+enforceable rather than aspirational: they assert the field names the spec
+lists, so a rename fails here rather than in the field.

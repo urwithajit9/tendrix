@@ -11,11 +11,9 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use tendrix_cambium::{Cambium, SiteConfig as CambiumSite};
-use tendrix_cambium_svc::commands::SiteCommand;
 use tendrix_cambium_svc::quiet::{NotificationQueue, QuietHours};
-use tendrix_cambium_svc::service::{Service, HEARTBEAT_S, TICK_S};
+use tendrix_cambium_svc::service::{self, Service, HEARTBEAT_S, TICK_S};
 use tendrix_cambium_svc::store::Store;
-use tendrix_genome::v1;
 use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, shutdown, telemetry, watchdog, Topics};
@@ -111,18 +109,13 @@ async fn run() -> anyhow::Result<()> {
             }
             Some(msg) = inbox.recv() => {
                 let now = clock.now();
-                if msg.topic == topics.cambium_cmd() {
-                    match v1::CambiumCommand::decode_and_convert(&msg.payload) {
-                        Ok(cmd) => {
-                            if let Err(e) = service.apply(&bus, now, cmd).await {
-                                error!(error = ?e, "applying a command failed");
-                            }
-                            // Act on it now rather than at the next minute.
-                            if let Err(e) = service.tick(&bus, now).await {
-                                error!(error = ?e, "tick after a command failed");
-                            }
-                        }
-                        Err(e) => warn!(error = %e, "ignoring an undecodable command"),
+                if let Some(cmd) = service::command_from(&topics, &msg) {
+                    if let Err(e) = service.apply(&bus, now, cmd).await {
+                        error!(error = ?e, "applying a command failed");
+                    }
+                    // Act on it now rather than at the next minute.
+                    if let Err(e) = service.tick(&bus, now).await {
+                        error!(error = ?e, "tick after a command failed");
                     }
                 } else if service.absorb(now, &msg) {
                     // HUB-021: a new soil reading ticks immediately.
@@ -138,19 +131,5 @@ async fn run() -> anyhow::Result<()> {
                 return Ok(());
             }
         }
-    }
-}
-
-/// Decoding plus validation in one step, so the call site cannot forget the
-/// second half.
-trait DecodeCommand {
-    fn decode_and_convert(bytes: &[u8]) -> anyhow::Result<SiteCommand>;
-}
-
-impl DecodeCommand for v1::CambiumCommand {
-    fn decode_and_convert(bytes: &[u8]) -> anyhow::Result<SiteCommand> {
-        use prost::Message as _;
-        let wire = Self::decode(bytes).context("decoding CambiumCommand")?;
-        SiteCommand::try_from(wire).context("validating CambiumCommand")
     }
 }

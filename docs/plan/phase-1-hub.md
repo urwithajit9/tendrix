@@ -307,12 +307,22 @@ driven by simulated devices, with the safety core in charge.
 - **Done when:**
   - [x] 1 simulated year for 20 zones at 10-min readings: DB < 2 GB, hourly query < 100 ms — 5.3 MiB, 1.2 ms
 
-### P1-T12 — hub-api (local REST) ⬜
+### P1-T12 — hub-api (local REST) ✅
 - **Spec:** HUB-060…063 · **Depends on:** P1-T09, P1-T11 · **Size:** L · 🤖
 - **Do:** `axum` over HTTPS (self-signed cert generated at first boot), mDNS advertisement, bearer tokens (pairing token table), endpoints mirroring 07 §7.4 under `/local/v1`, OpenAPI via `utoipa`.
 - **Done when:**
-  - [ ] Contract tests shared with Canopy's API (same JSON shapes)
-  - [ ] Water-now via API opens the fake Stem's valve within 1 s in e2e
+  - [x] Contract tests shared with Canopy's API (same JSON shapes) — `crates/hub-api/src/dto.rs` is the shared module; 16 contract tests in `crates/hub-api/tests/api.rs`
+  - [x] Water-now via API opens the fake Stem's valve within 1 s in e2e — `crates/devsim/tests/hub.rs`
+- **Result:** `crates/hub-api`, 25 tests. The router and its state are in the
+  library and TLS, mDNS and MQTT in the binary, so the contract tests drive real
+  handlers with no sockets. Auth is a layer over a sub-router rather than a
+  check per handler (a route on the wrong router is caught by the test that
+  walks every path); tokens are stored as hashes, compared with `subtle`, and
+  revocable one at a time. The OpenAPI document and the axum routes come from
+  the same `#[utoipa::path]` registrations (`utoipa-axum`), so they cannot
+  disagree. Closed a gap left by P1-T09: `hub/cambium/cmd` was subscribed but
+  never decoded in the library — now `service::command_from`, used by both
+  Cambium's binary and the e2e test (finding 35).
 
 ### P1-T13 — Trowel CLI (hub-side basics) ⬜
 - **Spec:** HUB-070…073 · **Depends on:** P1-T08, P1-T12 · **Size:** M · 🤖

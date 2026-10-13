@@ -364,6 +364,31 @@ impl Service {
     }
 }
 
+/// Decodes a request on `hub/cambium/cmd` (HUB-023, spec 06 §6.2).
+///
+/// Separate from [`Service::absorb`] because the two have different
+/// consequences and the caller should see which it is handling: `absorb` folds
+/// an observation into Cambium's view, while a `SiteCommand` is somebody asking
+/// for something and is passed to [`Service::apply`], which may publish an
+/// `OpenValve` for Heartwood to judge.
+///
+/// Anything undecodable is dropped with a log line. An unknown mode or an
+/// out-of-range duration must not become a plausible command — that is the
+/// validation boundary `commands::SiteCommand` exists to be, and hub-api and
+/// Pollen both write this topic from outside the hub.
+#[must_use]
+pub fn command_from(topics: &Topics, msg: &Incoming) -> Option<SiteCommand> {
+    if msg.topic != topics.cambium_cmd() {
+        return None;
+    }
+    let wire = v1::CambiumCommand::decode(msg.payload.as_slice())
+        .inspect_err(|e| warn!(error = %e, "ignoring an undecodable site command"))
+        .ok()?;
+    SiteCommand::try_from(wire)
+        .inspect_err(|e| warn!(error = %e, "ignoring an unusable site command"))
+        .ok()
+}
+
 /// Encodes a notification for `hub/notify`.
 fn encode_notification(n: &Notification) -> Vec<u8> {
     wire_notification(n).encode_to_vec()

@@ -1,0 +1,61 @@
+[package]
+name = "tendrix-hub-api"
+description = "The hub's local REST API: the app and Home Assistant talk to this when on the same network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed", features = ["serde"] }
+tendrix-heartwood = { path = "../heartwood", features = ["serde"] }
+tendrix-genome = { path = "../genome" }
+tendrix-hub-common = { path = "../hub-common" }
+tendrix-rings = { path = "../rings" }
+tendrix-cambium = { path = "../cambium", features = ["serde"] }
+tendrix-cambium-svc = { path = "../cambium-svc" }
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "json",
+  "query",
+  "tokio",
+] }
+prost = "0.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tracing = "0.1"
+anyhow = "1.0"
+rand = "0.8"
+subtle = "2.6"
+sha2 = "0.10"
+base64 = "0.22"
+# HTTPS on :8443 (HUB-060, SEC-002). A current rustls — not the old one the
+# MQTT crates pin (DEVELOPMENT.md finding 20) — and tokio-rustls rather than
+# axum-server, because that pulls the unmaintained rustls-pemfile. The
+# certificate never exists as PEM: rcgen hands us DER and rustls takes DER.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+# HUB-060's mDNS half. Pure Rust, so cross-compiling the .deb for aarch64
+# (P1-T15) does not need avahi's headers on the build host.
+mdns-sd = "0.13"
+# CLD-030: the OpenAPI document is generated from the handlers, so it cannot
+# drift from them the way a hand-written one does.
+utoipa = { version = "6", features = ["axum_extras"] }
+# The router and the document are built from the same route registrations, so
+# a path cannot be in one and not the other.
+utoipa-axum = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true
