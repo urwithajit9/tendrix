@@ -50,20 +50,24 @@ jobs:
           name: terrarium-report
           path: terrarium-out/
 
-  load:
-    # HUB-032 in full: 200 clients, 50 msg/s, 10 minutes. Too slow for every
-    # push, so it runs nightly — `#[ignore]` here means "not on every push",
-    # never "not run".
+  nightly:
+    # The capacity requirements, which are too slow for every push: HUB-032
+    # (200 clients, 50 msg/s, 10 minutes) and HUB-044 (a simulated year).
+    # `#[ignore]` on those tests means "not on every push", never "not run" —
+    # this job is what makes that true. Each has a fast sibling that does run on
+    # every push.
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto mosquitto-clients
-      - name: HUB-032 load test
+      - name: HUB-032 — broker under load
         run: cargo test --release -p tendrix-vein --test enforcement -- --ignored --nocapture
+      - name: HUB-044 — a year of history
+        run: cargo test --release -p tendrix-rings --test capacity -- --ignored --nocapture
 
   deny:
     # Supply-chain gate (SEC-007, P1-T01): licences, advisories, banned crates

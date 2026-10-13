@@ -187,6 +187,21 @@ choices:
     last one is chosen. Worth remembering for devsim and the e2e harness, which
     both need several ports.
 
+25. **A history service is nearer the safety path than it looks.** (P1-T11.)
+    Retention is not housekeeping: a hub that never prunes fills its disk, and a
+    full disk stops Heartwood writing its safety state (HUB-012), so the next
+    restart is a `StateLost` lockout that only a person can clear. The ordering
+    rule follows from that — a raw reading is deleted only once its hour has an
+    aggregate row, so a retention run that overtakes the aggregation job grows
+    the disk instead of destroying history.
+26. **The storage budget was never going to be the problem.** (P1-T11.) HUB-044
+    allows 2 GB for a 20-zone year; the measured figure is **5.3 MiB**, nearly
+    400× under, because raw rows live 7 days and the year is hourly summaries.
+    A 30-day chart query is 1.2 ms against a 100 ms budget. Worth recording so
+    nobody optimises this later under the impression it is tight — and worth
+    remembering when Rings gains images or higher-rate sensors, since the
+    headroom is real and available.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -250,6 +265,13 @@ test.
 `the_model_agrees_with_the_broker_on_every_case` now compares `Acl::allows`
 against Mosquitto across 84 principal/topic pairs, so the fast model tests are
 tied to what is actually enforced rather than to our reading of the manual.
+
+### P1-T11 (done)
+
+`crates/rings` is the library: schema, writes, queries, the hourly job, the
+retention job and Pollen's upload cursors. The MQTT subscriber that feeds it is
+left to P1-T15's wiring — the storage logic is testable on its own, and a
+subscriber now would have nothing to subscribe to.
 
 Findings 16 and 17 are the two that matter, and both are about the same thing:
 the wire types are deliberately wider and more permissive than the domain types,

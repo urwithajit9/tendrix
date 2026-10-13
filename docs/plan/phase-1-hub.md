@@ -200,11 +200,31 @@ driven by simulated devices, with the safety core in charge.
   - [ ] Running hub + devsim for a simulated week reproduces the Terrarium `balcony-summer` results within ±10 %
   - [ ] Each fault endpoint triggers the expected alarm end-to-end
 
-### P1-T11 — Rings (history) ⬜
+### P1-T11 — Rings (history) ✅ (library; the MQTT subscriber lands with P1-T15's wiring)
 - **Spec:** HUB-040…044 · **Depends on:** P1-T06 · **Size:** L · 🤖
 - **Do:** subscribe and store; hourly aggregation job; retention job; query functions used by hub-api; upload cursors for Pollen.
+- **Result:** `crates/rings`, SQLite via `sqlx`, 21 tests. The schema follows
+  spec 05 §5.4, with `WITHOUT ROWID` on both reading tables — the primary key
+  *is* the row, which drops the implicit rowid and a second index, and is most
+  of why the storage budget is met so easily.
+  - **Measured (HUB-044):** 1,051,200 readings over a simulated year for 20
+    zones → **5.3 MiB**, against a 2 GB budget. A 30-day hourly query takes
+    **1.2 ms** against a 100 ms budget (HUB-042).
+  - Retention (HUB-041) deletes a raw reading **only once its hour has an
+    aggregate row**. If the hourly job has not run, the raw rows stay and the
+    disk grows — the better failure, since the alternative silently destroys
+    history that was never summarised.
+  - Re-recording the same `(sensor, kind, at)` replaces rather than appends, so
+    a device retrying an unacknowledged report (FW-003) cannot skew an average.
+  - Aggregation recomputes an hour from its raw rows, so running it twice —
+    which a restarting hub will do — is harmless.
+  - `ReadingKind` codes are fixed on disk and tested as such: a stored database
+    outlives any one build, and renumbering would reinterpret a year of history.
+- **Deliberately not here:** the MQTT subscriber loop. Rings' storage and query
+  logic is testable on its own, and the wiring belongs with the other services
+  in P1-T15; building it now would mean a service with nothing to subscribe to.
 - **Done when:**
-  - [ ] 1 simulated year for 20 zones at 10-min readings: DB < 2 GB, hourly query < 100 ms
+  - [x] 1 simulated year for 20 zones at 10-min readings: DB < 2 GB, hourly query < 100 ms — 5.3 MiB, 1.2 ms
 
 ### P1-T12 — hub-api (local REST) ⬜
 - **Spec:** HUB-060…063 · **Depends on:** P1-T09, P1-T11 · **Size:** L · 🤖

@@ -6,6 +6,7 @@ members = [
     "crates/cambium",
     "crates/genome",
     "crates/hub-common",
+    "crates/rings",
     "crates/vein",
     "crates/terrarium",
 ]

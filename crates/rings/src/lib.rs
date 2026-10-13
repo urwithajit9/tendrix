@@ -1,0 +1,562 @@
+//! # Rings — the hub's local history
+//!
+//! Every telemetry reading, every Heartwood action and every notification, kept
+//! on the hub in SQLite (HUB-040). The app's charts, the Garden Report and
+//! Pollen's offline replay all read from here.
+//!
+//! Rings is the only part of the hub allowed to *forget*, which is what makes
+//! its rules worth stating carefully:
+//!
+//! * **Raw readings last 7 days, hourly summaries 400 days** (HUB-041). The
+//!   summary is written before the raw rows go, and a raw reading that was never
+//!   summarised is never deleted — otherwise a retention run that happened to
+//!   overtake the aggregation job would destroy history outright.
+//! * **Retention is not optional.** A hub that never prunes fills its disk, and
+//!   a full disk stops Heartwood persisting its safety state (HUB-012), which
+//!   turns the next restart into a `StateLost` lockout. The history service is
+//!   nearer the safety path than it first appears.
+//!
+//! Rings never decides anything. It stores what it is told and answers
+//! questions, so it holds no safety responsibility of its own.
+
+use std::path::Path;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Row as _, SqlitePool};
+use tendrix_seed::time::{Secs, Ts, DAY, HOUR};
+use tendrix_seed::SensorId;
+
+/// HUB-041: raw readings are kept this long, then summarised away.
+pub const RAW_RETENTION_S: Secs = 7 * DAY;
+/// HUB-041: hourly aggregates and events are kept this long.
+pub const SUMMARY_RETENTION_S: Secs = 400 * DAY;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RingsError {
+    #[error("rings database: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("{path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// What a reading measures.
+///
+/// The numbers are the on-disk encoding and are **never reused**: a stored
+/// database outlives any one build, and renumbering would silently reinterpret
+/// a year of history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(i64)]
+pub enum ReadingKind {
+    Moisture = 1,
+    SoilTemp = 2,
+    AirTemp = 3,
+    Humidity = 4,
+    Lux = 5,
+    Co2 = 6,
+    Flow = 7,
+    TankLevel = 8,
+    Battery = 9,
+    Rssi = 10,
+    Leak = 11,
+}
+
+impl ReadingKind {
+    #[must_use]
+    pub const fn code(self) -> i64 {
+        self as i64
+    }
+
+    /// `None` for a code this build does not know — a database written by a
+    /// newer version. Unknown rows are skipped rather than guessed at.
+    #[must_use]
+    pub const fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            1 => Self::Moisture,
+            2 => Self::SoilTemp,
+            3 => Self::AirTemp,
+            4 => Self::Humidity,
+            5 => Self::Lux,
+            6 => Self::Co2,
+            7 => Self::Flow,
+            8 => Self::TankLevel,
+            9 => Self::Battery,
+            10 => Self::Rssi,
+            11 => Self::Leak,
+            _ => return None,
+        })
+    }
+}
+
+/// One measurement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub sensor: SensorId,
+    pub kind: ReadingKind,
+    pub at: Ts,
+    pub value: f32,
+}
+
+/// A point in a query result. At hourly resolution `value` is the mean and
+/// `min`/`max` bound it; at raw resolution the bounds are absent and `count` is 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub at: Ts,
+    pub value: f32,
+    pub min: Option<f32>,
+    pub max: Option<f32>,
+    pub count: u32,
+}
+
+/// Which series to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// Every reading, for the last [`RAW_RETENTION_S`].
+    Raw,
+    /// Hourly min/mean/max.
+    Hourly,
+}
+
+/// Something that happened: a Heartwood action, an alarm, a notification.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    /// Assigned on insert; the upload cursor is a position in this sequence.
+    pub id: i64,
+    pub at: Ts,
+    pub source: String,
+    pub kind: String,
+    /// The encoded Genome message.
+    pub body: Vec<u8>,
+}
+
+impl Event {
+    /// A new event, not yet stored, so its id is not yet known.
+    #[must_use]
+    pub fn new(at: Ts, source: &str, kind: &str, body: Vec<u8>) -> Self {
+        Self {
+            id: 0,
+            at,
+            source: source.to_owned(),
+            kind: kind.to_owned(),
+            body,
+        }
+    }
+}
+
+/// What one retention run removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RetentionReport {
+    pub raw_deleted: u64,
+    pub hourly_deleted: u64,
+    pub events_deleted: u64,
+}
+
+/// The history database.
+#[derive(Debug, Clone)]
+pub struct Rings {
+    pool: SqlitePool,
+}
+
+impl Rings {
+    /// Opens (or creates) the database at `path` and applies the schema.
+    ///
+    /// # Errors
+    /// If the directory cannot be created or the schema cannot be applied.
+    pub async fn open(path: &Path) -> Result<Self, RingsError> {
+        if let Some(dir) = path.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir).map_err(|source| RingsError::Io {
+                    path: dir.display().to_string(),
+                    source,
+                })?;
+            }
+        }
+        let opts = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            // WAL so a long read (a chart query) does not block the writer
+            // taking telemetry (spec 05 §5.4).
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .synchronous(sqlx::sqlite::SqliteSynchronous::Normal);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(opts)
+            .await?;
+        let me = Self { pool };
+        me.migrate().await?;
+        Ok(me)
+    }
+
+    async fn migrate(&self) -> Result<(), RingsError> {
+        // `WITHOUT ROWID` on the two reading tables: the primary key *is* the
+        // row, so this saves both the implicit rowid and a second index, which
+        // is most of why HUB-044's 2 GB budget is reachable.
+        for statement in [
+            "CREATE TABLE IF NOT EXISTS reading (
+                 sensor INTEGER NOT NULL,
+                 kind   INTEGER NOT NULL,
+                 ts     INTEGER NOT NULL,
+                 value  REAL    NOT NULL,
+                 PRIMARY KEY (sensor, kind, ts)
+             ) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS reading_hourly (
+                 sensor INTEGER NOT NULL,
+                 kind   INTEGER NOT NULL,
+                 hour   INTEGER NOT NULL,
+                 vmin   REAL    NOT NULL,
+                 vavg   REAL    NOT NULL,
+                 vmax   REAL    NOT NULL,
+                 n      INTEGER NOT NULL,
+                 PRIMARY KEY (sensor, kind, hour)
+             ) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS event (
+                 id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                 ts     INTEGER NOT NULL,
+                 source TEXT    NOT NULL,
+                 kind   TEXT    NOT NULL,
+                 body   BLOB    NOT NULL
+             )",
+            "CREATE INDEX IF NOT EXISTS event_ts ON event (ts)",
+            "CREATE TABLE IF NOT EXISTS upload_cursor (
+                 stream  TEXT PRIMARY KEY,
+                 last_id INTEGER NOT NULL
+             ) WITHOUT ROWID",
+        ] {
+            sqlx::query(statement).execute(&self.pool).await?;
+        }
+        Ok(())
+    }
+
+    // --- writing ----------------------------------------------------------
+
+    /// Stores a reading. Storing the same `(sensor, kind, at)` again replaces
+    /// it rather than adding a row: a device retrying an unacknowledged report
+    /// (FW-003) must not skew the hourly average.
+    ///
+    /// # Errors
+    /// If the write fails.
+    pub async fn record_reading(&self, r: Reading) -> Result<(), RingsError> {
+        sqlx::query(
+            "INSERT INTO reading (sensor, kind, ts, value) VALUES (?, ?, ?, ?)
+             ON CONFLICT (sensor, kind, ts) DO UPDATE SET value = excluded.value",
+        )
+        .bind(i64::from(r.sensor.0))
+        .bind(r.kind.code())
+        .bind(i64::try_from(r.at.0).unwrap_or(i64::MAX))
+        .bind(f64::from(r.value))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Stores an event and returns its id.
+    ///
+    /// # Errors
+    /// If the write fails.
+    pub async fn record_event(&self, e: &Event) -> Result<i64, RingsError> {
+        let row = sqlx::query(
+            "INSERT INTO event (ts, source, kind, body) VALUES (?, ?, ?, ?) RETURNING id",
+        )
+        .bind(i64::try_from(e.at.0).unwrap_or(i64::MAX))
+        .bind(&e.source)
+        .bind(&e.kind)
+        .bind(&e.body)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.try_get::<i64, _>("id")?)
+    }
+
+    // --- reading ----------------------------------------------------------
+
+    /// Readings for one series in `[from, to)`, oldest first.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn readings(
+        &self,
+        sensor: SensorId,
+        kind: ReadingKind,
+        from: Ts,
+        to: Ts,
+        resolution: Resolution,
+    ) -> Result<Vec<Point>, RingsError> {
+        let (from, to) = (as_i64(from), as_i64(to));
+        let rows = match resolution {
+            Resolution::Raw => sqlx::query(
+                "SELECT ts, value FROM reading
+                     WHERE sensor = ? AND kind = ? AND ts >= ? AND ts < ?
+                     ORDER BY ts",
+            )
+            .bind(i64::from(sensor.0))
+            .bind(kind.code())
+            .bind(from)
+            .bind(to)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|r| {
+                Ok(Point {
+                    at: Ts(r.try_get::<i64, _>("ts")? as u64),
+                    value: r.try_get::<f64, _>("value")? as f32,
+                    min: None,
+                    max: None,
+                    count: 1,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
+            Resolution::Hourly => sqlx::query(
+                "SELECT hour, vmin, vavg, vmax, n FROM reading_hourly
+                 WHERE sensor = ? AND kind = ? AND hour >= ? AND hour < ?
+                 ORDER BY hour",
+            )
+            .bind(i64::from(sensor.0))
+            .bind(kind.code())
+            .bind(from)
+            .bind(to)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|r| {
+                Ok(Point {
+                    at: Ts(r.try_get::<i64, _>("hour")? as u64),
+                    value: r.try_get::<f64, _>("vavg")? as f32,
+                    min: Some(r.try_get::<f64, _>("vmin")? as f32),
+                    max: Some(r.try_get::<f64, _>("vmax")? as f32),
+                    count: r.try_get::<i64, _>("n")? as u32,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?,
+        };
+        Ok(rows)
+    }
+
+    /// Events in `[from, to)`, oldest first, optionally filtered by kind.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn events(
+        &self,
+        from: Ts,
+        to: Ts,
+        kind: Option<&str>,
+    ) -> Result<Vec<Event>, RingsError> {
+        let sql = if kind.is_some() {
+            "SELECT id, ts, source, kind, body FROM event
+             WHERE ts >= ? AND ts < ? AND kind = ? ORDER BY ts, id"
+        } else {
+            "SELECT id, ts, source, kind, body FROM event
+             WHERE ts >= ? AND ts < ? ORDER BY ts, id"
+        };
+        let mut q = sqlx::query(sql).bind(as_i64(from)).bind(as_i64(to));
+        if let Some(k) = kind {
+            q = q.bind(k);
+        }
+        rows_to_events(q.fetch_all(&self.pool).await?)
+    }
+
+    // --- aggregation and retention ----------------------------------------
+
+    /// Summarises every finished hour that has not been summarised yet, and
+    /// returns how many hourly rows were written.
+    ///
+    /// The hour containing `now` is skipped: it is still filling, and an average
+    /// over a partial hour would be stored and never revisited.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn aggregate_hourly(&self, now: Ts) -> Result<u64, RingsError> {
+        let boundary = as_i64(now) - (as_i64(now) % as_i64(Ts(HOUR)));
+        // Recomputing an hour from its raw rows makes the job idempotent: a
+        // second run over the same hour overwrites with the same numbers rather
+        // than adding to them.
+        let result = sqlx::query(
+            "INSERT INTO reading_hourly (sensor, kind, hour, vmin, vavg, vmax, n)
+             SELECT sensor, kind, (ts / ?) * ?, MIN(value), AVG(value), MAX(value), COUNT(*)
+             FROM reading
+             WHERE ts < ?
+             GROUP BY sensor, kind, ts / ?
+             ON CONFLICT (sensor, kind, hour) DO UPDATE SET
+                 vmin = excluded.vmin, vavg = excluded.vavg,
+                 vmax = excluded.vmax, n = excluded.n",
+        )
+        .bind(as_i64(Ts(HOUR)))
+        .bind(as_i64(Ts(HOUR)))
+        .bind(boundary)
+        .bind(as_i64(Ts(HOUR)))
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Applies HUB-041's retention.
+    ///
+    /// A raw reading is deleted only once its hour has an aggregate row. If the
+    /// aggregation job has not run — because the hub was off, or it failed — the
+    /// raw rows stay and the disk grows, which is the better failure: the
+    /// alternative deletes history that was never summarised.
+    ///
+    /// # Errors
+    /// If a delete fails.
+    pub async fn apply_retention(&self, now: Ts) -> Result<RetentionReport, RingsError> {
+        let raw_before = as_i64(now).saturating_sub(as_i64(Ts(RAW_RETENTION_S)));
+        let summary_before = as_i64(now).saturating_sub(as_i64(Ts(SUMMARY_RETENTION_S)));
+
+        let raw = sqlx::query(
+            "DELETE FROM reading
+             WHERE ts < ?
+               AND EXISTS (
+                 SELECT 1 FROM reading_hourly h
+                 WHERE h.sensor = reading.sensor AND h.kind = reading.kind
+                   AND h.hour = (reading.ts / ?) * ?
+               )",
+        )
+        .bind(raw_before)
+        .bind(as_i64(Ts(HOUR)))
+        .bind(as_i64(Ts(HOUR)))
+        .execute(&self.pool)
+        .await?;
+
+        let hourly = sqlx::query("DELETE FROM reading_hourly WHERE hour < ?")
+            .bind(summary_before)
+            .execute(&self.pool)
+            .await?;
+        let events = sqlx::query("DELETE FROM event WHERE ts < ?")
+            .bind(summary_before)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(RetentionReport {
+            raw_deleted: raw.rows_affected(),
+            hourly_deleted: hourly.rows_affected(),
+            events_deleted: events.rows_affected(),
+        })
+    }
+
+    // --- upload cursors (HUB-043) -----------------------------------------
+
+    /// The last event id this stream has uploaded. Zero before anything has.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn upload_cursor(&self, stream: &str) -> Result<i64, RingsError> {
+        let row = sqlx::query("SELECT last_id FROM upload_cursor WHERE stream = ?")
+            .bind(stream)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(match row {
+            Some(r) => r.try_get::<i64, _>("last_id")?,
+            None => 0,
+        })
+    }
+
+    /// Advances a stream's cursor.
+    ///
+    /// # Errors
+    /// If the write fails.
+    pub async fn set_upload_cursor(&self, stream: &str, last_id: i64) -> Result<(), RingsError> {
+        sqlx::query(
+            "INSERT INTO upload_cursor (stream, last_id) VALUES (?, ?)
+             ON CONFLICT (stream) DO UPDATE SET last_id = excluded.last_id",
+        )
+        .bind(stream)
+        .bind(last_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The next events this stream has not uploaded, oldest first, at most
+    /// `limit` (HUB-052 replays oldest first and rate-limited).
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn pending_events(&self, stream: &str, limit: u32) -> Result<Vec<Event>, RingsError> {
+        let cursor = self.upload_cursor(stream).await?;
+        let rows = sqlx::query(
+            "SELECT id, ts, source, kind, body FROM event
+             WHERE id > ? ORDER BY id LIMIT ?",
+        )
+        .bind(cursor)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        rows_to_events(rows)
+    }
+
+    /// The database file's size on disk, for HUB-044.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn size_bytes(&self) -> Result<u64, RingsError> {
+        let row = sqlx::query(
+            "SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.try_get::<i64, _>("bytes")? as u64)
+    }
+
+    /// The connection pool, for callers that need their own statements.
+    #[must_use]
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+}
+
+fn as_i64(t: Ts) -> i64 {
+    i64::try_from(t.0).unwrap_or(i64::MAX)
+}
+
+fn rows_to_events(rows: Vec<sqlx::sqlite::SqliteRow>) -> Result<Vec<Event>, RingsError> {
+    rows.into_iter()
+        .map(|r| {
+            Ok(Event {
+                id: r.try_get::<i64, _>("id")?,
+                at: Ts(r.try_get::<i64, _>("ts")? as u64),
+                source: r.try_get::<String, _>("source")?,
+                kind: r.try_get::<String, _>("kind")?,
+                body: r.try_get::<Vec<u8>, _>("body")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(RingsError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On-disk codes are a compatibility surface: a stored database outlives
+    /// any one build, so renumbering would reinterpret a year of history.
+    #[test]
+    fn reading_kind_codes_are_stable_and_round_trip() {
+        for (kind, code) in [
+            (ReadingKind::Moisture, 1),
+            (ReadingKind::SoilTemp, 2),
+            (ReadingKind::AirTemp, 3),
+            (ReadingKind::Humidity, 4),
+            (ReadingKind::Lux, 5),
+            (ReadingKind::Co2, 6),
+            (ReadingKind::Flow, 7),
+            (ReadingKind::TankLevel, 8),
+            (ReadingKind::Battery, 9),
+            (ReadingKind::Rssi, 10),
+            (ReadingKind::Leak, 11),
+        ] {
+            assert_eq!(kind.code(), code, "{kind:?} changed its on-disk code");
+            assert_eq!(ReadingKind::from_code(code), Some(kind));
+        }
+    }
+
+    /// A database written by a newer build may hold codes this one has never
+    /// seen. Skipping them is right; guessing is not.
+    #[test]
+    fn an_unknown_code_is_not_guessed() {
+        assert_eq!(ReadingKind::from_code(0), None);
+        assert_eq!(ReadingKind::from_code(99), None);
+        assert_eq!(ReadingKind::from_code(-1), None);
+    }
+}
