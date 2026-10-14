@@ -377,8 +377,30 @@ driven by simulated devices, with the safety core in charge.
   dead long enough for a Stem lease to matter — a Devsim mutated to ignore
   leases outright still passed it.
 
-### P1-T16 — Run on a Raspberry Pi 5 and measure 👤 ⬜
-- **Spec:** NFR-001, NFR-002 · **Depends on:** P1-T15 · **Size:** S · 👤 needs a Pi 5
-- **Do:** install the `.deb`s, run devsim on a laptop pointing at the Pi, measure RAM/CPU over 24 h and cold boot time.
+### P1-T16a — Prove the package installs and runs on a Pi 👤 ⬜
+- **Spec:** 02 §2.5, SEC-006, HUB-060, HUB-072 · **Depends on:** P1-T15 · **Size:** S · 👤 needs any arm64 Pi
+- **Do:** run `sudo scripts/hub-smoke-test.sh --deb <package>` on a Raspberry Pi
+  running 64-bit Raspberry Pi OS, and attach the report it writes.
+- **Why it is separate from T16b:** this asks "does the package produce a
+  working hub?", which is architecture-portable — every fault that made the
+  first package unstartable (finding 43) was of that kind, and none was
+  Pi-5-specific. So it can be done on **a Pi 4 that is already to hand**,
+  today, rather than waiting on hardware. It is also the first time the
+  aarch64 cross-build is run anywhere but CI.
+- **Deliberately not here:** any measurement. NFR-001's budget is specified on
+  a CM5 with 4 GB (HW-040) and NFR-002's boot time is dominated by eMMC/NVMe,
+  so numbers from another board would be filed against hardware that will
+  never ship. The script prints a few for sanity and marks them as such.
+- **Done when:**
+  - [ ] The script passes with no failures on a Pi, and its report is in `docs/`
+
+### P1-T16b — Measure on the target hardware 👤 ⬜
+- **Spec:** NFR-001, NFR-002 · **Depends on:** P1-T16a · **Size:** S · 👤 needs a Pi 5 (HW-040's pilot) or a CM5
+- **Do:** install the `.deb`, run devsim on a laptop pointing at the Pi, measure RAM/CPU over 24 h and cold boot to "irrigation safe".
+- **Note the platform.** HW-040 makes a Grove Hub a CM5 (4 GB, eMMC) on a
+  Tendrix carrier, with a Pi 5 + NVMe as the pilot. A Pi 4 is a different
+  SoC (BCM2711/A72, no RP1), has no RTC (HW-042) and boots from SD, so its
+  numbers answer a different question — see `docs/PROTOTYPE_HARDWARE.md`.
 - **Done when:**
   - [ ] Numbers recorded in `docs/DEVELOPMENT.md`; within NFR limits or an issue opened
+  - [ ] The board, storage and OS they were measured on are recorded beside them

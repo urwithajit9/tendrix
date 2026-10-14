@@ -24,8 +24,10 @@ pure safety-critical core. Start with:
 * crates.io is reachable again, so DEC-007 no longer blocks anything. `serde`
   (optional feature), `proptest` (dev-dependency), `cargo-deny` and Genome
   codegen (`crates/genome`, prost) are in.
-* **Next:** P1-T16 — install the `.deb` on a Raspberry Pi 5 and measure
-  (👤, needs hardware). Phase 1 is otherwise complete.
+* **Next:** P1-T16a — prove the package installs and runs on *any* arm64 Pi
+  (👤, `scripts/hub-smoke-test.sh`; a Pi 4 will do, and it is the first run of
+  the aarch64 build outside CI). Then P1-T16b, the NFR measurements, which
+  need the Pi 5 or CM5 of HW-040. Phase 1 is otherwise complete.
   Still owed: HUB-010 (SIGHUP reload, deferred out of P1-T08) and a
   `core-vX.Y.Z` retag — `core-v0.1.0` no longer describes the shared crates
   after P1-T01 changed `PlantProfile`, which blocks Phase 2 firmware work.

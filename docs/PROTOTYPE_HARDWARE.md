@@ -36,7 +36,7 @@ is needed to start the earlier one.
 |---|---|---|---|---|
 | **A** — bench bring-up | now | P2-T01…T08, P2-T10 | ₩406,000 (~$299) | ₩209,000 (~$154) |
 | **B** — valve/pump bench | with A, or 1–2 weeks later | P2-T09, P2-T11, P2-T12 | ₩500,000 (~$368) | ₩244,000 (~$179) |
-| **C** — hub | now if P1-T16 is imminent | P1-T16, P2-T10, P1 hub work | ₩449,000 (~$330) | ₩243,000 (~$179) |
+| **C** — hub | now if P1-T16b is imminent | P1-T16b, P2-T10, P1 hub work | ₩449,000 (~$330) | ₩243,000 (~$179) |
 | **D** — measurement and lab gear | before P2-T02 | P2-T02, P2-T06, P2-T12 | ₩470,000 (~$346) | ₩238,000 (~$175) |
 | **E** — Nursery HIL rig | **deferred** to P5-T01 | P5-T01, P5-T02 | ₩250,000–400,000 est | — |
 
@@ -441,7 +441,7 @@ saving — see §5.
 
 ## 4. Stage C — Grove Hub (Raspberry Pi)
 
-Needed for P1-T16 (run on a Pi 5 and measure) and all hub-side work; HW-040,
+Needed for P1-T16b (measure on the target) and all hub-side work; HW-040,
 HW-041, HW-042, HW-044, HW-045.
 
 | # | Item | Qty | Unit (₩, inc VAT) | Line |
@@ -459,12 +459,12 @@ HW-041, HW-042, HW-044, HW-045.
 | | **Subtotal (comfortable, incl. C10)** | | | **₩449,000 (~$330)** |
 
 Minimum path: Pi 5 8 GB at street price + microSD only + PSU + cooler →
-**₩243,000**. Adequate for P1-T16's RAM/CPU/boot-time numbers, but the SQLite
+**₩243,000**. Adequate for P1-T16b's RAM/CPU/boot-time numbers, but the SQLite
 write load from Rings on a microSD will not represent the product.
 
 ### C1 — Raspberry Pi 5
 
-* **Serves:** HW-040 ("pilot: Raspberry Pi 5 + NVMe"), HW-044, HW-045; P1-T16.
+* **Serves:** HW-040 ("pilot: Raspberry Pi 5 + NVMe"), HW-044, HW-045; P1-T16b.
 * **Quantity 1.**
 * **Prices found on 2026-09-27** — this part varies wildly by channel, so shop it:
 
@@ -482,7 +482,7 @@ write load from Rings on a microSD will not represent the product.
   |---|---|
   | 4 GB instead of 8 GB | only if you find it well under ₩150,000. At ICbanQ's ₩198,000 vs ₩293,000 the 8 GB is the better buy per GB, and the hub runs Vein, Cambium, Heartwood, Rings, Pollen and Graft concurrently — NFR headroom matters. |
   | **CM5 development kit**, ₩358,000 (Eleparts **[search]**) | you are starting the P2-T13 Grove Hub carrier design *now*. HW-040 makes CM5 the production target and the Pi 5 the pilot platform, so the CM5 is not needed until there is a carrier schematic. Defer. |
-  | Pi 4 you already own | for early hub software work only. Do not use it for P1-T16's measurements — the numbers would be recorded against the wrong platform. |
+  | Pi 4 you already own | **use it now for P1-T16a**: `scripts/hub-smoke-test.sh` proves the arm64 package installs, the users and units are right, the services authenticate and pairing works — all architecture-portable, and the first run of that build outside CI. It needs 64-bit Raspberry Pi OS (`dpkg --print-architecture` must say `arm64`). Do **not** use it for P1-T16b's measurements: different SoC (BCM2711/A72, no RP1), no RTC (HW-042), and SD rather than eMMC/NVMe, so the numbers would be filed against hardware that will never ship. |
 
 * **Watch out for** the Pi 5 needs a 5 V/5 A PD supply to enable full USB
   current; a generic 5 V/3 A phone charger will boot it but throttle USB and
@@ -491,12 +491,12 @@ write load from Rings on a microSD will not represent the product.
 
 ### C2–C4 — Storage
 
-* **Serves:** HW-040; P1-T16, and the Rings history store.
+* **Serves:** HW-040; P1-T16b, and the Rings history store.
 * **Primary:** NVMe HAT + 256 GB NVMe. **Choose this** because Rings writes
   continuously and microSD wear-out is the classic way a Pi-based appliance dies
   in the field; HW-040 names NVMe for the pilot.
 * **Alternative:** A2 microSD only — choose this if C1 already blew the budget
-  and you accept that P1-T16's I/O numbers will be pessimistic and its endurance
+  and you accept that P1-T16b's I/O numbers will be pessimistic and its endurance
   story untested. Buy the microSD regardless, as a recovery boot medium.
 * **Watch out for** HAT/SSD compatibility: some NVMe drives (particularly QLC
   and certain Phison controllers) are known not to train on the Pi 5's single
