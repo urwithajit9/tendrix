@@ -397,3 +397,50 @@ fn no_two_services_are_given_the_same_token() {
         );
     }
 }
+
+/// Installing the package pulls in Debian's `mosquitto`, whose own
+/// `mosquitto.service` is `WantedBy=multi-user.target` and binds 1883 — the
+/// port Vein's broker needs (HUB-030). Both cannot have it, so without this
+/// a freshly installed hub has two brokers fighting and `tendrix-vein`
+/// restart-looping, on a machine where the obvious symptom is "the hub does
+/// not work" and the cause is a service nobody installed on purpose.
+///
+/// `Conflicts=` is what makes systemd stop the other one rather than let
+/// them race; postinst disables it so it does not start at boot at all.
+#[test]
+fn vein_takes_the_broker_port_from_the_packaged_mosquitto() {
+    let s = parse("tendrix-vein");
+    let conflicts = s.get("Conflicts").map(|v| v.join(" ")).unwrap_or_default();
+    assert!(
+        conflicts.contains("mosquitto.service"),
+        "tendrix-vein.service does not conflict with the stock mosquitto, so \
+         both will try to bind 1883: Conflicts={conflicts:?}"
+    );
+    let after = s.get("After").map(|v| v.join(" ")).unwrap_or_default();
+    assert!(
+        after.contains("mosquitto.service"),
+        "tendrix-vein must be ordered after mosquitto.service for Conflicts \
+         to stop it deterministically: After={after:?}"
+    );
+}
+
+/// And the package has to disable it, or it comes back at the next boot and
+/// the hub fails to start exactly once per reboot — the worst kind of
+/// intermittent.
+#[test]
+fn the_package_disables_the_stock_broker_and_restores_it_on_purge() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let postinst =
+        std::fs::read_to_string(root.join("packaging/maintainer/postinst")).expect("postinst");
+    assert!(
+        postinst.contains("disable") && postinst.contains("mosquitto.service"),
+        "postinst does not disable the stock mosquitto, so it returns at boot"
+    );
+    // Leaving a machine with mosquitto disabled after the package is gone
+    // would be taking something that was not ours to keep.
+    let postrm = std::fs::read_to_string(root.join("packaging/maintainer/postrm")).expect("postrm");
+    assert!(
+        postrm.contains("mosquitto.service"),
+        "postrm does not restore the stock mosquitto on purge"
+    );
+}

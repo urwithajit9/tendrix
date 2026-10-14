@@ -54,6 +54,21 @@ case "$1" in
     chown root:"$GROUP" /etc/mosquitto
     chmod 2770 /etc/mosquitto
 
+    # Debian's mosquitto package enables its own broker on 1883, which is the
+    # port Vein needs (HUB-030). Two brokers cannot share it, so the stock
+    # service is stopped and disabled — a Grove Hub is a dedicated appliance
+    # (HW-040), and `tendrix-vein` supervises its own mosquitto with the
+    # generated configuration and ACLs (DEC-023). postrm gives it back.
+    if systemctl list-unit-files mosquitto.service >/dev/null 2>&1; then
+        if systemctl is-enabled --quiet mosquitto.service 2>/dev/null; then
+            echo "tendrix: disabling the stock mosquitto.service; tendrix-vein" >&2
+            echo "         supervises its own broker on the same port." >&2
+            deb-systemd-helper disable mosquitto.service >/dev/null 2>&1 || true
+            systemctl disable mosquitto.service >/dev/null 2>&1 || true
+        fi
+        systemctl stop mosquitto.service >/dev/null 2>&1 || true
+    fi
+
     if [ ! -f /etc/tendrix/site.toml ]; then
         echo "tendrix: no /etc/tendrix/site.toml yet — copy site.toml.example and edit it," >&2
         echo "         then: systemctl start tendrix-vein && trowel pair" >&2

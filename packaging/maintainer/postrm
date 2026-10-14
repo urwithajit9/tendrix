@@ -10,6 +10,13 @@ set -e
 
 case "$1" in
   purge)
+    # postinst disabled the stock mosquitto to take port 1883. Removing this
+    # package should not leave a machine without the broker it had before.
+    if systemctl list-unit-files mosquitto.service >/dev/null 2>&1; then
+        echo "tendrix: re-enabling mosquitto.service, which was disabled on install." >&2
+        systemctl enable mosquitto.service >/dev/null 2>&1 || true
+    fi
+
     echo "tendrix: /var/lib/tendrix and the tendrix-* users were left in place." >&2
     echo "         Remove them by hand if you really want the history gone." >&2
     ;;

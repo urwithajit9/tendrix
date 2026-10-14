@@ -449,6 +449,25 @@ choices:
     `lease_closed_an_output`. A test whose subject never happened should say so
     instead of reporting success.
 
+45. **Depending on a package means inheriting its service.** (P1-T16a, found
+    while preparing to rehearse the smoke test — before running it.) The
+    `.deb` depends on `mosquitto` (DEC-023: Vein supervises a real one), and
+    Debian's mosquitto package enables **its own** `mosquitto.service`, which
+    is `WantedBy=multi-user.target` and binds 1883 — the port Vein's broker
+    needs (HUB-030). Two brokers cannot share it, so a freshly installed hub
+    would have had the stock one holding the port and `tendrix-vein`
+    restart-looping against it, on a machine where the only symptom is "the
+    hub does not work" and the cause is a service nobody installed on
+    purpose.
+    `tendrix-vein.service` now declares `Conflicts=mosquitto.service` and is
+    ordered after it, postinst disables it, and postrm re-enables it on purge
+    — taking the port is right for a dedicated appliance (HW-040), keeping it
+    after the package is gone is not.
+    **This is the fifth fault of the same family as finding 43**, and it was
+    found the same way: by looking at what a real machine would do, rather
+    than at what the tests arrange. Every test in the workspace starts its own
+    broker on a free port, so not one of them could have seen it.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

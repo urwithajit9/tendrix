@@ -7,7 +7,14 @@
 [Unit]
 Description=Tendrix Vein — the local MQTT broker
 Documentation=https://github.com/urwithajit9/tendrix
-After=network.target
+After=network.target mosquitto.service
+# Installing this package pulls in Debian's mosquitto, whose own service is
+# WantedBy=multi-user.target and binds 1883 — the port Vein's broker needs
+# (HUB-030). Both cannot have it. `Conflicts` makes systemd stop that one
+# when this starts, and postinst disables it so it does not return at boot.
+# A Grove Hub is a dedicated appliance (HW-040), so taking the port is the
+# right call; postrm gives it back on purge.
+Conflicts=mosquitto.service
 
 [Service]
 Type=notify
