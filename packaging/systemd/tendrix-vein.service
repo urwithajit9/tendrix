@@ -24,7 +24,7 @@ RestartSec=1
 WatchdogSec=10
 User=tendrix-vein
 Group=tendrix
-ReadWritePaths=/etc/mosquitto /var/lib/mosquitto
+ReadWritePaths=/etc/mosquitto /var/lib/mosquitto /var/lib/tendrix/vein
 # SEC-006: least privilege. Each line closes a door that, left open, turns a
 # bug in this one service into a compromised hub.
 NoNewPrivileges=yes

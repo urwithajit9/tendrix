@@ -377,7 +377,7 @@ driven by simulated devices, with the safety core in charge.
   dead long enough for a Stem lease to matter — a Devsim mutated to ignore
   leases outright still passed it.
 
-### P1-T16a — Prove the package installs and runs on a Pi 👤 ⬜
+### P1-T16a — Prove the package installs and runs ✅ (on a dev machine) / ⬜ (on a Pi) 👤
 - **Spec:** 02 §2.5, SEC-006, HUB-060, HUB-072 · **Depends on:** P1-T15 · **Size:** S · 👤 needs any arm64 Pi
 - **Do:** run `sudo scripts/hub-smoke-test.sh --deb <package>` on a Raspberry Pi
   running 64-bit Raspberry Pi OS, and attach the report it writes.
@@ -392,7 +392,14 @@ driven by simulated devices, with the safety core in charge.
   so numbers from another board would be filed against hardware that will
   never ship. The script prints a few for sanity and marks them as such.
 - **Done when:**
-  - [ ] The script passes with no failures on a Pi, and its report is in `docs/`
+  - [x] The script passes with no failures — 51 checks, amd64 development machine
+  - [ ] The same, on a Raspberry Pi running 64-bit Raspberry Pi OS, with the arm64 package from CI
+- **Result so far:** five bugs in five rounds, every one of which would have
+  made a packaged hub unstartable and none of which any test in the workspace
+  could see (finding 46). The architecture gate compares the machine against
+  the *package*, so the whole thing was rehearsed on amd64 before any
+  hardware was involved — which is where all five were found.
+  Still open: the arm64 run. The cross-build has only ever happened in CI.
 
 ### P1-T16b — Measure on the target hardware 👤 ⬜
 - **Spec:** NFR-001, NFR-002 · **Depends on:** P1-T16a · **Size:** S · 👤 needs a Pi 5 (HW-040's pilot) or a CM5

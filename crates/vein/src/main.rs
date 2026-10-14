@@ -25,7 +25,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(code) => code,
         Err(e) => {
-            error!(error = ?e, "vein failed");
+            // In the message, not only as a field. `tracing_journald` stores
+            // fields as structured journal fields, so `error = ?e` is
+            // invisible to `journalctl -u tendrix-vein` and turns up only
+            // under `-o json`. The one line a person needs when a hub will
+            // not start should not require knowing that.
+            error!("vein failed: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -44,15 +49,36 @@ async fn run() -> anyhow::Result<ExitCode> {
     let site = config::load_site(&etc.join("site.toml")).context("loading site.toml")?;
     info!(site = %site.site_id, "configuring Vein");
 
-    let credentials = broker::load_or_create_credentials(&var.join("vein/credentials"))
-        .context("loading service credentials")?;
-    // Each service's token where its unit's `LoadCredential` will look for
-    // it. Without this every service is refused by the broker, which is
-    // exactly what a fresh install did before P1-T15.
-    broker::write_tokens(&broker::token_dir(&var), &credentials)
-        .context("writing service tokens")?;
+    // `check` validates and changes nothing — including this. Generating
+    // credentials in memory is enough to render a configuration and hand it
+    // to mosquitto for validation, and it keeps the command safe to run as
+    // root: writing them here created `/var/lib/tendrix/vein` owned by root,
+    // after which the service (running as `tendrix-vein` under
+    // `ProtectSystem=strict`) could never write its own credentials again.
+    let credentials = if check_only {
+        broker::Credentials::generate().context("generating credentials to validate with")?
+    } else {
+        let credentials =
+            broker::load_or_create_credentials(&tendrix_hub_common::paths::vein_credentials(&var))
+                .context("loading service credentials")?;
+        // Each service's token where its unit's `LoadCredential` will look
+        // for it. Without this every service is refused by the broker, which
+        // is exactly what a fresh install did before P1-T15.
+        broker::write_tokens(&tendrix_hub_common::paths::vein_tokens(&var), &credentials)
+            .context("writing service tokens")?;
+        credentials
+    };
 
     let listeners = Listeners::from_env(|k| std::env::var(k).ok());
+    // Under `check`, into a temporary directory: validating must not replace
+    // the configuration a running broker is using.
+    let scratch;
+    let paths = if check_only {
+        scratch = tempfile::tempdir().context("a temporary directory to validate in")?;
+        BrokerPaths::under(scratch.path(), scratch.path())
+    } else {
+        paths
+    };
     broker::write_all_with(&site.site_id, &paths, &credentials, &listeners)
         .context("writing broker config")?;
 

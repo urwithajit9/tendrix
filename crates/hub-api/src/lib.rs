@@ -50,6 +50,10 @@ pub use routes::router;
 /// a home network, and binding a privileged port would mean running as root.
 pub const DEFAULT_PORT: u16 = 8443;
 
+/// How often the token table may be re-read from disk. A correct token never
+/// triggers a read at all; this bounds what an unauthenticated flood costs.
+const RELOAD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The mDNS service type the app browses for (HUB-060).
 pub const SERVICE_TYPE: &str = "_tendrix._tcp.local.";
 
@@ -82,6 +86,14 @@ struct Inner {
     rings: Rings,
     almanac: RwLock<Almanac>,
     tokens: RwLock<Tokens>,
+    /// Where the table lives, when it came from a file. `trowel pair` writes
+    /// to it while this process is running — that is the only order the
+    /// command can be used in — so the copy in memory has to be able to
+    /// catch up (HUB-072).
+    tokens_path: Option<std::path::PathBuf>,
+    /// When it was last re-read, so a flood of wrong tokens cannot turn
+    /// authentication into disk I/O on demand.
+    tokens_reloaded: tokio::sync::Mutex<std::time::Instant>,
     live: RwLock<live::Live>,
     commands: RwLock<outbox::CommandLog>,
     outbox: Outbox,
@@ -123,6 +135,8 @@ impl ApiState {
             rings,
             almanac: RwLock::new(Almanac::builtin()),
             tokens: RwLock::new(tokens),
+            tokens_path: None,
+            tokens_reloaded: tokio::sync::Mutex::new(std::time::Instant::now() - RELOAD_EVERY),
             live: RwLock::new(live::Live::new()),
             commands: RwLock::new(outbox::CommandLog::default()),
             outbox,
@@ -169,6 +183,53 @@ impl ApiState {
 
     pub async fn tokens(&self) -> tokio::sync::RwLockReadGuard<'_, Tokens> {
         self.0.tokens.read().await
+    }
+
+    /// Whether this token is current, re-reading the table once if it is not.
+    ///
+    /// A token that is already known costs nothing. One that is not may have
+    /// been issued by `trowel pair` since this process started — the normal
+    /// case, since the API has to be running for anyone to pair with it — so
+    /// the table is re-read before the request is refused. Rate limited, so
+    /// that refusing wrong tokens cannot be turned into disk I/O on demand.
+    pub async fn accepts_token(&self, token: &str) -> bool {
+        if self.0.tokens.read().await.accepts(token) {
+            return true;
+        }
+        let Some(path) = self.0.tokens_path.as_ref() else {
+            return false;
+        };
+        {
+            let mut last = self.0.tokens_reloaded.lock().await;
+            if last.elapsed() < RELOAD_EVERY {
+                return false;
+            }
+            *last = std::time::Instant::now();
+        }
+        match Tokens::load(path) {
+            Ok(fresh) => {
+                let accepted = fresh.accepts(token);
+                *self.0.tokens.write().await = fresh;
+                accepted
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "could not re-read the token table");
+                false
+            }
+        }
+    }
+
+    /// Reads the table from `path` and keeps watching it (HUB-072).
+    ///
+    /// # Errors
+    /// If the table exists but cannot be read.
+    pub fn with_token_file(mut self, path: &std::path::Path) -> std::io::Result<Self> {
+        let tokens = Tokens::load(path)?;
+        let inner = Arc::get_mut(&mut self.0)
+            .ok_or_else(|| std::io::Error::other("the state is already shared"))?;
+        inner.tokens_path = Some(path.to_owned());
+        *inner.tokens.get_mut() = tokens;
+        Ok(self)
     }
 
     pub async fn tokens_mut(&self) -> tokio::sync::RwLockWriteGuard<'_, Tokens> {
@@ -224,6 +285,20 @@ impl ApiState {
             } => log.resolve(valve, CommandStatus::Rejected, Some(format!("{reason:?}"))),
             _ => {}
         }
+    }
+
+    /// As [`ApiState::for_tests`], but reading its tokens from a file it
+    /// keeps watching — the arrangement a real hub is in.
+    ///
+    /// # Errors
+    /// If the databases or the token table cannot be opened.
+    pub async fn for_tests_with_token_file(
+        site_id: &str,
+        rings_path: &Path,
+        tokens_path: &Path,
+    ) -> anyhow::Result<Self> {
+        let state = Self::for_tests(site_id, rings_path, Tokens::new()).await?;
+        state.with_token_file(tokens_path).map_err(Into::into)
     }
 
     /// A state backed by temporary databases and two seeded zones, for tests.

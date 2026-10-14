@@ -22,7 +22,15 @@ Group=tendrix
 # root and hands it to this service alone, so no service can read another's
 # token — which matters because the per-principal ACL is what keeps SAF-001.
 LoadCredential=mqtt:/var/lib/tendrix/vein/tokens/hub-api
-ReadWritePaths=/var/lib/tendrix/api
+# Its own state, plus the two databases it reads. SQLite in WAL mode creates
+# `-wal` and `-shm` beside the file even for a reader, so "read Cambium's
+# zones" cannot be expressed as read-only access to Cambium's directory.
+#
+# What that costs: the network-facing service can write two databases it only
+# needs to read. Accepted, and bounded — Heartwood's directory is deliberately
+# *not* here, because a corrupt safety state starts the hub locked out
+# (HUB-012) and that is the one file no other service may touch.
+ReadWritePaths=/var/lib/tendrix/api /var/lib/tendrix/cambium /var/lib/tendrix/rings
 # SEC-006: least privilege. Each line closes a door that, left open, turns a
 # bug in this one service into a compromised hub.
 NoNewPrivileges=yes

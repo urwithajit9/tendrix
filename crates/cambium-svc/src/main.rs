@@ -28,7 +28,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!(error = ?e, "cambium-svc failed");
+            // In the message, not only as a field: `tracing_journald`
+            // stores fields separately, so `error = ?e` never reaches
+            // `journalctl -u …` and turns up only under `-o json`. The
+            // one line a person needs when a hub will not start should
+            // not require knowing that.
+            error!("cambium-svc failed: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -43,7 +48,7 @@ async fn run() -> anyhow::Result<()> {
     let topics = Topics::new(&site.site_id).context("site id")?;
     let clock = SystemClock;
 
-    let store = Store::open(&var.join("cambium.db"))
+    let store = Store::open(&tendrix_hub_common::paths::cambium_db(&var))
         .await
         .context("opening cambium.db")?;
     let zones = store.zones().await.context("loading zones")?;

@@ -30,7 +30,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!(error = ?e, "devsim failed");
+            // In the message, not only as a field: `tracing_journald`
+            // stores fields separately, so `error = ?e` never reaches
+            // `journalctl -u …` and turns up only under `-o json`. The
+            // one line a person needs when a hub will not start should
+            // not require knowing that.
+            error!("devsim failed: {e:#}");
             ExitCode::FAILURE
         }
     }

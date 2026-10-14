@@ -40,7 +40,7 @@ case "$1" in
     chown root:"$GROUP" /var/lib/tendrix
     chmod 751 /var/lib/tendrix
 
-    add_service_user tendrix-vein      ""
+    add_service_user tendrix-vein      /var/lib/tendrix/vein
     add_service_user tendrix-heartwood /var/lib/tendrix/heartwood
     add_service_user tendrix-cambium   /var/lib/tendrix/cambium
     add_service_user tendrix-rings     /var/lib/tendrix/rings

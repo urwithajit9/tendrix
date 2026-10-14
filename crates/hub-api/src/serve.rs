@@ -43,8 +43,8 @@ impl CertPaths {
     #[must_use]
     pub fn under(var: &Path) -> Self {
         Self {
-            cert_der: var.join("hub-api.cert.der"),
-            key_der: var.join("hub-api.key.der"),
+            cert_der: tendrix_hub_common::paths::api_cert(var),
+            key_der: tendrix_hub_common::paths::api_key(var),
         }
     }
 }

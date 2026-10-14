@@ -174,6 +174,22 @@ impl Service {
         }
     }
 
+    /// Writes the safety state now, whatever has happened.
+    ///
+    /// Called once at startup so that a hub which cannot persist says so
+    /// immediately instead of at its first valve. `persist` only runs when
+    /// something changed, and on an idle hub nothing does — so a unit that
+    /// had not been granted write access to its own state directory started
+    /// cleanly, looked healthy, and was one event away from failing to save
+    /// a lockout (HUB-012). Failing at startup is the loud version of that.
+    ///
+    /// # Errors
+    /// If the state cannot be written.
+    pub fn persist_now(&mut self, now: Ts) -> anyhow::Result<()> {
+        self.dirty = true;
+        self.persist(now)
+    }
+
     fn persist(&mut self, now: Ts) -> anyhow::Result<()> {
         if !self.dirty {
             return Ok(());

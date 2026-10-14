@@ -1,2 +1,5 @@
 /target
 /terrarium-out
+# Smoke-test reports land in the working directory; the ones worth keeping
+# are copied into docs/reports/ by hand.
+/tendrix-smoke-*.txt

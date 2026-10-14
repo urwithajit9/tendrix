@@ -32,7 +32,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!(error = ?e, "hub-api failed");
+            // In the message, not only as a field: `tracing_journald`
+            // stores fields separately, so `error = ?e` never reaches
+            // `journalctl -u …` and turns up only under `-o json`. The
+            // one line a person needs when a hub will not start should
+            // not require knowing that.
+            error!("hub-api failed: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -53,7 +58,7 @@ async fn run() -> anyhow::Result<()> {
     let site = config::load_site(&etc.join("site.toml")).context("loading site.toml")?;
     let topics = Topics::new(&site.site_id).context("site id")?;
 
-    let tokens_path = var.join("api-tokens");
+    let tokens_path = tendrix_hub_common::paths::api_tokens(&var);
     let tokens =
         Tokens::load(&tokens_path).with_context(|| format!("reading {}", tokens_path.display()))?;
     if tokens.is_empty() {
@@ -65,10 +70,10 @@ async fn run() -> anyhow::Result<()> {
         );
     }
 
-    let store = Store::open(&var.join("cambium.db"))
+    let store = Store::open(&tendrix_hub_common::paths::cambium_db(&var))
         .await
         .context("opening cambium.db")?;
-    let rings = Rings::open(&var.join("rings.db"))
+    let rings = Rings::open(&tendrix_hub_common::paths::rings_db(&var))
         .await
         .context("opening rings.db")?;
 
@@ -81,7 +86,11 @@ async fn run() -> anyhow::Result<()> {
         outbox,
         Arc::new(SystemClock),
     )
-    .context("building the API state")?;
+    .context("building the API state")?
+    // `trowel pair` writes to this file while this process is running, so
+    // the table has to be able to catch up (HUB-072).
+    .with_token_file(&tokens_path)
+    .with_context(|| format!("reading {}", tokens_path.display()))?;
 
     let bus = Bus::connect(BusConfig {
         client_id: "hub-api".to_owned(),

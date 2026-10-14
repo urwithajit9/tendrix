@@ -209,8 +209,20 @@ fn hex_decode(s: &str) -> Result<[u8; 32], ()> {
     Ok(out)
 }
 
-/// Writes through a temporary file so a crash never leaves a half-written token
-/// table, and with 0600 so only the service can read it.
+/// Writes through a temporary file so a crash never leaves a half-written
+/// token table, readable by the hub's group and nobody else.
+///
+/// **Group-readable, and only this file.** `trowel pair` runs as root and
+/// hub-api runs as `tendrix-api`, so a 0600 table written by the first is
+/// unreadable by the second — a hub where pairing appears to work and every
+/// request is then refused, which is what the first real install did. The
+/// file holds SHA-256 hashes, and knowing a hash does not let you
+/// authenticate, so letting the hub's own group read it costs nothing. The
+/// tokens themselves, in Vein's directory, stay owner-only.
+///
+/// The group comes from the directory the file lives in, which the package
+/// creates owned by the service. That way whoever writes the table — root,
+/// or the service itself — leaves one the service can still read.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     if let Some(dir) = path.parent() {
@@ -224,10 +236,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o640))?;
         }
         f.write_all(bytes)?;
         f.sync_all()?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let Some(dir) = path.parent() {
+            if let Ok(meta) = std::fs::metadata(dir) {
+                // Best effort: an unprivileged process cannot give a file
+                // away to a group it is not in, and does not need to — it
+                // already created the file in that group.
+                let _ = std::os::unix::fs::chown(&tmp, None, Some(meta.gid()));
+            }
+        }
     }
     std::fs::rename(&tmp, path)
 }

@@ -468,6 +468,49 @@ choices:
     than at what the tests arrange. Every test in the workspace starts its own
     broker on a free port, so not one of them could have seen it.
 
+46. **Five bugs, one mistake: nobody had ever run the thing as installed.**
+    (P1-T16a, five rounds of `hub-smoke-test.sh` on a real machine.) The
+    workspace was green at 378 tests, `make e2e` passed, the `.deb` built and
+    verified — and a hub installed from that package could not start. Each
+    round found one layer:
+    * **Vein could not write its own credentials.** Where a service keeps its
+      state was written down twice — in the binary and in the unit's
+      `ReadWritePaths` — and the two disagreed: binaries wrote flat into
+      `/var/lib/tendrix`, units granted a per-service subdirectory. Under
+      `ProtectSystem=strict` that is a permission error on start.
+    * **`tendrix-vein check` was not read-only**, despite its own doc comment.
+      It ran `load_or_create_credentials` before the `check_only` branch, so
+      the obvious thing to do after editing `site.toml` — `sudo tendrix-vein
+      check` — created `/var/lib/tendrix/vein` owned by **root**, after which
+      the service could never write there again.
+    * **The reason was invisible.** `tracing_journald` stores fields
+      separately, so `error = ?e` never reached `journalctl -u …`; and
+      `telemetry::init` preferred journald *unconditionally*, so a command
+      run by hand printed nothing at all. `JOURNAL_STREAM` alone is not the
+      test either — it is inherited — so it is now compared against the
+      process's own stderr, which is what systemd documents.
+    * **Heartwood started cleanly and was one valve from failing.** It
+      persists only when something changes, and on an idle hub nothing does.
+      "The service is running" was a vacuous pass for "the service works": it
+      would have failed to save its first lockout (HUB-012). It now writes at
+      startup, so the failure is immediate and loud.
+    * **A paired token was refused.** `trowel pair` runs as root and wrote the
+      table 0600 `root:root`; hub-api runs as `tendrix-api`. The same shape as
+      the second bug — a root-run command leaving a file the service cannot
+      use. The table is now 0640 and inherits its directory's group, which is
+      safe for this file because it holds hashes, not tokens.
+    **What they have in common** is not a kind of bug but a kind of blind
+    spot: every one was covered by a test that supplied something the
+    deployment does not — a tempdir instead of a sandbox, a test fixture's
+    certificates, an environment variable the units never set, a broker on a
+    free port. `hub_common::paths` now states the state layout once and a test
+    compares it with the units, which closes the largest of them structurally.
+    `make dev` and `scripts/hub-smoke-test.sh` exist so the rest are found by
+    running the thing rather than by reasoning about it.
+    **Cost of not having done this earlier:** none of it would have been
+    visible until the hardware arrived, and all of it was findable on a
+    laptop.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -675,6 +718,33 @@ anything.
 
 Still deliberately absent: Pollen and Graft units, which are later phases, and
 the device listener until P3-T04 provisions a certificate authority.
+
+### P1-T16a (done)
+
+`scripts/hub-smoke-test.sh` installs the package on a real machine and checks
+51 things about the result: the users and their shells, each service's state
+directory and owner, the units and that nothing starts before `site.toml`
+exists, that the shipped examples validate, that Vein writes per-principal
+tokens, that every service authenticates, the systemd sandbox, `trowel
+status` reporting a published safety state, pairing, the API answering on
+:8443 and refusing an unauthenticated request, and that neither the token
+file nor a diagnostic bundle leaks the token.
+
+It found five bugs in five rounds (finding 46), all of which would otherwise
+have waited for the Pi.
+
+Two things about the script itself are deliberate. It compares the machine's
+architecture against the **package's** rather than hardcoding `arm64`, so it
+can be rehearsed on a development machine first — which is how all five were
+found without any hardware. And every check is gated on its subject having
+happened: two of them originally passed while the hub was down, which is the
+failure mode the whole exercise is about.
+
+Numbers from a development machine, as a sanity check and not as NFR
+evidence: 37 MB resident across the five services against NFR-001's 150 MB,
+and 12 s from broker start to all five up against NFR-002's 30 s. Both are
+one-way — this board is slower than a CM5 in CPU and storage, so passing here
+makes passing there likely but does not record it. P1-T16b does that.
 
 ## Next steps
 

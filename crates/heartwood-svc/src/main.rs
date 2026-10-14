@@ -27,7 +27,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!(error = ?e, "heartwood-svc failed");
+            // In the message, not only as a field: `tracing_journald`
+            // stores fields separately, so `error = ?e` never reaches
+            // `journalctl -u …` and turns up only under `-o json`. The
+            // one line a person needs when a hub will not start should
+            // not require knowing that.
+            error!("heartwood-svc failed: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -46,7 +51,7 @@ async fn run() -> anyhow::Result<()> {
     let now = clock.now();
 
     // Before anything else: what state did we come up in (HUB-012)?
-    let state = StateFile::at(var.join("heartwood.state"));
+    let state = StateFile::at(tendrix_hub_common::paths::heartwood_state(&var));
     let (heartwood, restore_actions) = match state
         .restore(setup.config.clone(), now)
         .context("restoring safety state")?
@@ -87,6 +92,14 @@ async fn run() -> anyhow::Result<()> {
     service
         .announce_restore(&bus, now, &restore_actions)
         .await?;
+
+    // Prove the state file is writable before anything depends on it. A
+    // Heartwood that cannot save its safety state must fail now, loudly,
+    // rather than at the first valve — by which time it is the only thing
+    // standing between a lockout and a hub that has forgotten one (HUB-012).
+    service
+        .persist_now(now)
+        .context("saving the safety state (is /var/lib/tendrix/heartwood writable?)")?;
 
     // Ready only once we are listening: systemd starts Cambium after this, and
     // Cambium's first command must not arrive before Heartwood can hear it.

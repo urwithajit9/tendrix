@@ -42,7 +42,12 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            error!(error = ?e, "rings failed");
+            // In the message, not only as a field: `tracing_journald`
+            // stores fields separately, so `error = ?e` never reaches
+            // `journalctl -u …` and turns up only under `-o json`. The
+            // one line a person needs when a hub will not start should
+            // not require knowing that.
+            error!("rings failed: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -57,7 +62,7 @@ async fn run() -> anyhow::Result<()> {
     let topics = Topics::new(&site.site_id).context("site id")?;
     let clock = SystemClock;
 
-    let rings = Rings::open(&var.join("rings.db"))
+    let rings = Rings::open(&tendrix_hub_common::paths::rings_db(&var))
         .await
         .context("opening rings.db")?;
 

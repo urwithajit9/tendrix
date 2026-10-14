@@ -156,7 +156,7 @@ async fn require_token(
     let Some(token) = presented else {
         return ApiError::Unauthorized.into_response();
     };
-    if !state.tokens().await.accepts(token) {
+    if !state.accepts_token(token).await {
         tracing::warn!(path = %req.uri().path(), "rejected an unknown API token");
         return ApiError::Unauthorized.into_response();
     }

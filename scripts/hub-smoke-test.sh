@@ -62,7 +62,11 @@ check() { # check "<description>" <command...>
 # ---------------------------------------------------------------------------
 phase "The machine"
 # ---------------------------------------------------------------------------
-MODEL="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo unknown)"
+if [ -r /proc/device-tree/model ]; then
+    MODEL="$(tr -d '\0' < /proc/device-tree/model)"
+else
+    MODEL="not a device-tree machine"
+fi
 ARCH="$(dpkg --print-architecture)"
 MEM="$(awk '/MemTotal/ {printf "%.1f GB", $2/1024/1024}' /proc/meminfo)"
 OS="$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME")"
@@ -215,18 +219,31 @@ fi
 phase "Start"
 # ---------------------------------------------------------------------------
 BOOT_START=$(date +%s)
-systemctl start tendrix-vein.service
+BROKER_UP=0
+systemctl start tendrix-vein.service >/dev/null 2>&1
 sleep 3
 if systemctl is-active --quiet tendrix-vein.service; then
     ok "the broker starts"
+    BROKER_UP=1
 else
     no "tendrix-vein did not start"
-    note "$(journalctl -u tendrix-vein -n 10 --no-pager | tail -5)"
+    # The whole message, not a tail of five lines: the reason a hub will not
+    # start is the single most useful thing this script can print, and
+    # truncating it once cost a round trip.
+    journalctl -u tendrix-vein -n 30 --no-pager 2>/dev/null \
+        | grep -E 'vein failed|Permission|No such|error' | tail -5 \
+        | while read -r l; do note "$l"; done
 fi
 
 # Vein writes one token per principal; each unit takes its own with
 # LoadCredential, so no service can read another's (PRO-033, SAF-001).
-if [ -d /var/lib/tendrix/vein/tokens ]; then
+# Gated on the broker actually running. This check passed once while Vein was
+# dead on every restart, because `tendrix-vein check` had created the files as
+# a side effect — a pass that proved nothing, which is the failure mode this
+# whole script exists to catch in the product.
+if [ "$BROKER_UP" -eq 0 ]; then
+    meh "broker tokens — the broker never started, so nothing to check"
+elif [ -d /var/lib/tendrix/vein/tokens ]; then
     ok "per-service broker tokens were written"
     bad=0
     for f in /var/lib/tendrix/vein/tokens/*; do
@@ -244,38 +261,73 @@ else
 fi
 
 systemctl start tendrix-heartwood.service tendrix-cambium.service \
-                tendrix-rings.service tendrix-api.service
+                tendrix-rings.service tendrix-api.service >/dev/null 2>&1
 sleep 5
+SERVICES_UP=0
 for u in tendrix-heartwood tendrix-cambium tendrix-rings tendrix-api; do
     if systemctl is-active --quiet "$u.service"; then
         ok "$u is running"
+        SERVICES_UP=$((SERVICES_UP+1))
     else
         no "$u is not running"
-        note "$(journalctl -u "$u" -n 6 --no-pager | tail -4)"
+        journalctl -u "$u" -n 20 --no-pager 2>/dev/null \
+            | grep -E 'failed|Permission|No such|refused|error' | tail -3 \
+            | while read -r l; do note "$l"; done
     fi
 done
 
-# The failure that a fresh install used to produce: services up, looping on
-# "not authorised", with nothing obviously wrong.
-if journalctl -u tendrix-vein --since "-2 min" --no-pager 2>/dev/null \
-     | grep -q "not authorised"; then
+# Starting is not the same as working. Heartwood only persists when
+# something changes, so a unit without write access to its own state
+# directory started cleanly and was one valve away from failing to save a
+# lockout (HUB-012). It now writes at startup, and this is where that is
+# checked — along with every other service's state actually appearing.
+for pair in "heartwood:heartwood.state" "cambium:cambium.db" "rings:rings.db"; do
+    svc="${pair%%:*}"; file="/var/lib/tendrix/${svc}/${pair##*:}"
+    if [ ! -d "/var/lib/tendrix/$svc" ]; then
+        no "/var/lib/tendrix/$svc does not exist"
+    elif [ -s "$file" ]; then
+        ok "$svc wrote its state to $(basename "$file")"
+    else
+        no "$svc started but wrote no state to $file — it cannot, and will"
+        note "      fail at the first thing that matters"
+    fi
+done
+
+# The failure a fresh install used to produce: services up, looping on "not
+# authorised", with nothing obviously wrong. Only meaningful once something
+# has tried to connect — otherwise the absence of a refusal says nothing,
+# and this reported a cheerful pass while the whole hub was down.
+if [ "$SERVICES_UP" -eq 0 ]; then
+    meh "broker authentication — no service got far enough to try"
+elif journalctl -u tendrix-vein --since "-2 min" --no-pager 2>/dev/null \
+       | grep -q "not authorised"; then
     no "a service was refused by the broker (check LoadCredential and the tokens)"
+elif journalctl -u tendrix-vein --since "-2 min" --no-pager 2>/dev/null \
+       | grep -q "New client connected"; then
+    ok "every service that connected was accepted by the broker"
 else
-    ok "no service was refused by the broker"
+    meh "broker authentication — the broker logged no connections either way"
 fi
 
 # ---------------------------------------------------------------------------
 phase "Sandboxing (SEC-006)"
 # ---------------------------------------------------------------------------
+# systemd scores 0–10, lower is better; it calls anything under 5 "OK" or
+# better. A heavily sandboxed unit (SEC-006) should be well inside that, so
+# the number is asserted rather than printed — the first version pulled the
+# wrong field, printed the word "for", and passed because that was not empty.
+MAX_EXPOSURE=5
 if command -v systemd-analyze >/dev/null; then
-    for u in tendrix-heartwood tendrix-api; do
+    for u in tendrix-vein tendrix-heartwood tendrix-cambium tendrix-rings tendrix-api; do
         score="$(systemd-analyze security "$u.service" 2>/dev/null \
-                  | awk '/Overall exposure level/ {print $5}')"
-        if [ -n "$score" ]; then
-            note "$u exposure $score (lower is better; systemd's own scale)"
-            ok "$u is confined and systemd can report on it"
+                  | grep -oE 'exposure level for [^:]+: [0-9]+\.[0-9]+' \
+                  | grep -oE '[0-9]+\.[0-9]+$')"
+        if [ -z "$score" ]; then
+            meh "systemd-analyze gave no exposure score for $u"
+        elif awk "BEGIN {exit !($score <= $MAX_EXPOSURE)}"; then
+            ok "$u is confined (exposure $score, systemd's scale, lower is better)"
         else
-            meh "systemd-analyze gave no score for $u"
+            no "$u exposure is $score, above $MAX_EXPOSURE — the sandbox is not doing its job"
         fi
     done
 else
@@ -335,10 +387,15 @@ phase "Informational (not NFR evidence)"
 note "NFR-001 and NFR-002 are specified on a CM5 with 4 GB (HW-040)."
 note "Anything below is a sanity check on this board, not a measurement"
 note "against the requirement. P1-T16b records those on the target."
-RSS=$(ps -o rss= -C tendrix-vein,tendrix-heartwood,tendrix-cambium,tendrix-rings,tendrix-api 2>/dev/null \
-      | awk '{s+=$1} END {printf "%.0f", s/1024}')
-note "resident memory, all services: ${RSS:-?} MB   (CM5 budget is < 150 MB)"
-note "time from broker start to all services up: $(( $(date +%s) - BOOT_START )) s"
+if [ "$BROKER_UP" -eq 1 ] && [ "$SERVICES_UP" -eq 4 ]; then
+    RSS=$(ps -o rss= -C tendrix-vein,tendrix-heartwood,tendrix-cambium,tendrix-rings,tendrix-api 2>/dev/null \
+          | awk '{s+=$1} END {printf "%.0f", s/1024}')
+    note "resident memory, all services: ${RSS:-?} MB   (CM5 budget is < 150 MB)"
+    note "broker start to all five up: $(( $(date +%s) - BOOT_START )) s"
+else
+    note "no figures: the hub did not come up, so any number here would be"
+    note "the duration of a failure rather than of a hub running."
+fi
 if [ -c /dev/rtc0 ] || [ -e /sys/class/rtc/rtc0 ]; then
     note "an RTC is present (HW-042)"
 else

@@ -116,7 +116,7 @@ async fn run() -> anyhow::Result<()> {
 
 /// The token Vein wrote for `trowel`, if this machine has one.
 fn trowel_token(var: &Path) -> Option<(String, String)> {
-    let path = var.join("vein/tokens/trowel");
+    let path = tendrix_hub_common::paths::vein_tokens(var).join("trowel");
     let token = std::fs::read_to_string(path).ok()?;
     Some(("trowel".to_owned(), token.trim().to_owned()))
 }
@@ -141,7 +141,7 @@ async fn connect(cli: &Cli, site_id: &str) -> anyhow::Result<Bus> {
 async fn status_cmd(cli: &Cli) -> anyhow::Result<()> {
     let site = config::load_site(&cli.etc.join("site.toml"))?;
     let topics = Topics::new(&site.site_id)?;
-    let store = Store::open(&cli.var.join("cambium.db")).await?;
+    let store = Store::open(&tendrix_hub_common::paths::cambium_db(&cli.var)).await?;
     let bus = connect(cli, &site.site_id).await?;
     let report = status::gather(&bus, &topics, &store, SystemClock.now()).await?;
     println!("{report}");
@@ -149,7 +149,7 @@ async fn status_cmd(cli: &Cli) -> anyhow::Result<()> {
 }
 
 fn pair_cmd(cli: &Cli, list: bool, revoke: Option<&str>) -> anyhow::Result<()> {
-    let path = cli.var.join("api-tokens");
+    let path = tendrix_hub_common::paths::api_tokens(&cli.var);
 
     if let Some(fingerprint) = revoke {
         pair::revoke(&path, fingerprint)?;
@@ -184,7 +184,7 @@ async fn flow_cmd(cli: &Cli, zone: ZoneId, run_s: u64, dry_run: bool) -> anyhow:
     let topics = Topics::new(&site.site_id)?;
     let heartwood_path = cli.etc.join("heartwood.toml");
 
-    let store = Store::open(&cli.var.join("cambium.db")).await?;
+    let store = Store::open(&tendrix_hub_common::paths::cambium_db(&cli.var)).await?;
     let zones = store.zones().await?;
     let valve: ValveId = zones
         .iter()

@@ -249,17 +249,32 @@ fn every_unit_carries_the_full_sandbox() {
 #[test]
 fn each_service_may_write_only_its_own_state() {
     let expected: BTreeMap<&str, &[&str]> = [
-        // The broker owns its own configuration and persistence.
+        // The broker owns its own configuration and persistence — and its own
+        // state, where it keeps the service credentials and the token files
+        // every other unit's LoadCredential reads.
         (
             "tendrix-vein",
-            &["/etc/mosquitto", "/var/lib/mosquitto"][..],
+            &[
+                "/etc/mosquitto",
+                "/var/lib/mosquitto",
+                "/var/lib/tendrix/vein",
+            ][..],
         ),
         ("tendrix-heartwood", &["/var/lib/tendrix/heartwood"][..]),
         ("tendrix-cambium", &["/var/lib/tendrix/cambium"][..]),
         ("tendrix-rings", &["/var/lib/tendrix/rings"][..]),
-        // hub-api writes its certificate and the token table, and reads the
-        // other services' databases through its own paths.
-        ("tendrix-api", &["/var/lib/tendrix/api"][..]),
+        // hub-api writes its own state, and is granted the two databases it
+        // *reads* because SQLite's WAL creates sidecar files beside the file
+        // even for a reader. Heartwood's directory is deliberately absent:
+        // a corrupt safety state starts the hub locked out (HUB-012).
+        (
+            "tendrix-api",
+            &[
+                "/var/lib/tendrix/api",
+                "/var/lib/tendrix/cambium",
+                "/var/lib/tendrix/rings",
+            ][..],
+        ),
     ]
     .into_iter()
     .collect();
@@ -398,6 +413,41 @@ fn no_two_services_are_given_the_same_token() {
     }
 }
 
+/// `ProtectSystem=strict` makes a path unwritable unless the unit asks for
+/// it *and* the directory exists with the right owner — two statements in
+/// two different files, which is how Vein came to be unable to write its own
+/// credentials: the unit did not list `/var/lib/tendrix/vein` and postinst
+/// did not create it. The service then failed on every start with
+/// "Permission denied", and the other four failed as dependencies.
+///
+/// So the two files are compared rather than each being checked alone.
+#[test]
+fn postinst_creates_every_state_directory_the_units_ask_to_write() {
+    let postinst = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/maintainer/postinst"),
+    )
+    .expect("postinst");
+
+    for (unit, ..) in UNITS {
+        let s = parse(unit);
+        let writable = s
+            .get("ReadWritePaths")
+            .map(|v| v.join(" "))
+            .unwrap_or_default();
+        for path in writable.split_whitespace() {
+            // Only our own state: /etc/mosquitto and /var/lib/mosquitto come
+            // from the mosquitto package.
+            if !path.starts_with("/var/lib/tendrix/") {
+                continue;
+            }
+            assert!(
+                postinst.contains(path),
+                "{unit}.service asks to write {path}, which postinst never                  creates — the service will fail with Permission denied"
+            );
+        }
+    }
+}
+
 /// Installing the package pulls in Debian's `mosquitto`, whose own
 /// `mosquitto.service` is `WantedBy=multi-user.target` and binds 1883 — the
 /// port Vein's broker needs (HUB-030). Both cannot have it, so without this
@@ -442,5 +492,70 @@ fn the_package_disables_the_stock_broker_and_restores_it_on_purge() {
     assert!(
         postrm.contains("mosquitto.service"),
         "postrm does not restore the stock mosquitto on purge"
+    );
+}
+
+/// The check that would have caught the whole family at once.
+///
+/// Where a service keeps its state was written down twice — in its binary and
+/// in its unit's `ReadWritePaths` — and the two disagreed: the binaries wrote
+/// flat into `/var/lib/tendrix` while the units granted a per-service
+/// subdirectory. Under `ProtectSystem=strict` that meant three services could
+/// not open their databases, and Heartwood started cleanly and would have
+/// failed on its first valve, because it only persists when something
+/// happens.
+///
+/// `hub_common::paths` is now the single statement of the layout, and this
+/// compares the units against it.
+#[test]
+fn every_file_a_service_writes_is_inside_a_path_its_unit_may_write() {
+    use tendrix_hub_common::paths;
+
+    let var = Path::new("/var/lib/tendrix");
+    for (unit, _, _, _, _, _) in UNITS {
+        let service = unit.strip_prefix("tendrix-").unwrap_or(unit);
+        let writes = paths::writes(var, service);
+        if writes.is_empty() {
+            continue;
+        }
+        let s = parse(unit);
+        let granted: Vec<String> = s
+            .get("ReadWritePaths")
+            .map(|v| {
+                v.iter()
+                    .flat_map(|s| s.split_whitespace())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for path in writes {
+            let p = path.display().to_string();
+            assert!(
+                granted.iter().any(|g| p.starts_with(g.as_str())),
+                "{unit}.service writes {p}, which none of its ReadWritePaths \
+                 ({granted:?}) covers — the service will fail with a permission \
+                 error, or worse, start cleanly and fail at the first write"
+            );
+        }
+    }
+}
+
+/// Every stateful service in the layout has a unit, and every unit that
+/// writes state is in the layout. A service missing from one side is state
+/// nobody granted or a grant nobody needs.
+#[test]
+fn the_layout_and_the_units_describe_the_same_services() {
+    use tendrix_hub_common::paths;
+
+    let from_units: BTreeSet<String> = UNITS
+        .iter()
+        .map(|(u, ..)| u.strip_prefix("tendrix-").unwrap_or(u).to_owned())
+        .collect();
+    let from_layout: BTreeSet<String> = paths::STATEFUL.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(
+        from_units, from_layout,
+        "hub_common::paths::STATEFUL and the units disagree about which \
+         services exist"
     );
 }
