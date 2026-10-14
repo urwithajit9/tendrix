@@ -4,8 +4,10 @@
 # workflow or needed to reproduce something CI does.
 
 CARGO ?= cargo
-# The architecture a Grove Hub actually is (NFR-001): Raspberry Pi OS on a
-# Pi 4 or 5.
+# A Grove Hub is a Compute Module 5 (HW-040), with a Pi 5 + NVMe as the
+# pilot; NFR-001's budget is measured on a CM5 with 4 GB. Both are aarch64,
+# as is a 64-bit Pi 4 — useful for checking that the package installs and
+# runs, but not for recording NFR numbers against (docs/PROTOTYPE_HARDWARE.md).
 DEB_TARGET ?= aarch64-unknown-linux-gnu
 
 .DEFAULT_GOAL := help
