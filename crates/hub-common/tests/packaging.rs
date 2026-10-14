@@ -152,8 +152,13 @@ fn the_package_installs_exactly_the_binaries_the_units_run() {
     let packaged: BTreeSet<String> = installed_paths()
         .iter()
         .filter_map(|p| {
-            p.strip_prefix("../../target/release/")
-                .map(ToOwned::to_owned)
+            // `target/release/` exactly, not `../../target/release/`:
+            // cargo-deb treats that literal prefix as a magic reference to
+            // the workspace's build products and warns on anything else
+            // containing `/target/`. Six such warnings a run is six lines of
+            // noise on the one channel that reported a genuine fault — the
+            // units going missing was a warning and an exit code of zero.
+            p.strip_prefix("target/release/").map(ToOwned::to_owned)
         })
         .collect();
 

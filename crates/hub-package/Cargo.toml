@@ -32,12 +32,12 @@ Installs Vein (the local broker's supervisor), Heartwood (the safety
 supervisor), Cambium (the rules engine), Rings (history), the local REST API
 and the trowel CLI, each as its own systemd unit running as its own user."""
 assets = [
-    ["../../target/release/tendrix-vein", "usr/bin/", "755"],
-    ["../../target/release/tendrix-heartwood", "usr/bin/", "755"],
-    ["../../target/release/tendrix-cambium", "usr/bin/", "755"],
-    ["../../target/release/tendrix-rings", "usr/bin/", "755"],
-    ["../../target/release/tendrix-api", "usr/bin/", "755"],
-    ["../../target/release/trowel", "usr/bin/", "755"],
+    ["target/release/tendrix-vein", "usr/bin/", "755"],
+    ["target/release/tendrix-heartwood", "usr/bin/", "755"],
+    ["target/release/tendrix-cambium", "usr/bin/", "755"],
+    ["target/release/tendrix-rings", "usr/bin/", "755"],
+    ["target/release/tendrix-api", "usr/bin/", "755"],
+    ["target/release/trowel", "usr/bin/", "755"],
     ["../../packaging/config/site.toml.example", "etc/tendrix/", "644"],
     ["../../packaging/config/heartwood.toml.example", "etc/tendrix/", "644"],
     ["../../README.md", "usr/share/doc/tendrix-hub/README.md", "644"],
