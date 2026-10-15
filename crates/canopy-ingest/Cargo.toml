@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "tendrix_canopy_ingest"
+path = "src/lib.rs"
+
 [[bin]]
 name = "canopy-ingest"
 path = "src/main.rs"
@@ -14,9 +18,31 @@ path = "src/main.rs"
 [dependencies]
 tendrix-canopy-common = { path = "../canopy-common" }
 tendrix-canopy-db = { path = "../canopy-db" }
+tendrix-genome = { path = "../genome" }
 anyhow = "1.0"
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "json",
+  "tokio",
+] }
+base64 = "0.22"
+prost = "0.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio",
+  "postgres",
+] }
+thiserror = "2.0"
+time = "0.3"
+uuid = { version = "1", features = ["v4", "serde"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 tracing = "0.1"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }

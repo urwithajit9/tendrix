@@ -9,7 +9,12 @@
 //! The database is real (see `canopy-db`'s harness for why) and the clock is
 //! not, so a test can step fifteen minutes forward without sleeping.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::indexing_slicing, dead_code)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    dead_code
+)]
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};

@@ -35,6 +35,7 @@ x-canopy-service: &canopy-service
     CANOPY_SMTP_URL: ${CANOPY_SMTP_URL}
     CANOPY_CA_DIR: /canopy-ca
     CANOPY_MQTT_HOSTS: ${CANOPY_MQTT_HOSTS}
+    CANOPY_INGEST_ADDR: ${CANOPY_INGEST_ADDR}
     RUST_LOG: ${CANOPY_LOG}
 
 services:

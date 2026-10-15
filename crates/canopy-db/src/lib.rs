@@ -157,3 +157,85 @@ pub async fn refresh_hourly(
         .await?;
     Ok(())
 }
+
+/// Store many readings in one statement.
+///
+/// `unnest` over four arrays rather than a thousand round trips: a hub that
+/// has been offline sends its backlog in one message, and the difference
+/// between one statement and a thousand is the difference between meeting
+/// CLD-032's throughput and not.
+///
+/// The same `on conflict` as [`insert_reading`], for the same reason
+/// (FW-003 retries).
+///
+/// # Errors
+/// If the write fails, or a kind is not one this schema knows.
+pub async fn insert_readings(
+    pool: &PgPool,
+    site: Uuid,
+    at: &[OffsetDateTime],
+    sensor_id: &[i32],
+    kind: &[i16],
+    value: &[f64],
+) -> Result<(), DbError> {
+    sqlx::query(
+        "insert into reading (time, site_id, sensor_id, kind, value)
+         select * from unnest($1::timestamptz[], $2::uuid[], $3::int4[], $4::int2[], $5::float8[])
+         on conflict (site_id, sensor_id, kind, time) do update set value = excluded.value",
+    )
+    .bind(at)
+    .bind(vec![site; at.len()])
+    .bind(sensor_id)
+    .bind(kind)
+    .bind(value)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Record something that happened at a site.
+///
+/// # Errors
+/// If the write fails.
+pub async fn insert_event(
+    pool: &PgPool,
+    site: Uuid,
+    at: OffsetDateTime,
+    kind: &str,
+    body: &serde_json::Value,
+) -> Result<(), DbError> {
+    sqlx::query("insert into event (time, site_id, kind, body) values ($1, $2, $3, $4)")
+        .bind(at)
+        .bind(site)
+        .bind(kind)
+        .bind(body)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Note that a device was heard from, and what it said about itself.
+///
+/// # Errors
+/// If the write fails.
+pub async fn touch_device(
+    pool: &PgPool,
+    device: Uuid,
+    at: OffsetDateTime,
+    battery_mv: Option<i32>,
+    rssi: Option<i16>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "update device set last_seen = $2,
+                           battery_mv = coalesce($3, battery_mv),
+                           rssi = coalesce($4, rssi)
+         where id = $1",
+    )
+    .bind(device)
+    .bind(at)
+    .bind(battery_mv)
+    .bind(rssi)
+    .execute(pool)
+    .await?;
+    Ok(())
+}

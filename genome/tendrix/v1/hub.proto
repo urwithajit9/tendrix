@@ -63,6 +63,30 @@ message WeatherReading {
   optional float gust_ms = 3;
 }
 
+// ---- cloud link: hub -> Canopy (MQTT topic: canopy/<site>/up/...) ---------
+//
+// Spec 06 §6.7. Everything a hub sends upward is one of these three, so that
+// Canopy can tell what it is from the topic alone and nothing has to be
+// guessed from the bytes.
+
+// `up/telemetry`. Batched because a hub that has been offline sends a
+// backlog, and one message of a thousand readings costs far less than a
+// thousand messages of one.
+message TelemetryBatch {
+  repeated Telemetry items = 1;
+}
+
+// `up/event`. One envelope rather than three topics: the order between an
+// Action and the Notification it caused is worth keeping, and separate
+// topics do not promise one.
+message CloudEvent {
+  oneof event {
+    Action action = 1;
+    Notification notification = 2;
+    SafetyState safety = 3;
+  }
+}
+
 // ---- Cambium -> Heartwood --------------------------------------------------
 
 enum CommandSource {

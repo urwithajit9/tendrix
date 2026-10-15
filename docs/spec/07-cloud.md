@@ -10,7 +10,7 @@ and portable to any provider (DEC-015).
 |---|---|---|
 | `emqx` | EMQX 5 (open source) | Device MQTT broker, mTLS, per-site ACLs, rule engine forwarding to ingest |
 | `canopy-api` | Rust, `axum`, `sqlx` | REST API for the app and Console; auth; sends signed commands |
-| `canopy-ingest` | Rust, `rumqttc` | Subscribes `canopy/+/up/#`, validates, writes to the database |
+| `canopy-ingest` | Rust, `axum` | Receives what EMQX's rule engine forwards, validates, writes to the database |
 | `canopy-workers` | Rust, `tokio` | Weather fetch, push notifications, daily summaries, retention jobs |
 | `postgres` | PostgreSQL 16 + TimescaleDB | All data; hypertables for readings and events |
 | `caddy` | Caddy 2 | TLS termination (Let's Encrypt) and reverse proxy for the API and Console |
@@ -27,6 +27,18 @@ and portable to any provider (DEC-015).
 | CLD-006 | Healthchecks for every container; `docker compose ps` shows healthy; Prometheus metrics endpoint on each Rust service | M |
 | CLD-007 | Database migrations with `sqlx migrate`, run automatically on `canopy-api` start | M |
 | CLD-008 | Local development: the same Compose file runs on a laptop (`make canopy-dev`) with a seeded demo site and a simulated hub (Terrarium-driven) | M |
+| CLD-009 | `canopy-ingest` receives upward traffic from EMQX's rule engine over the Compose network, not as an MQTT client of its own | M |
+
+**Why the rule engine and not an MQTT client** (CLD-009, settled in P3-T05).
+The two rows above used to disagree: one said the broker forwards, the other
+said `canopy-ingest` subscribes with `rumqttc`. The listener is mTLS-only, so
+a client of its own would need a TLS stack, and `rumqttc`'s pins a `rustls`
+old enough to carry five open advisories — two of them TLS downgrade and
+CRL-validation vulnerabilities that `cargo deny` refuses. Adding a second,
+older TLS stack to re-establish a connection the broker is already holding is
+the worse trade. What is given up is MQTT's delivery guarantee between broker
+and ingest; EMQX's HTTP action buffers and retries in its place, and a
+message it abandons is counted rather than silently lost.
 
 ## 7.2 Authentication
 

@@ -1048,6 +1048,66 @@ because a program cannot take a key offline for you. It says so in those
 words, `canopy-api` never reads that file again, and it warns at every
 startup for as long as the file is still there.
 
+### P3-T05 (done, except a measurement only the VPS can make)
+
+Ingest. EMQX's rule engine forwards every `canopy/+/up/#` message to
+`canopy-ingest` over the Compose network; it decodes the protobuf, writes
+readings and events, and counts what it refuses.
+
+**The spec contradicted itself and the resolution was a dependency
+argument.** §7.1's `emqx` row said "rule engine forwarding to ingest"; its
+`canopy-ingest` row said the service subscribes with `rumqttc`. The listener
+is mTLS-only, so a client of its own needs a TLS stack — and `rumqttc` 0.24
+pins a `rustls` carrying five open advisories, two of them a TLS downgrade
+and a CRL-validation failure. `cargo deny` refuses it, rightly. Adding a
+second, older TLS stack to re-establish a connection the broker is already
+holding is the worse trade, so the broker forwards. That is CLD-009 now, with
+the reasoning in the spec rather than only here.
+
+What it costs is MQTT's delivery guarantee between broker and ingest. EMQX's
+HTTP action buffers and retries in its place, bounded by `max_buffer_bytes`,
+and a message it abandons is counted. Worth knowing rather than discovering.
+
+**Refusals are 400, never 5xx.** EMQX retries a 5xx, and retrying a payload
+that will never decode is a loop that outlives the device that sent it. A
+database that is merely down *does* get a 5xx, because that one is worth
+retrying — the distinction is the whole of `Refusal`.
+
+**The validation that matters is the quiet kind.** A single NaN reaching a
+`double precision` column poisons that sensor's hourly average for the life
+of the site, because `avg()` over a NaN is NaN and nothing downstream
+reports it. A reading from a device whose clock was never set lands in a
+chunk fifty years back, where the retention policy drops it on sight and the
+person sees a gap nobody can explain. Both are refused. Telemetry is lenient
+about individual items and strict about structure — one bad reading in a
+backlog of a thousand must not discard the other nine hundred and
+ninety-nine — and the dropped ones are counted separately from refused
+messages.
+
+**My first capacity test measured the wrong thing twice.** It reused
+timestamps across messages, and because a resend *replaces* rather than adds
+(FW-003), 80,000 rows deduplicated to 2,560 — it was measuring how fast
+PostgreSQL discards a duplicate. And it sent one request at a time, where
+EMQX pipelines a hundred. Fixed, it reports 2,265 msg/s for single-reading
+messages and 36,865 rows/s for 20-reading batches on a development machine.
+
+That number does not tick the box. CLD-032 names the reference VPS, and a
+figure from anywhere else is not evidence for it — the same line P1-T16a
+draws between an architecture-portable check and a measurement filed against
+hardware. P3-T12 takes it.
+
+**And once more, the container.** `canopy-ingest` now depends on `genome`,
+whose build script reads `genome/tendrix/v1/*.proto` — a directory
+`.dockerignore` excluded. It built locally, where the files are there, and
+failed only inside the container. Finding 43 for the fifth time, and the
+fifth different directory.
+
+EMQX's `peer_cert_as_clientid` belongs in the `mqtt` block. It is not an
+`ssl_options` key and not a listener key; EMQX refuses to boot for either,
+and only its own log says which. Two cycles, each several minutes, for one
+line of configuration — the cost of a component whose configuration is only
+validated at runtime.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

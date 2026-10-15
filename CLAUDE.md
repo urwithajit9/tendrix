@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **547 tests**.
+  `crates/terrarium`. The workspace is at **568 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -52,8 +52,16 @@ pure safety-critical core. Start with:
   `POST /v1/devices/enroll` and EMQX mTLS: a device certificate can
   publish and subscribe under `canopy/<its site>/` and nowhere else,
   proved against the real broker by `make canopy-check` (48 checks).
-  `canopy-ingest` and `canopy-workers` still do nothing. **Next:
-  P3-T05**, ingest — the first task with real messages to read.
+  P3-T05 ✅ added ingest: EMQX's rule engine forwards every
+  `canopy/+/up/#` message to `canopy-ingest`, which decodes the protobuf
+  and writes to TimescaleDB (CLD-009 — an MQTT client of its own would
+  need a TLS stack `cargo deny` refuses). `canopy-workers` still does
+  nothing. **Next: P3-T06**, the REST API.
+* **Two things are waiting on you, not on code.** Genome gained
+  `TelemetryBatch` and `CloudEvent` in P3-T05, so a new `core-vX.Y.Z`
+  tag is needed before the firmware or Pollen can use them (DEC-021).
+  And P3-T05's throughput box names the *reference VPS*: measured here
+  at 2,265 msg/s, but only P3-T12 can tick it.
 * **`canopy-api ca-init` runs once before the stack**, and writes
   `root.key`, which an owner is told to move off the machine. EMQX cannot
   start without the chain, and canopy-api refuses to invent an authority

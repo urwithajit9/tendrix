@@ -113,11 +113,34 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - A mutation check found a real bug: the wildcard rule would have denied a
     hub its own `canopy/<site>/down/#`. DEVELOPMENT.md finding 52.
 
-### P3-T05 — canopy-ingest ⬜
-- **Note:** devices can connect now (P3-T04), so this is the first task with
-  real messages arriving to read.
-- **Spec:** 07 §7.1 · **Depends on:** P1-T05, P3-T02 · **Size:** M · 🤖
-- **Done when:** [ ] 1,000 msg/s sustained into TimescaleDB on the reference VPS; [ ] malformed messages rejected and counted
+### P3-T05 — canopy-ingest ✅ (one box is 👤, see below)
+- **Spec:** 07 §7.1, CLD-009 · **Depends on:** P1-T05, P3-T02 · **Size:** M · 🤖
+- **Done when:** [ ] 1,000 msg/s sustained into TimescaleDB **on the reference VPS**; [x] malformed messages rejected and counted
+- **Notes:**
+  - **The throughput box stays unticked on purpose.** It names the reference
+    VPS, and no measurement taken anywhere else is evidence for it — the same
+    line P1-T16a draws. Measured on a development machine: **2,265 msg/s**
+    for single-reading messages and **36,865 rows/s** for 20-reading
+    batches, both comfortably past the figure. `cargo test --release -p
+    tendrix-canopy-ingest --test throughput -- --ignored` runs it, and CI's
+    nightly job does. **P3-T12 ticks this box on the VPS.**
+  - **CLD-009 is new**: ingest receives from EMQX's rule engine rather than
+    subscribing itself. §7.1's two rows contradicted each other; the reason
+    for the half that was chosen is written there. An MQTT client would need
+    its own TLS stack and `rumqttc`'s carries five open advisories.
+  - **Genome gained `TelemetryBatch` and `CloudEvent`.** `buf lint` and `buf
+    breaking` pass. **A new `core-vX.Y.Z` tag is needed before the firmware
+    or Pollen can use them** — 👤, a release decision (DEC-021).
+  - A batch is written with one `unnest` statement, not a row at a time;
+    that is most of the throughput. Resends replace rather than duplicate
+    (FW-003), which the first version of the capacity test fell over: it
+    reused timestamps and measured PostgreSQL discarding duplicates.
+  - Refusals are `400`, never `5xx`: EMQX retries a `5xx`, and retrying a
+    payload that will never decode is a loop that outlives the device.
+  - `make canopy-check` is 54 checks and now drives a real `TelemetryBatch`
+    from a real device certificate through the broker into TimescaleDB,
+    checks the value survived, and checks a malformed message is counted and
+    writes nothing.
 
 ### P3-T06 — REST API ⬜
 - **Spec:** 07 §7.4, CLD-030…033 · **Depends on:** P3-T03 · **Size:** XL · 🤖
@@ -147,5 +170,9 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 ### P3-T12 — Deploy to a VPS 👤 ⬜
 - **Also:** SMTP delivery, deferred from P3-T03 — `canopy-api` refuses to
   start with `CANOPY_SMTP_URL` set until there is an implementation behind it.
+- **Also:** P3-T05's throughput box. Run `cargo test --release -p
+  tendrix-canopy-ingest --test throughput -- --ignored --nocapture` on the
+  reference VPS and record the figure; that is the measurement CLD-032 asks
+  for, and nowhere else counts.
 - **Depends on:** P3-T01…T11 · **Size:** S · 👤 VPS + domain + DNS
 - **Done when:** [ ] `https://api.<domain>/v1/openapi.json` reachable; [ ] a hub enrols against it

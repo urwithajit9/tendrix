@@ -6,7 +6,12 @@ terrarium-out/
 .git/
 *.deb
 docs/
-genome/
-infra/
 packaging/
 scripts/
+# NOT genome/: `crates/genome`'s build script generates the wire types from
+# `genome/tendrix/v1/*.proto` at build time, and canopy-ingest decodes them.
+# Excluding it built fine locally — the files are there — and failed only
+# inside the container, which is finding 43 for the fifth time.
+# NOT infra/: nothing in it is needed by the build, but excluding a
+# directory the Dockerfile itself lives in is a trap waiting for the next
+# person to add a file there and wonder why it is missing.

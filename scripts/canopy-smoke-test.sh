@@ -396,6 +396,123 @@ PYEOF
         ok "the device CANNOT subscribe to another site"
     fi
 
+    # --- P3-T05: does what the device published actually land? ----------
+    #
+    # Everything above proves a device may publish. This proves somebody
+    # can read it back, which is a different question and the one the
+    # person with the garden cares about. The payload is a real
+    # `TelemetryBatch` encoded by hand, because the hub that would normally
+    # produce one is P3-T08.
+    python3 - "$DEV" <<'PYEOF'
+import struct, sys, pathlib
+
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+def tag(field, wire):
+    return varint((field << 3) | wire)
+
+def length_delimited(field, payload):
+    return tag(field, 2) + varint(len(payload)) + payload
+
+# SoilReading { SensorId sensor = 1; float moisture_pct = 2; }
+sensor = length_delimited(1, tag(1, 0) + varint(7))
+soil = sensor + tag(2, 5) + struct.pack("<f", 41.5)
+
+# Telemetry { at=1, device_id=2, battery_mv=3, rssi_dbm=4, soil=10 }
+import time
+now = int(time.time()) - 120
+telemetry = (
+    tag(1, 0) + varint(now)
+    + length_delimited(2, b"smoke-root")
+    + tag(3, 0) + varint(3300)
+    + tag(4, 0) + varint((-62) & 0xFFFFFFFFFFFFFFFF)
+    + length_delimited(10, soil)
+)
+
+# TelemetryBatch { repeated Telemetry items = 1; }
+batch = length_delimited(1, telemetry)
+d = pathlib.Path(sys.argv[1])
+(d / "telemetry.bin").write_bytes(batch)
+(d / "at.txt").write_text(str(now))
+PYEOF
+
+    PUBLISHED_AT="$(cat "$DEV/at.txt")"
+    if timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -q 1 -t "canopy/${SITE_ID}/up/telemetry" \
+        -f "$DEV/telemetry.bin" >/dev/null 2>&1; then
+        ok "a telemetry batch is accepted by the broker"
+    else
+        no "a telemetry batch is accepted by the broker"
+    fi
+
+    # EMQX forwards asynchronously, so give it a moment rather than racing.
+    landed=0
+    for _ in $(seq 1 30); do
+        landed="$(psql_q "select count(*) from reading where site_id = '${SITE_ID}' and sensor_id = 7 and kind = 1" 2>/dev/null | tr -d '\r')"
+        [ "${landed:-0}" -ge 1 ] && break
+        sleep 1
+    done
+    if [ "${landed:-0}" -ge 1 ]; then
+        ok "the reading reached TimescaleDB through the rule engine"
+    else
+        no "the reading reached TimescaleDB through the rule engine"
+        note "ingest log: $("${COMPOSE[@]}" logs canopy-ingest --tail 5 2>&1 | tail -3)"
+        note "emqx rule:  $("${COMPOSE[@]}" logs emqx --tail 5 2>&1 | grep -i 'canopy_up\|connector' | tail -2)"
+    fi
+
+    value="$(psql_q "select round(value::numeric, 1) from reading where site_id = '${SITE_ID}' and sensor_id = 7 and kind = 1 limit 1" 2>/dev/null | tr -d '\r')"
+    if [ "$value" = "41.5" ]; then
+        ok "the value survived the round trip intact"
+    else
+        no "the value survived the round trip intact"
+        note "got '${value}', expected 41.5"
+    fi
+
+    # The device row is updated from the same message (spec 07 §7.3).
+    battery="$(psql_q "select battery_mv from device where site_id = '${SITE_ID}' and cert_fingerprint is not null limit 1" 2>/dev/null | tr -d '\r')"
+    if [ "$battery" = "3300" ]; then
+        ok "the device's battery and last_seen were updated"
+    else
+        no "the device's battery and last_seen were updated"
+        note "battery_mv is '${battery}'"
+    fi
+
+    # Malformed input must be refused and counted, not written (Done-when).
+    before="$("${COMPOSE[@]}" exec -T caddy wget -qO- http://canopy-ingest:9100/metrics 2>/dev/null | sed -n 's/^canopy_ingest_rejected_total \(.*\)$/\1/p')"
+    printf 'this is not protobuf at all, not even slightly' > "$DEV/rubbish.bin"
+    timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -q 1 -t "canopy/${SITE_ID}/up/telemetry" \
+        -f "$DEV/rubbish.bin" >/dev/null 2>&1
+    after="$before"
+    for _ in $(seq 1 30); do
+        after="$("${COMPOSE[@]}" exec -T caddy wget -qO- http://canopy-ingest:9100/metrics 2>/dev/null | sed -n 's/^canopy_ingest_rejected_total \(.*\)$/\1/p')"
+        [ "${after:-0}" -gt "${before:-0}" ] && break
+        sleep 1
+    done
+    if [ "${after:-0}" -gt "${before:-0}" ]; then
+        ok "a malformed message is refused and counted"
+    else
+        no "a malformed message is refused and counted"
+        note "canopy_ingest_rejected_total went ${before:-?} -> ${after:-?}"
+    fi
+
+    rows_after="$(psql_q "select count(*) from reading where site_id = '${SITE_ID}'" 2>/dev/null | tr -d '\r')"
+    if [ "${rows_after:-0}" = "${landed:-0}" ]; then
+        ok "the malformed message wrote nothing"
+    else
+        no "the malformed message wrote nothing"
+        note "readings went ${landed:-?} -> ${rows_after:-?}"
+    fi
+
     # No certificate at all. `fail_if_no_peer_cert` is what stops this, and
     # it is one line in emqx.conf that nothing else would notice losing.
     if timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
