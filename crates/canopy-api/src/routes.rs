@@ -26,7 +26,9 @@ use tendrix_canopy_db::auth::{self, RefreshOutcome};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::ca::Ca;
 use crate::config::ApiConfig;
+use crate::enrol;
 use crate::mail::{self, Mailer};
 use crate::password;
 use crate::problem::Problem;
@@ -48,6 +50,11 @@ pub struct AppState {
     pub config: Arc<ApiConfig>,
     pub mailer: Arc<dyn Mailer>,
     pub limiter: Arc<RateLimiter>,
+    /// The device CA (CLD-002).
+    pub ca: Arc<Ca>,
+    /// CLD-003's command-signing public key, in hex — what a hub pins at
+    /// enrolment. The private half lives in `config`.
+    pub command_public_key: String,
     /// The clock, as a function, so a test can hold time still.
     pub now: Arc<dyn Fn() -> OffsetDateTime + Send + Sync>,
 }
@@ -60,17 +67,26 @@ impl std::fmt::Debug for AppState {
 
 impl AppState {
     #[must_use]
-    pub fn new(pool: PgPool, config: ApiConfig, mailer: Arc<dyn Mailer>) -> Self {
+    pub fn new(
+        pool: PgPool,
+        config: ApiConfig,
+        mailer: Arc<dyn Mailer>,
+        ca: Arc<Ca>,
+        command_public_key: String,
+    ) -> Self {
         Self {
             pool,
             config: Arc::new(config),
             mailer,
             limiter: Arc::new(RateLimiter::default()),
+            ca,
+            command_public_key,
             now: Arc::new(OffsetDateTime::now_utc),
         }
     }
 
-    fn now(&self) -> OffsetDateTime {
+    #[must_use]
+    pub fn now(&self) -> OffsetDateTime {
         (self.now)()
     }
 }
@@ -85,6 +101,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/verify", post(verify).get(verify_by_link))
         .route("/v1/auth/password-reset", post(request_reset))
         .route("/v1/auth/password-reset/confirm", post(confirm_reset))
+        // CLD-002's enrolment (spec 06 §6.5).
+        .route("/v1/sites/{id}/claim-tokens", post(enrol::claim_token))
+        .route("/v1/devices/enroll", post(enrol::enroll))
+        // What EMQX asks, on its own network and deliberately outside
+        // `/v1` — Caddy proxies `/v1/*` and nothing else, so these are not
+        // reachable from the internet (spec 06 §6.7).
+        .route("/internal/emqx/authn", post(enrol::emqx_authn))
+        .route("/internal/emqx/authz", post(enrol::emqx_authz))
         .with_state(state)
 }
 
@@ -134,12 +158,18 @@ pub struct ResetRequest {
 
 // --- helpers --------------------------------------------------------------
 
-/// A fresh secret, and the digest to store beside it.
-fn new_token() -> (String, [u8; 32]) {
+/// A fresh secret: 32 bytes of randomness, in hex.
+#[must_use]
+pub fn new_secret() -> String {
     use rand::RngCore as _;
     let mut bytes = [0_u8; TOKEN_BYTES];
     rand::thread_rng().fill_bytes(&mut bytes);
-    let secret = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A fresh secret, and the digest to store beside it.
+fn new_token() -> (String, [u8; 32]) {
+    let secret = new_secret();
     let digest = auth::digest(secret.as_bytes());
     (secret, digest)
 }

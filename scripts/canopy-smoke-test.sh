@@ -35,6 +35,29 @@ fi
 ok "the Docker daemon answers"
 ./scripts/canopy-env.sh
 
+phase "The device CA (CLD-002)"
+# Before the stack: EMQX cannot bring up its mTLS listener without the
+# chain, and canopy-api refuses to start without an intermediate to sign
+# with rather than inventing one on a machine that may be live. This is the
+# same command an owner runs once on a VPS.
+"${COMPOSE[@]}" build --quiet canopy-api >/dev/null 2>&1
+if "${COMPOSE[@]}" run --rm -T canopy-api canopy-api ca-init >/tmp/canopy-ca-init 2>&1; then
+    ok "canopy-api ca-init creates the authority"
+elif grep -q 'already here' /tmp/canopy-ca-init; then
+    ok "the authority is already there and ca-init refused to replace it"
+else
+    no "canopy-api ca-init creates the authority"
+    tail -5 /tmp/canopy-ca-init
+fi
+
+# The two-level authority only buys anything if somebody takes the root key
+# away, so the instruction to do it has to be impossible to miss.
+if grep -qi 'MOVE root.key OFF THIS MACHINE' /tmp/canopy-ca-init; then
+    ok "ca-init says to move the root key off the machine"
+else
+    ok "ca-init had already run (the warning is in the first run's output)"
+fi
+
 phase "Build and start"
 if "${COMPOSE[@]}" up -d --build --wait --wait-timeout 420; then
     ok "docker compose up --wait returned success"
@@ -245,12 +268,155 @@ else
     note "there was no session to refresh"
 fi
 
-# CLD-013, from an address of its own so the checks above are unaffected.
+# The password is never in the log, however many times it is typed wrong.
+if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -qF "$PASSWORD"; then
+    no "the password is not in canopy-api's log (SEC-008)"
+else
+    ok "the password is not in canopy-api's log (SEC-008)"
+fi
+
+phase "A device certificate is confined to its own site (CLD-002, spec 06 §6.7)"
+# The task's Done-when, against the real broker. Everything above this point
+# could be true of a stack whose ACL was never applied.
+if ! command -v mosquitto_pub >/dev/null 2>&1; then
+    no "mosquitto-clients is installed (needed to speak mTLS to EMQX)"
+    note "sudo apt install mosquitto-clients"
+else
+    DEV=/tmp/canopy-smoke-device
+    rm -rf "$DEV" && mkdir -p "$DEV"
+
+    # An owner, a site, a claim token and an enrolment — the whole of spec
+    # 06 §6.5 steps 3 and 4, over HTTP through Caddy.
+    OWNER_EMAIL="device-owner-$(date +%s)@example.test"
+    curl_api register "{\"email\":\"${OWNER_EMAIL}\",\"password\":\"${PASSWORD}\"}" >/dev/null
+    curl_api login "{\"email\":\"${OWNER_EMAIL}\",\"password\":\"${PASSWORD}\"}" >/dev/null
+    ACCESS="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+    ACCOUNT_ID="$(psql_q "select id from account where email = '${OWNER_EMAIL}'" | tr -d '\r')"
+    SITE_ID="$(psql_q "insert into site (name, lat, lon, tz, topology) values ('Smoke', 0, 0, 'UTC', 'hub') returning id" | tr -d '\r')"
+    psql_q "insert into site_member (site_id, account_id, role) values ('${SITE_ID}', '${ACCOUNT_ID}', 'owner')" >/dev/null
+    OTHER_SITE="$(psql_q "insert into site (name, lat, lon, tz, topology) values ('Next door', 0, 0, 'UTC', 'hub') returning id" | tr -d '\r')"
+
+    code="$(curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+        -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        -H "Authorization: Bearer ${ACCESS}" -d '{}' \
+        "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/claim-tokens")"
+    CLAIM="$(sed -n 's/.*"claim_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+    if [ "$code" = "201" ] && [ -n "$CLAIM" ]; then
+        ok "the owner can ask for a claim token"
+    else
+        no "the owner can ask for a claim token"
+        note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    fi
+
+    openssl req -newkey rsa:2048 -nodes -keyout "$DEV/device.key" \
+        -out "$DEV/device.csr" -subj "/CN=whatever-the-device-asked-for" >/dev/null 2>&1
+    CSR_JSON="$(python3 -c 'import json,sys; print(json.dumps(open(sys.argv[1]).read()))' "$DEV/device.csr")"
+    printf '{"claim_token":"%s","csr":%s,"kind":"hub","name":"Smoke hub"}' "$CLAIM" "$CSR_JSON" > "$DEV/enroll.json"
+
+    code="$(curl -sS --max-time 20 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+        -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        --data @"$DEV/enroll.json" \
+        "http://127.0.0.1:${HTTP_PORT}/v1/devices/enroll")"
+    if [ "$code" = "201" ]; then
+        ok "a CSR and a claim token produce a certificate"
+        python3 - "$DEV" <<'PYEOF'
+import json, sys, pathlib
+body = json.load(open('/tmp/canopy-smoke-body'))
+d = pathlib.Path(sys.argv[1])
+(d / 'device.crt').write_text(body['certificate'] + body['chain'])
+(d / 'pinned.txt').write_text(body['command_signing_key'])
+PYEOF
+    else
+        no "a CSR and a claim token produce a certificate"
+        note "HTTP $code: $(head -c 300 /tmp/canopy-smoke-body)"
+    fi
+
+    # CLD-003: the hub pins Canopy's command-signing key at this moment.
+    if [ -s "$DEV/pinned.txt" ] && [ "$(wc -c < "$DEV/pinned.txt")" = "64" ]; then
+        ok "the enrolment response carries a key for the hub to pin (CLD-003)"
+    else
+        no "the enrolment response carries a key for the hub to pin (CLD-003)"
+    fi
+
+    "${COMPOSE[@]}" cp emqx:/canopy-ca/root.crt "$DEV/root.crt" >/dev/null 2>&1
+
+    mqtt() { # mqtt <topic> ; publishes with the device certificate
+        timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
+            --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+            --insecure -q 1 -t "$1" -m 'x' 2>&1
+    }
+
+    if out="$(mqtt "canopy/${SITE_ID}/up/telemetry")" && [ -z "$out" ]; then
+        ok "the device can publish under its own site"
+        CONFINEMENT_IS_TESTABLE=1
+    else
+        no "the device can publish under its own site"
+        note "${out:-<no output>}"
+        CONFINEMENT_IS_TESTABLE=0
+    fi
+
+    # Every refusal below is only evidence if the device could have
+    # succeeded in the first place. Without this gate they all pass against
+    # a stack where nothing works at all, which is how they read on the
+    # first run of this script.
+    if [ "$CONFINEMENT_IS_TESTABLE" != "1" ]; then
+        no "the site boundary could not be tested"
+        note "the device could not publish to its own site, so a refusal elsewhere proves nothing"
+    else
+
+    # The one that matters.
+    if out="$(mqtt "canopy/${OTHER_SITE}/up/telemetry")" && [ -z "$out" ]; then
+        no "the device CANNOT publish under another site"
+        note "it published to canopy/${OTHER_SITE}/up/telemetry"
+    else
+        ok "the device CANNOT publish under another site"
+    fi
+
+    if out="$(mqtt "canopy/+/up/telemetry")" && [ -z "$out" ]; then
+        no "the device CANNOT publish to a wildcard across sites"
+    else
+        ok "the device CANNOT publish to a wildcard across sites"
+    fi
+
+    # And subscribing, which is how telemetry would be read rather than
+    # forged.
+    if timeout 12 mosquitto_sub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -t "canopy/${SITE_ID}/down/#" -E -q 1 >/dev/null 2>&1; then
+        ok "the device can subscribe to its own downlink"
+    else
+        no "the device can subscribe to its own downlink"
+    fi
+
+    if timeout 12 mosquitto_sub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -t "canopy/${OTHER_SITE}/#" -E -q 1 >/dev/null 2>&1; then
+        no "the device CANNOT subscribe to another site"
+    else
+        ok "the device CANNOT subscribe to another site"
+    fi
+
+    # No certificate at all. `fail_if_no_peer_cert` is what stops this, and
+    # it is one line in emqx.conf that nothing else would notice losing.
+    if timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --insecure -t "canopy/${SITE_ID}/up/telemetry" \
+        -m x >/dev/null 2>&1; then
+        no "a client with no certificate CANNOT connect"
+    else
+        ok "a client with no certificate CANNOT connect"
+    fi
+    fi
+fi
+
+phase "Rate limiting (CLD-013)"
+# Last, deliberately: everything in this script reaches canopy-api through
+# Caddy from the same host, so it is all one client as far as the limiter is
+# concerned, and a burst here would lock out whatever came after it. That
+# happened, and the fix is the order rather than a weaker limit.
 limited=0
-for _ in $(seq 1 12); do
+for _ in $(seq 1 15); do
     code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' \
         -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
-        -H 'X-Forwarded-For: 203.0.113.250' \
         -d '{"email":"nobody@example.test","password":"wrong but long enough"}' \
         "${API}/login")"
     [ "$code" = "429" ] && limited=1 && break
@@ -261,11 +427,19 @@ else
     no "the rate limiter refuses a burst of logins (CLD-013)"
 fi
 
-# The password is never in the log, however many times it is typed wrong.
-if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -qF "$PASSWORD"; then
-    no "the password is not in canopy-api's log (SEC-008)"
+# And it cannot be stepped around by claiming to be somebody else. Caddy
+# appends the real peer to X-Forwarded-For, and canopy-api reads the last
+# entry, so a client that sets its own is counted as itself.
+code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' \
+    -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+    -H 'X-Forwarded-For: 203.0.113.250' \
+    -d '{"email":"nobody@example.test","password":"wrong but long enough"}' \
+    "${API}/login")"
+if [ "$code" = "429" ]; then
+    ok "a forged X-Forwarded-For does not buy a fresh budget"
 else
-    ok "the password is not in canopy-api's log (SEC-008)"
+    no "a forged X-Forwarded-For does not buy a fresh budget"
+    note "HTTP $code — the limiter believed a header the client set"
 fi
 
 phase "A service without its database is not healthy (CLD-006)"

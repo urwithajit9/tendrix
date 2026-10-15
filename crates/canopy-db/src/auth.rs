@@ -370,3 +370,197 @@ pub async fn sweep_expired(pool: &PgPool, now: OffsetDateTime) -> Result<u64, Db
         .rows_affected();
     Ok(refresh + links)
 }
+
+// --- claim tokens and enrolment (PRO-051, CLD-002) ------------------------
+
+/// A claim token, once it has been spent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Claim {
+    pub id: Uuid,
+    pub site_id: Uuid,
+}
+
+/// Issue a claim token for a site.
+///
+/// # Errors
+/// If the write fails.
+pub async fn create_claim_token(
+    pool: &PgPool,
+    site_id: Uuid,
+    issued_by: Uuid,
+    token_hash: &[u8; 32],
+    expires_at: OffsetDateTime,
+) -> Result<Uuid, DbError> {
+    Ok(sqlx::query_scalar(
+        "insert into claim_token (site_id, issued_by, token_hash, expires_at)
+         values ($1, $2, $3, $4) returning id",
+    )
+    .bind(site_id)
+    .bind(issued_by)
+    .bind(token_hash.as_slice())
+    .bind(expires_at)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Spend a claim token (PRO-051: single-use).
+///
+/// Conditional and atomic for the same reason as [`take_refresh`]: two
+/// devices presenting the same token at once must not both be enrolled, and
+/// a read followed by a write would let them.
+///
+/// # Errors
+/// If the query fails.
+pub async fn take_claim_token(
+    pool: &PgPool,
+    token_hash: &[u8; 32],
+    now: OffsetDateTime,
+) -> Result<Option<Claim>, DbError> {
+    Ok(sqlx::query_as::<_, (Uuid, Uuid)>(
+        "update claim_token set used_at = $2
+         where token_hash = $1 and used_at is null and expires_at > $2
+         returning id, site_id",
+    )
+    .bind(token_hash.as_slice())
+    .bind(now)
+    .fetch_optional(pool)
+    .await?
+    .map(|(id, site_id)| Claim { id, site_id }))
+}
+
+/// Record a device against the claim token that enrolled it.
+///
+/// # Errors
+/// If a write fails, or the fingerprint already belongs to another device.
+pub async fn record_enrolment(
+    pool: &PgPool,
+    claim: Claim,
+    kind: &str,
+    name: &str,
+    fingerprint: &str,
+    not_after: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<Uuid, DbError> {
+    let mut tx = pool.begin().await?;
+    let device: Uuid = sqlx::query_scalar(
+        "insert into device (site_id, kind, name, cert_fingerprint, enrolled_at, cert_not_after)
+         values ($1, $2, $3, $4, $5, $6) returning id",
+    )
+    .bind(claim.site_id)
+    .bind(kind)
+    .bind(name)
+    .bind(fingerprint)
+    .bind(now)
+    .bind(not_after)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query("update claim_token set used_by_device = $2 where id = $1")
+        .bind(claim.id)
+        .bind(device)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(device)
+}
+
+/// Which device holds this certificate, and at which site.
+///
+/// EMQX asks this on connection and on every topic it has not cached, so it
+/// is deliberately one indexed lookup and nothing else.
+///
+/// # Errors
+/// If the query fails.
+pub async fn device_by_fingerprint(
+    pool: &PgPool,
+    fingerprint: &str,
+) -> Result<Option<(Uuid, Uuid)>, DbError> {
+    Ok(sqlx::query_as::<_, (Uuid, Uuid)>(
+        "select id, site_id from device where cert_fingerprint = $1",
+    )
+    .bind(fingerprint)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Which device is this, by the name on its certificate?
+///
+/// # Errors
+/// If the query fails.
+pub async fn device_site(pool: &PgPool, device: Uuid) -> Result<Option<Uuid>, DbError> {
+    Ok(
+        sqlx::query_scalar::<_, Uuid>("select site_id from device where id = $1")
+            .bind(device)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// What role an account has at a site, if any (spec 07 §7.4).
+///
+/// An expired membership is no membership: a guest invited until Sunday
+/// stops being one on Monday without anybody having to delete the row.
+///
+/// # Errors
+/// If the query fails.
+pub async fn role_at_site(
+    pool: &PgPool,
+    account: Uuid,
+    site: Uuid,
+    now: OffsetDateTime,
+) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(
+        "select role from site_member
+         where account_id = $1 and site_id = $2
+           and (expires_at is null or expires_at > $3)",
+    )
+    .bind(account)
+    .bind(site)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Record an enrolment under an identifier Canopy has already put in a
+/// certificate.
+///
+/// The device id is chosen before the certificate is signed, because the
+/// certificate's common name *is* the device id — letting the database pick
+/// one afterwards would mean the two disagreed.
+///
+/// # Errors
+/// If a write fails, or the fingerprint already belongs to another device.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_enrolment_with_id(
+    pool: &PgPool,
+    device: Uuid,
+    claim: Claim,
+    kind: &str,
+    name: &str,
+    fingerprint: &str,
+    not_after: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<Uuid, DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "insert into device (id, site_id, kind, name, cert_fingerprint, enrolled_at, cert_not_after)
+         values ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(device)
+    .bind(claim.site_id)
+    .bind(kind)
+    .bind(name)
+    .bind(fingerprint)
+    .bind(now)
+    .bind(not_after)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("update claim_token set used_by_device = $2 where id = $1")
+        .bind(claim.id)
+        .bind(device)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(device)
+}

@@ -23,6 +23,8 @@ x-canopy-service: &canopy-service
   depends_on:
     postgres:
       condition: service_healthy
+  volumes:
+    - canopy-ca:/canopy-ca
   environment:
     CANOPY_ADMIN_ADDR: 0.0.0.0:9100
     CANOPY_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
@@ -31,6 +33,8 @@ x-canopy-service: &canopy-service
     CANOPY_JWT_SIGNING_KEY: ${CANOPY_JWT_SIGNING_KEY:?set CANOPY_JWT_SIGNING_KEY in .env}
     CANOPY_MAIL_FROM: ${CANOPY_MAIL_FROM}
     CANOPY_SMTP_URL: ${CANOPY_SMTP_URL}
+    CANOPY_CA_DIR: /canopy-ca
+    CANOPY_MQTT_HOSTS: ${CANOPY_MQTT_HOSTS}
     RUST_LOG: ${CANOPY_LOG}
 
 services:
@@ -63,12 +67,22 @@ services:
       EMQX_NODE__NAME: emqx@127.0.0.1
       EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?set EMQX_NODE_COOKIE in .env}
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:?set EMQX_DASHBOARD_PASSWORD in .env}
+    depends_on:
+      # EMQX cannot bring up its mTLS listener without the CA chain, and it
+      # asks canopy-api about every connection, so starting first would mean
+      # refusing every device for as long as the API took to come up.
+      canopy-api:
+        condition: service_healthy
     ports:
-      # The device listener (CLD-002). The 1883 plaintext listener and the
-      # 18083 dashboard stay on the Compose network.
+      # The device listener (CLD-002). The dashboard stays on the Compose
+      # network, and the plaintext listeners are disabled in emqx.conf.
       - "${CANOPY_MQTT_PORT}:8883"
     volumes:
       - emqx-data:/opt/emqx/data
+      - ./emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      # Read-only: EMQX verifies the certificates Canopy issued and holds
+      # its own server key, and has no business with the signing key.
+      - canopy-ca:/canopy-ca:ro
     healthcheck:
       test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
       interval: 10s
@@ -132,3 +146,5 @@ volumes:
   postgres-data:
   emqx-data:
   caddy-data:
+  # The device CA (CLD-002). canopy-api writes it, EMQX reads it.
+  canopy-ca:

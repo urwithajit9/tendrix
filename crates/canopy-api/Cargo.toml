@@ -24,6 +24,11 @@ axum = { version = "0.8", default-features = false, features = [
 # CLD-010. Argon2id, with the salt generated per hash.
 argon2 = "0.6"
 base64 = "0.22"
+# CLD-002's device CA. `x509-parser` so a device's CSR can be parsed *and*
+# its self-signature verified — that signature is the only evidence the
+# requester holds the key it is asking for a certificate over.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "x509-parser"] }
+sha2 = "0.10"
 # CLD-011's EdDSA. The JWT itself is written out in `token.rs`; see the note
 # there on why this is not `jsonwebtoken`.
 ed25519-dalek = "3"
@@ -42,6 +47,10 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
+# For the tests that read what the CA actually put in a certificate, rather
+# than trusting the parameters it was given.
+x509-parser = "0.16"
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5", features = ["util"] }
 

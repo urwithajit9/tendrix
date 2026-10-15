@@ -607,6 +607,24 @@ choices:
     file is right, `scripts/canopy-smoke-test.sh` says what it describes
     comes up, and CI runs both. Neither one subsumes the other.
 
+52. **A surviving mutation is not always a missing test; sometimes it is a
+    line that should not be there.** (P3-T04.) The EMQX authorisation rule
+    began with a blanket refusal of `+` and `#` in any topic — a sensible
+    looking guard against `canopy/+/up/telemetry`, a subscription to every
+    garden in Canopy. Deleting it broke no test, which by the usual reading
+    means the tests were weak. They were, but chasing *why* found something
+    better: the refusal did no work the site-prefix comparison was not
+    already doing, because `+` is not a site identifier and never matches
+    one. What it *did* do was deny a hub its own `canopy/<site>/down/#`,
+    which is the only subscription the feature exists for, and nothing
+    would have noticed until a hub was put in front of it.
+
+    The line is gone and the tests now cover both halves — wildcards below
+    the site allowed, a wildcard in the site segment refused. Worth
+    recording because the instinct on a surviving mutation is to write a
+    test that pins the behaviour, and here that instinct would have
+    cemented a bug.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
@@ -969,6 +987,66 @@ makes the service refuse to start, because a VPS whose operator believes
 mail is being sent while every reset link lands in a container log is worse
 than one that will not start. **CLD-012 (TOTP) is priority S** and is not in
 this task's list.
+
+### P3-T04 (done)
+
+The Tendrix device CA (CLD-002), claim tokens (PRO-051), enrolment, and the
+mTLS boundary at EMQX (spec 06 §6.7). Canopy's command-signing key (CLD-003)
+is created here too and handed to each device at enrolment, which is the one
+moment a hub learns what to pin.
+
+**Three rules the issuing path follows**, and each is a test that reads the
+certificate rather than the parameters it was given. The device chooses its
+key and *Canopy* chooses its name — a CA that signs the subject it was asked
+for is not an authority over anything. A leaf cannot sign, or a device could
+mint its neighbours' identities. The intermediate is `pathlen:0`, so it
+cannot delegate further.
+
+The first version of the subject test compared the bookkeeping strings
+Canopy fills in beside the certificate, and passed happily against an
+`issue` that copied the requested subject straight through. It reads the DER
+now. A test that checks the struct rather than the artefact is checking the
+thing that cannot be wrong.
+
+**Authorisation is a hook, not a file of rules.** EMQX asks `canopy-api`
+about every connection and every topic. A file ACL would have to be
+regenerated and reloaded on every enrolment, and a device deleted at four
+o'clock would keep its access until somebody noticed; the hook asks the
+database, where the answer already lives. `no_match = deny`, so a
+`canopy-api` that is merely unreachable does not become an open broker, and
+`site_of` returns `None` on a database error for the same reason.
+
+**Two deployment faults that no unit test could see**, both found by the
+first `docker compose up` — finding 43's shape for the fourth time. A fresh
+named volume arrives owned by root, so `ca-init` running as a non-root user
+could not write a byte of it; the Dockerfile creates `/canopy-ca` with the
+right owner, because Docker copies a new volume's ownership from the image.
+And EMQX runs as a different user from a different upstream image, so the
+server key it has to read cannot be 0600 — the signing material still is,
+which is the division that matters, and a test now pins both halves.
+
+Mounting `emqx.conf` *replaces* the image's configuration rather than adding
+to it, so the settings EMQX requires before it will boot have to be repeated
+there. Its own logs said which.
+
+**My smoke test was poisoned by a control working correctly.** Everything in
+it reaches `canopy-api` through Caddy from one host, so it is all one client
+to the rate limiter — and the CLD-013 burst locked out the enrolment phase
+that followed. The fix is the order, not a weaker limit. It also confirmed
+something worth having a check for: Caddy *appends* the real peer to
+`X-Forwarded-For` and `canopy-api` reads the last entry, so a client that
+sets its own header is still counted as itself. The smoke test asserts that
+now.
+
+And once more: five refusal checks passed while the device had no
+certificate at all. "Cannot publish to another site" is free when nothing
+can publish anywhere. They are gated on the matching positive case now
+(findings 44 and 47).
+
+The honest compromise in CLD-002: `ca-init` writes `root.key` to disk,
+because a program cannot take a key offline for you. It says so in those
+words, `canopy-api` never reads that file again, and it warns at every
+startup for as long as the file is still there.
 
 ## Next steps
 

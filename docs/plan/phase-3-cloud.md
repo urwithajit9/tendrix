@@ -88,12 +88,34 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     minute. That is the trade CLD-013 chose; the tests pin the blast radius
     to the targeted account and require the window to lift.
 
-### P3-T04 — Device CA and enrolment ⬜
-- **Spec:** CLD-002, PRO-051, PRO-052 · **Depends on:** P3-T02 · **Size:** L · 🤖
+### P3-T04 — Device CA and enrolment ✅
+- **Spec:** CLD-002, CLD-003, PRO-051, PRO-052 · **Depends on:** P3-T02 · **Size:** L · 🤖
 - **Do:** offline root + online intermediate (`rcgen`), claim tokens, `POST /devices/enroll` (CSR → cert), EMQX configured for mTLS with per-site ACL (via EMQX HTTP auth/ACL hook to canopy-api or file-based ACL with CN = device ID).
-- **Done when:** [ ] a device cert can only publish/subscribe under its own `canopy/<site_id>/`; [ ] expired/used claim tokens rejected
+- **Done when:** [x] a device cert can only publish/subscribe under its own `canopy/<site_id>/`; [x] expired/used claim tokens rejected
+- **Notes:**
+  - Both boxes are verified against the real broker by
+    `scripts/canopy-smoke-test.sh` (48 checks): a real CSR, a real
+    certificate, real mTLS, and the refusals gated on the matching positive
+    case so they cannot pass vacuously.
+  - **CLD-003 landed here too.** The command-signing key is created by
+    `ca-init` and returned at enrolment, because that is the only moment a
+    hub has to pin it. It is deliberately a different key from the JWT
+    signing key and from the CA.
+  - Authorisation is an EMQX HTTP hook into `canopy-api`, not a file ACL: a
+    file would need regenerating on every enrolment, and a deleted device
+    would keep its access. `no_match = deny`, and a database error denies.
+  - `ca-init` is a separate command run once before the stack, because EMQX
+    cannot start without the chain and `canopy-api` refuses to invent an
+    authority on a machine that may be live. It writes `root.key` and says,
+    loudly, to move it off the machine — a program cannot do that part.
+  - **PRO-052 (factory reset re-claim) is firmware**, P2-T04's territory;
+    nothing in Canopy needs to change for it beyond what is here.
+  - A mutation check found a real bug: the wildcard rule would have denied a
+    hub its own `canopy/<site>/down/#`. DEVELOPMENT.md finding 52.
 
 ### P3-T05 — canopy-ingest ⬜
+- **Note:** devices can connect now (P3-T04), so this is the first task with
+  real messages arriving to read.
 - **Spec:** 07 §7.1 · **Depends on:** P1-T05, P3-T02 · **Size:** M · 🤖
 - **Done when:** [ ] 1,000 msg/s sustained into TimescaleDB on the reference VPS; [ ] malformed messages rejected and counted
 

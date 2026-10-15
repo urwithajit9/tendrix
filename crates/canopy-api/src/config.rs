@@ -12,6 +12,11 @@ use crate::token::{KeyError, SigningKey};
 
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
+    /// Where the device CA lives (CLD-002). Shared read-only with EMQX.
+    pub ca_dir: std::path::PathBuf,
+    /// The names devices will reach the MQTT listener at, for the server
+    /// certificate's subject alternative names.
+    pub mqtt_hosts: Vec<String>,
     /// Where the REST API listens. Caddy proxies to this; it is not
     /// published to the host.
     pub listen: SocketAddr,
@@ -74,6 +79,12 @@ impl ApiConfig {
             .map(Secret::new);
 
         Ok(Self {
+            ca_dir: std::path::PathBuf::from(required("CANOPY_CA_DIR")?),
+            mqtt_hosts: required("CANOPY_MQTT_HOSTS")?
+                .split(',')
+                .map(|h| h.trim().to_owned())
+                .filter(|h| !h.is_empty())
+                .collect(),
             listen,
             public_url: required("CANOPY_SITE_ADDRESS")?
                 .trim_end_matches('/')

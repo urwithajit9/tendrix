@@ -31,4 +31,9 @@ COPY --from=build \
     /src/target/release/canopy-ingest \
     /src/target/release/canopy-workers \
     /usr/local/bin/
+# The CA volume (CLD-002). Docker copies a fresh named volume's ownership
+# from the image's directory, so creating it here is what lets canopy-api
+# write to it as a non-root user — otherwise the volume arrives owned by
+# root and `ca-init` cannot write a byte.
+RUN mkdir -p /canopy-ca && chown canopy:canopy /canopy-ca
 USER canopy

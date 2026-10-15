@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **523 tests**.
+  `crates/terrarium`. The workspace is at **547 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -48,9 +48,16 @@ pure safety-critical core. Start with:
   `/healthz`, `/metrics`), `crates/canopy-db` holds the schema, migrations
   and queries. P3-T03 ✅ added `/v1/auth/*` — accounts, argon2id, EdDSA
   access tokens, rotating refresh tokens with replay detection, rate
-  limits — behind Caddy. `canopy-ingest` and `canopy-workers` still do
-  nothing (P3-T05, P3-T09/T10). **Next: P3-T04**, the device CA and
-  enrolment.
+  limits — behind Caddy. P3-T04 ✅ added the device CA, claim tokens,
+  `POST /v1/devices/enroll` and EMQX mTLS: a device certificate can
+  publish and subscribe under `canopy/<its site>/` and nowhere else,
+  proved against the real broker by `make canopy-check` (48 checks).
+  `canopy-ingest` and `canopy-workers` still do nothing. **Next:
+  P3-T05**, ingest — the first task with real messages to read.
+* **`canopy-api ca-init` runs once before the stack**, and writes
+  `root.key`, which an owner is told to move off the machine. EMQX cannot
+  start without the chain, and canopy-api refuses to invent an authority
+  on a machine that may be live.
 * Two things in Canopy are deliberately absent and will bite if forgotten:
   **SMTP** (links go to `canopy-api`'s log; a set `CANOPY_SMTP_URL` refuses
   to start — P3-T12) and **TOTP** (CLD-012, priority S).

@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tendrix_canopy_api::mail::{LogMailer, Mailer};
-use tendrix_canopy_api::{router, ApiConfig, AppState};
+use tendrix_canopy_api::{castore, router, ApiConfig, AppState};
 use tendrix_canopy_common::service;
 use tendrix_canopy_db as db;
 
@@ -21,6 +21,12 @@ use tendrix_canopy_db as db;
 /// (CLD-008). It is a separate command rather than a flag on startup: a
 /// demo site is for a laptop, and a VPS should have to ask for it by name.
 const SEED: &str = "seed-demo";
+
+/// `canopy-api ca-init` creates the device CA (CLD-002). Run once, before
+/// the stack starts: EMQX cannot bring up its mTLS listener without the
+/// chain, and `canopy-api` refuses to start without an intermediate to sign
+/// with rather than quietly inventing one on a machine that may be live.
+const CA_INIT: &str = "ca-init";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -31,6 +37,22 @@ async fn main() -> anyhow::Result<()> {
         db::migrate(&pool).await?;
         let site = db::seed::demo(&pool).await?;
         tracing::info!(%site, "the demo site is ready");
+        return Ok(());
+    }
+
+    if std::env::args().nth(1).as_deref() == Some(CA_INIT) {
+        tendrix_canopy_common::telemetry::init("canopy-api");
+        let config = ApiConfig::from_env()?;
+        let material = castore::init(&config.ca_dir, &config.public_url, &config.mqtt_hosts)?;
+        let _ = material;
+        let root_key = config.ca_dir.join("root.key");
+        tracing::warn!(
+            path = %root_key.display(),
+            "the device CA is ready. MOVE root.key OFF THIS MACHINE AND DELETE \
+             IT: it is the trust anchor every Tendrix device will carry, \
+             Canopy never reads it again, and the only thing it is needed for \
+             is issuing a replacement intermediate years from now."
+        );
         return Ok(());
     }
 
@@ -56,8 +78,25 @@ async fn main() -> anyhow::Result<()> {
             });
 
             let mailer = mailer(&api_config)?;
+            let loaded = castore::load(&api_config.ca_dir)?;
+            if castore::root_key_present(&api_config.ca_dir) {
+                tracing::warn!(
+                    "root.key is still in {}. The two-level authority only \
+                     buys anything once it is somewhere else.",
+                    api_config.ca_dir.display()
+                );
+            }
+            let command_public_key = loaded.command_key.public_key_hex();
+            tracing::info!(%command_public_key, "the device CA is loaded");
+
             let listen = api_config.listen;
-            let state = AppState::new(pool, api_config, mailer);
+            let state = AppState::new(
+                pool,
+                api_config,
+                mailer,
+                Arc::new(loaded.ca),
+                command_public_key,
+            );
 
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!(%listen, "the API is on /v1");
