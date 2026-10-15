@@ -128,7 +128,7 @@ pub fn run_tendrix(sc: &Scenario) -> RunResult {
     let mut now = Ts(0);
     while now < end {
         world.step(now, STEP_S);
-        if now.0 % HOUR == 0 {
+        if now.0.is_multiple_of(HOUR) {
             hourly.push((now, world.moisture.clone()));
         }
 
@@ -230,7 +230,7 @@ pub fn run_tendrix(sc: &Scenario) -> RunResult {
         events.push(Event::Flow {
             lpm: world.flow_lpm(),
         });
-        if now.0 % SENSOR_EVERY_S == 0 {
+        if now.0.is_multiple_of(SENSOR_EVERY_S) {
             for (i, z) in sc.zones.iter().enumerate() {
                 if world.sensor_online(i, now) {
                     let reading = (world.moisture[i] + noise.next()).max(0.0);
@@ -501,7 +501,7 @@ pub fn run_baseline(sc: &Scenario) -> RunResult {
                 log.push(format!("{}  [person] refilled the tank", fmt_ts(now)));
             }
         }
-        if now.0 % HOUR == 0 {
+        if now.0.is_multiple_of(HOUR) {
             hourly.push((now, world.moisture.clone()));
         }
         now = now + STEP_S;

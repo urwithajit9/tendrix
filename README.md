@@ -31,7 +31,7 @@ dependencies, fully tested, and exercised end-to-end in a garden simulator.
 
 ## Quick start
 
-Requires Rust 1.80+.
+Requires Rust 1.90+.
 
 ```sh
 make check                                  # fmt, clippy and the tests

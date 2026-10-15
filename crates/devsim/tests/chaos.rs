@@ -432,7 +432,7 @@ async fn killing_services_while_watering_violates_no_safety_limit() {
 
         // 20 s in, the guards have reported and the hub is settled: start
         // asking for water, and keep asking as each run finishes.
-        if n >= 20 && n % 40 == 0 {
+        if n >= 20 && n.is_multiple_of(40) {
             let zone = sc.zones.first().expect("a zone").id;
             let _ = driver
                 .publish_raw(
@@ -458,7 +458,7 @@ async fn killing_services_while_watering_violates_no_safety_limit() {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let watering = sim.open_outputs() > 0;
 
-        if n > 25 && n % 23 == 0 && watering && !sustained_done {
+        if n > 25 && n.is_multiple_of(23) && watering && !sustained_done {
             let victim = (seed >> 33) as usize % services.len();
             if let Some(s) = services.get_mut(victim) {
                 s.kill_for(1);

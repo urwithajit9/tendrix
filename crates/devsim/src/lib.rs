@@ -322,9 +322,7 @@ impl Devsim {
                 .get(bed)
                 .copied()
                 .flatten()
-                // `is_none_or` would read better but is stable only from
-                // 1.82; the workspace targets 1.80 (Cargo.toml).
-                .map_or(true, |last| (pct - last).abs() > REPORT_ON_CHANGE_PCT);
+                .is_none_or(|last| (pct - last).abs() > REPORT_ON_CHANGE_PCT);
             if !due && !changed {
                 continue;
             }

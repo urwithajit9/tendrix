@@ -155,7 +155,7 @@ impl ZoneStateView {
             moisture_at: state.moisture.map(|m| m.at.0),
             moisture_stale: state
                 .moisture
-                .map_or(true, |m| now.saturating_sub(m.at.0) > stale_after_s),
+                .is_none_or(|m| now.saturating_sub(m.at.0) > stale_after_s),
             watering_now: state.watering_now,
             in_cycle: state.in_cycle,
             approved: state.approved,

@@ -562,6 +562,27 @@ choices:
     exercised on one architecture, and the half that differs between
     architectures was the half nobody had run.
 
+50. **`rust-version` had been wrong for months, because every CI job used
+    `stable`.** (P3-T01, found when the Canopy image would not build.) The
+    workspace claimed a minimum of 1.80. The Docker build pinned 1.83 to be
+    safely above it and failed immediately: the lockfile resolves
+    `hyper-util 0.1.21`, whose manifest needs edition 2024, which cargo 1.83
+    cannot even parse. Checking the rest of the tree put the real minimum at
+    **1.90** (`ordered-float 5.5.0`), and `tendrix-hub-api` — Phase 1, long
+    since shipped — is in that subtree, so the claim had been false well
+    before Canopy existed.
+
+    Nothing caught it because nothing looked: every job used
+    `dtolnay/rust-toolchain@stable`, so the only Rust the project had ever
+    been built with was the newest one. The same shape as findings 43 and
+    46 — a promise about an environment nobody had entered. `rust-version`
+    is now 1.90, and the `msrv` job reads that number out of `Cargo.toml`
+    and builds with exactly it, so the manifest cannot drift away from the
+    truth again.
+
+    Still unverified: the firmware repository states its own MSRV and
+    consumes the shared crates by tag. That is its own task.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

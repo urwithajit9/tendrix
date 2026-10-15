@@ -87,6 +87,29 @@ jobs:
       - name: make e2e
         run: make e2e
 
+  msrv:
+    # `rust-version` in Cargo.toml is a promise to anyone building this, and
+    # until P3-T01 nothing checked it: every job above uses `stable`, so the
+    # claim of 1.80 stayed in the manifest for months after the dependency
+    # tree had moved past it (DEVELOPMENT.md finding 50). A claim nobody
+    # verifies is a claim that is wrong.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the MSRV from Cargo.toml
+        id: msrv
+        run: |
+          version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          test -n "$version" || { echo "no rust-version in Cargo.toml" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - name: The workspace builds on its stated minimum
+        run: cargo check --workspace --all-features --all-targets
+
   package:
     # The .deb for a Raspberry Pi (NFR-001). Built on every push rather than
     # only on a release, because packaging breaks quietly: a binary renamed,

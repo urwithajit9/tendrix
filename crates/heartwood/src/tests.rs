@@ -1119,7 +1119,7 @@ fn run_script(cfg: &Config, script: &[Step], label: &str) -> Coverage {
                     if !cfg.guards.is_empty() {
                         let offline = |g: &SensorId| {
                             let last = m.guard_seen.get(g).copied().or(m.started_at);
-                            last.map_or(true, |t| now.since(t) > cfg.guard_timeout_s)
+                            last.is_none_or(|t| now.since(t) > cfg.guard_timeout_s)
                         };
                         assert!(
                             !cfg.guards.iter().all(offline),

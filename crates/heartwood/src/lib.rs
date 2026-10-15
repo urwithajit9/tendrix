@@ -663,7 +663,7 @@ impl Heartwood {
         if any_open {
             let silent = self
                 .last_heartbeat
-                .map_or(true, |t| now.since(t) > self.cfg.engine_timeout_s);
+                .is_none_or(|t| now.since(t) > self.cfg.engine_timeout_s);
             if silent {
                 if !self.engine_alarmed {
                     self.engine_alarmed = true;
@@ -799,7 +799,7 @@ impl Heartwood {
     fn guard_offline(&self, g: SensorId, now: Ts) -> bool {
         // Never heard from since start: offline only after the grace period.
         let last = self.guard_seen.get(&g).copied().or(self.started_at);
-        last.map_or(true, |t| now.since(t) > self.cfg.guard_timeout_s)
+        last.is_none_or(|t| now.since(t) > self.cfg.guard_timeout_s)
     }
 
     fn all_guards_offline(&self, now: Ts) -> bool {
