@@ -267,6 +267,74 @@ fn the_package_depends_on_mosquitto() {
     );
 }
 
+/// The library dependencies are written out rather than left to cargo-deb's
+/// `$auto`.
+///
+/// `$auto` runs `dpkg-shlibdeps`, which resolves a binary's `NEEDED` entries
+/// against libraries **installed on the machine doing the packaging**. The
+/// package is cross-compiled for aarch64 on an amd64 runner, where those
+/// libraries do not exist — so `$auto` finds nothing, warns, and produces a
+/// package that declares *no* library dependencies at all. A .deb that does
+/// not say it needs libc installs cheerfully onto a system without it.
+#[test]
+fn the_library_dependencies_are_declared_rather_than_detected() {
+    let meta = deb_metadata();
+    let depends = meta["depends"].as_str().expect("depends");
+    assert!(
+        !depends.contains("$auto"),
+        "`$auto` cannot work when cross-compiling: dpkg-shlibdeps looks for \
+         aarch64 libraries on an amd64 runner, finds none, and silently \
+         yields a package with no library dependencies — {depends}"
+    );
+    for lib in ["libc6", "libgcc-s1"] {
+        assert!(
+            depends.contains(lib),
+            "a Rust binary needs {lib} and the package does not say so: {depends}"
+        );
+    }
+}
+
+/// cargo-deb strips with the **host's** `strip`, which cannot read an
+/// aarch64 ELF and fails the build outright. rustc can, because it knows the
+/// target — so the profile does it and cargo-deb is told not to.
+///
+/// `symbols`, which is what cargo-deb did before. The release profile sets
+/// no `debug`, so `strip = "debuginfo"` removes nothing and leaves the symbol
+/// table — two megabytes of package for no benefit, since a hub's postmortem
+/// comes from what its services log, not from a backtrace.
+#[test]
+fn the_release_profile_strips_rather_than_the_packager() {
+    let text = read("Cargo.toml");
+    let parsed: toml::Value = toml::from_str(&text).expect("workspace manifest");
+    let strip = parsed["profile"]["release"]["strip"]
+        .as_str()
+        .expect("[profile.release] strip");
+    assert_eq!(
+        strip, "symbols",
+        "the release profile must strip, or packaging for another \
+         architecture fails on the host's strip not understanding the ELF"
+    );
+
+    // And the Makefile has to actually pass --no-strip, or cargo-deb tries
+    // anyway and the profile setting changes nothing.
+    let makefile = read("Makefile");
+    let deb_targets: Vec<&str> = makefile
+        .lines()
+        .filter(|l| l.contains("cargo deb") || l.contains("$(CARGO) deb"))
+        .collect();
+    assert!(
+        !deb_targets.is_empty(),
+        "no cargo deb invocation in the Makefile"
+    );
+    for line in deb_targets {
+        assert!(
+            line.contains("--no-strip"),
+            "`{}` lets cargo-deb strip, which fails for a foreign architecture",
+            line.trim()
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Maintainer scripts
 // ---------------------------------------------------------------------------

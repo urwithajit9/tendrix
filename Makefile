@@ -67,7 +67,7 @@ dev: ## Run a hub locally against simulated devices (Ctrl-C to stop)
 .PHONY: deb
 deb: ## Build the .deb for this machine and check what is in it
 	$(CARGO) build --release --workspace
-	$(CARGO) deb -p tendrix-hub --no-build
+	$(CARGO) deb -p tendrix-hub --no-build --no-strip
 	./scripts/verify-deb.sh
 
 .PHONY: deb-arm64
@@ -76,7 +76,7 @@ deb-arm64: ## Build the .deb for a Raspberry Pi (aarch64)
 	# runtime in a container, so the result does not depend on what happens
 	# to be installed here (or on a CI runner).
 	cross build --release --workspace --target $(DEB_TARGET)
-	$(CARGO) deb -p tendrix-hub --no-build --target $(DEB_TARGET)
+	$(CARGO) deb -p tendrix-hub --no-build --no-strip --target $(DEB_TARGET)
 	DEB_TARGET=$(DEB_TARGET) ./scripts/verify-deb.sh
 
 # --- housekeeping ----------------------------------------------------------

@@ -539,6 +539,29 @@ choices:
     rather than git HEAD, so the toolchain that produces a release artefact
     is one we chose rather than whatever landed on `main` that morning.
 
+49. **Cross-compiling a `.deb` breaks the two things packaging does besides
+    copying files.** (P1-T15, found when CI first built the aarch64 package.)
+    The cross-build itself worked first time; what failed was `cargo deb`
+    running on an amd64 host with aarch64 binaries.
+    * **`depends = "$auto"` quietly produced nothing.** `$auto` runs
+      `dpkg-shlibdeps`, which resolves a binary's `NEEDED` entries against
+      libraries *installed on the packaging machine* — and there are no
+      aarch64 libraries on an amd64 runner. It warned per binary and carried
+      on, so the package would have declared **no library dependencies at
+      all** and installed happily onto a system that could not run it. They
+      are written out now: `libc6, libgcc-s1`.
+    * **`strip` was fatal.** cargo-deb strips with the host's `strip`, which
+      cannot read an aarch64 ELF. rustc can, because it knows the target, so
+      `[profile.release] strip` does it and the Makefile passes `--no-strip`.
+      First attempt used `strip = "debuginfo"`, which removed nothing — the
+      profile sets no `debug` — and left two megabytes of symbol table that
+      cargo-deb had been removing all along. `symbols` is what it was
+      already doing, and the binaries come out smaller than before because
+      rustc strips at link time rather than afterwards.
+    Both are the same shape as finding 43: the packaging path had been
+    exercised on one architecture, and the half that differs between
+    architectures was the half nobody had run.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

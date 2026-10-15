@@ -38,3 +38,14 @@ indexing_slicing = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# rustc strips, because it knows the target. cargo-deb would use the *host's*
+# `strip`, which cannot read an aarch64 ELF and fails the build outright — so
+# the Makefile passes --no-strip and this does the work instead.
+#
+# `symbols`, which is what cargo-deb was already doing: this profile sets no
+# `debug`, so there is no debug info to remove and `strip = "debuginfo"` is a
+# no-op that leaves the symbol table and two megabytes behind. Nothing is
+# lost by dropping it — a hub's postmortem comes from what the services log
+# through `tracing`, which is why fatal errors name their cause in the
+# message rather than relying on a backtrace nobody can read anyway.
+strip = "symbols"

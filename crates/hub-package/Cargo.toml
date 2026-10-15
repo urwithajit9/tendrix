@@ -22,8 +22,20 @@ workspace = true
 name = "tendrix-hub"
 maintainer = "Tendrix team"
 copyright = "Tendrix"
-# Raspberry Pi OS (bookworm) on a Pi 4 or 5 (NFR-001).
-depends = "$auto, mosquitto, systemd, adduser"
+# Raspberry Pi OS (bookworm) on a CM5 or Pi 5 (HW-040).
+#
+# Written out rather than left to `$auto`. That runs `dpkg-shlibdeps`, which
+# resolves a binary's NEEDED entries against libraries installed on the
+# machine doing the packaging — and this package is cross-compiled for
+# aarch64 on an amd64 runner, where those do not exist. `$auto` then finds
+# nothing, warns, and produces a package declaring no library dependencies
+# at all, which installs happily onto a system that cannot run it.
+#
+# libc6 and libgcc-s1 are what a Rust binary needs; no version bound,
+# because the floor comes from the glibc `cross` links against inside its
+# container rather than from anything visible here, and bookworm is well
+# above it either way.
+depends = "libc6, libgcc-s1, mosquitto, systemd, adduser"
 section = "utils"
 priority = "optional"
 extended-description = """\
