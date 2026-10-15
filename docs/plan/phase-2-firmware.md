@@ -50,15 +50,44 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 - **Do:** Stem-role board connected to Wi-Fi receives ESP-NOW frames from a node on the AP's channel; test channel change handling.
 - **Done when:** [ ] 1,000 frames, ≥ 99.5 % delivered with Wi-Fi traffic running
 
-### P2-T04 — `fw-common` ⬜
+### P2-T04 — `fw-common` 🔄 (logic done; bindings and the board test are 👤)
 - **Spec:** FW-004, FW-005, FW-008…010 · **Depends on:** P2-T01 · **Size:** L · 🤖
 - **Do:** flash storage (`sequential-storage`), device ID and key generation, LED and button handling, battery measurement, A/B OTA skeleton with health confirmation.
 - **Done when:** [ ] OTA to a new image and automatic rollback on a deliberately failing image, verified on a board
+- **Done so far:** the logic, in `fw-common`, host-tested without a board —
+  the button's thresholds (FW-009), the LED's precedence (FW-010), the OTA
+  rollback deadline (FW-005), device identity (FW-008) and the battery
+  conversion (FW-004).
+  Identity is **derived from the chip's MAC, not generated**: the id reaches
+  MQTT topics, the broker's per-device ACL and the certificate common name,
+  so a device that came back with a new one after a reflash would be a
+  stranger with no history and no permissions.
+  The LED's precedence is a choice the spec does not make — a fault outranks
+  pairing, because a faulty device cannot finish pairing and blue would
+  leave somebody waiting.
+  **Still needs a device:** flash, ADC and GPIO bindings, and the Done-when
+  itself.
 
-### P2-T05 — ESP-NOW link and pairing ⬜
+### P2-T05 — ESP-NOW link and pairing 🔄 (logic done; the radio is 👤)
 - **Spec:** FW-020…022, PRO-040…041 · **Depends on:** P1-T05, P2-T03, P2-T04 · **Size:** L · 🤖
 - **Do:** frame format, `micropb` Genome payloads, pairing window and key exchange, ACK/retry, RTC-memory backlog, coordinator rescan.
-- **Done when:** [ ] unit tests for framing on host; [ ] pairing + encrypted traffic verified on boards; [ ] unencrypted frames rejected outside pairing
+- **Done when:**
+  - [x] unit tests for framing on host — `fw-common/tests/frame.rs`, mostly
+    about frames that are *wrong*: truncated, oversized, unknown kind,
+    unknown protocol version
+  - [ ] pairing + encrypted traffic verified on boards (👤, needs two)
+  - [x] unencrypted frames rejected outside pairing — `Mode::accepts`,
+    mutation-checked; `Mode::Lost` is still a paired mode, so losing the
+    coordinator does not make a stranger's frame acceptable
+- **Deliberately deferred: `micropb`.** None of the Done-whens need it — the
+  frame payload is bytes, and which encoder fills them is a decision for
+  when a device first emits one (P2-T06). It is not free either way:
+  `prost` (what `tendrix-genome` already uses) needs an allocator that a
+  deep-sleeping Root would rather not have, and `micropb` needs the
+  `.proto` files at build time from a repository the firmware consumes by
+  tag — a build-script handshake through `tendrix-genome`, or vendoring
+  shared files, which DEC-021 forbids. Either way it changes a shared crate
+  and needs a new `core-` tag.
 
 ### P2-T06 — `fw-root` ⬜
 - **Spec:** FW-030…032, HW-002, HW-003, HW-008 · **Depends on:** P2-T05 · **Size:** M · 🤖 + 👤 calibration

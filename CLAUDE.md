@@ -33,11 +33,14 @@ pure safety-critical core. Start with:
   that once (DEVELOPMENT.md finding 46).
   HUB-010 (SIGHUP reload) is done and `core-v0.1.0` points at the current
   shared crates.
-* **Phase 2 has started.** P2-T01 🔄 in `tendrix-firmware`: five device
-  images build and link for the ESP32-C6. Blocked on 👤 for a
-  `CORE_REPO_TOKEN` CI secret (the shared crates come from this private
-  repository by tag) and on a dev board for flashing. Phase 3 (cloud) can
-  start in parallel; it only needed P1-T05.
+* **Phase 2 has started**, in `tendrix-firmware`. P2-T01 ✅ (five device
+  images build and link for the ESP32-C6; CI has its `CORE_REPO_TOKEN`).
+  P2-T04 and P2-T05 🔄: `fw-common` holds the shared logic with 85 host
+  tests — button, LED, OTA deadline, identity, battery, the ESP-NOW frame,
+  accept/retry, backlog, pairing. **Everything left in both needs
+  hardware**: the flash/ADC/GPIO/radio bindings, OTA rollback on a board,
+  and pairing between two boards. Phase 3 (cloud) can start in parallel; it
+  only needed P1-T05.
 
 ## How to pick up a task
 
