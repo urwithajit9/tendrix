@@ -26,7 +26,7 @@ async fn start(metrics: Metrics) -> (SocketAddr, tokio::sync::oneshot::Sender<()
     let addr = listener.local_addr().expect("local addr");
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        admin::serve_on(listener, metrics, async {
+        admin::serve_on(listener, metrics, admin::Readiness::default(), async {
             let _ = rx.await;
         })
         .await
@@ -169,4 +169,115 @@ fn registering_a_counter_twice_returns_the_same_one() {
         1,
         "the metric is emitted twice:\n{text}"
     );
+}
+
+// --- readiness (P3-T02) ---------------------------------------------------
+
+/// Before P3-T02 these services had nothing to depend on, so `/healthz` was
+/// liveness and nothing more. Now they hold a database, and a service that
+/// cannot reach its database is not healthy however well its own event loop
+/// is turning — `docker compose ps` would otherwise show six green
+/// containers around a dead PostgreSQL.
+#[tokio::test]
+async fn healthz_reports_a_failing_dependency() {
+    let readiness = admin::Readiness::default();
+    readiness.set(|| async { Err("the database is not answering".to_owned()) });
+
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(admin::serve_on(
+        listener,
+        Metrics::new("canopy-api", "0.0.0-test"),
+        readiness,
+        async {
+            let _ = rx.await;
+        },
+    ));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let (status, body) = get(addr, "/healthz").await;
+    assert_eq!(status, 503, "a broken dependency reported healthy");
+    assert!(
+        body.contains("not answering"),
+        "the response does not say what is wrong: {body}"
+    );
+
+    // And the probe that Compose runs has to agree with it.
+    assert!(
+        probe(addr, Duration::from_secs(5)).await.is_err(),
+        "the container healthcheck passed while the service was not ready"
+    );
+    drop(tx);
+}
+
+#[tokio::test]
+async fn healthz_recovers_when_the_dependency_does() {
+    let readiness = admin::Readiness::default();
+    let healthy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = std::sync::Arc::clone(&healthy);
+    readiness.set(move || {
+        let seen = std::sync::Arc::clone(&seen);
+        async move {
+            if seen.load(std::sync::atomic::Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err("not yet".to_owned())
+            }
+        }
+    });
+
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(admin::serve_on(
+        listener,
+        Metrics::new("canopy-api", "0.0.0-test"),
+        readiness,
+        async {
+            let _ = rx.await;
+        },
+    ));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    assert_eq!(get(addr, "/healthz").await.0, 503);
+    healthy.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        get(addr, "/healthz").await.0,
+        200,
+        "the service never came back after its dependency did"
+    );
+    drop(tx);
+}
+
+/// Metrics must keep answering while the service is unready — an outage is
+/// exactly when somebody is looking at the dashboard.
+#[tokio::test]
+async fn metrics_answer_even_when_the_service_is_not_ready() {
+    let readiness = admin::Readiness::default();
+    readiness.set(|| async { Err("down".to_owned()) });
+
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(admin::serve_on(
+        listener,
+        Metrics::new("canopy-workers", "9.9.9"),
+        readiness,
+        async {
+            let _ = rx.await;
+        },
+    ));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let (status, body) = get(addr, "/metrics").await;
+    assert_eq!(status, 200);
+    assert!(body.contains(r#"version="9.9.9""#), "{body}");
+    drop(tx);
 }

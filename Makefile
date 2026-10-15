@@ -94,10 +94,15 @@ clean: ## Remove build output
 CANOPY := docker compose -f infra/canopy/docker-compose.yml
 
 .PHONY: canopy-dev
-canopy-dev: ## Bring the Canopy stack up locally (CLD-008)
+canopy-dev: ## Bring the Canopy stack up locally, with the demo site (CLD-008)
 	./scripts/canopy-env.sh
 	$(CANOPY) up -d --build --wait --wait-timeout 420
+	$(CANOPY) exec -T canopy-api canopy-api seed-demo
 	$(CANOPY) ps
+
+.PHONY: canopy-test-db
+canopy-test-db: ## Print the export line for the canopy-db tests' database
+	@./scripts/canopy-test-db.sh
 
 .PHONY: canopy-check
 canopy-check: ## Build the stack and prove every container comes up healthy

@@ -40,22 +40,50 @@ and portable to any provider (DEC-015).
 
 ## 7.3 Data model
 
+As built in P3-T01/T02 — `crates/canopy-db/migrations/` is the authority and
+this is its summary.
+
 ```
 account(id, email, password_hash, created_at, verified_at, totp_secret?)
 site(id, name, lat, lon, tz, topology['hub'|'solo'], created_at)
 site_member(site_id, account_id, role['owner'|'member'|'guest'], expires_at?)
 device(id, site_id, kind['hub'|'stem'|'root'|'leaf'|'guard'|'radio'],
        name, fw_version, cert_fingerprint?, last_seen, battery_mv?, rssi?)
-zone(id, site_id, name, profile_key, valve_output, sensor_ids[], mode,
+zone(id, site_id, hub_zone_id, name, profile_key, valve_output, sensor_ids[], mode,
      outdoor, windows jsonb, pulse_s, soak_s, max_daily_s, expected_lpm, updated_at)
-plant_profile(key, site_id?, name, moisture_low, moisture_high, temp_min_c, temp_max_c,
-              humidity_min, humidity_max)            -- site_id NULL = built-in Almanac
-reading(time, site_id, sensor_id, kind, value)      -- hypertable, 1-day chunks
-reading_hourly                                       -- continuous aggregate
-event(time, site_id, kind, zone_id?, body jsonb)    -- hypertable: actions, alarms, notifications
-command(id, site_id, account_id, body jsonb, sent_at, result, result_at)
+plant_profile(id, key, site_id?, name, moisture_low, moisture_high, temp_min_c,
+              temp_max_c, humidity_min, humidity_max)  -- site_id NULL = built-in Almanac
+reading_kind(code, name)                             -- the hub's codes, written down
+reading(time, site_id, sensor_id, kind, value)       -- hypertable, 1-day chunks
+reading_hourly(bucket, site_id, sensor_id, kind, avg_value, min_value, max_value, n)
+                                                     -- continuous aggregate, real-time
+event(time, site_id, kind, zone_id?, account_id?, body jsonb)
+                                                     -- hypertable: actions, alarms, notifications
+command(id, site_id, account_id, body jsonb, created_at, sent_at, result, result_at)
 push_token(account_id, platform, token, updated_at)
 ```
+
+Four columns and one table are not in the original sketch; each is a line
+elsewhere in this specification that needs somewhere to live.
+
+* `zone.hub_zone_id` — a hub addresses its zones by a small number
+  (`seed::ZoneId`), and CLD-040's signed commands have to name the zone the
+  hub will act on, not the one Canopy calls it.
+* `event.account_id` — CLD-033: every write that changes a site is recorded
+  with the account that made it.
+* `command.created_at` — CLD-031 measures from the request; `sent_at` is when
+  the command reached the broker, which is the end of the interval being
+  measured, not the start.
+* `plant_profile.id` — a surrogate key, because `key` is unique per site and
+  separately unique among the built-ins, which no single primary key
+  expresses.
+* `reading_kind` — the hub stores a reading's kind as a small integer
+  (`tendrix-rings`) and the two stores have to mean the same thing by it. The
+  table is that agreement written down, and a test reads both.
+
+Everything that belongs to a site is `on delete cascade` from `site`, which is
+how CLD-021 is satisfied: deleting the row deletes the data, so it cannot be
+half-done or forgotten by a worker.
 
 | ID | Requirement | Pri |
 |---|---|---|

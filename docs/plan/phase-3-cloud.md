@@ -36,12 +36,36 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     file could not show (finding 51). CI gained an `msrv` job and a `canopy`
     job.
 
-### P3-T02 — Database schema and migrations ⬜
+### P3-T02 — Database schema and migrations ✅
 - **Also:** the CLD-008 demo seed, deferred from P3-T01 (there was no schema to seed).
 - **Spec:** 07 §7.3, CLD-007, CLD-020 · **Depends on:** P3-T01 · **Size:** M · 🤖
-- **Done when:** [ ] migrations create hypertables and the hourly continuous aggregate; [ ] retention policy jobs set; [ ] `sqlx` offline query data committed
+- **Done when:** [x] migrations create hypertables and the hourly continuous aggregate; [x] retention policy jobs set; [x] `sqlx` offline query data committed
+- **Notes:**
+  - `crates/canopy-db` holds the schema, the migrations and the queries over
+    them. `canopy-api` applies them on every start (CLD-007); the other two
+    wait for the schema rather than crash-looping against tables that are not
+    there yet.
+  - `reading` and `event` are hypertables (1-day and 7-day chunks),
+    `reading_hourly` is a real-time continuous aggregate refreshed every half
+    hour, and `reading` is the **only** table with a retention policy —
+    CLD-020 keeps aggregates and events while the site exists, and a test
+    asserts nothing else has acquired one.
+  - Spec 07 §7.3 updated to what was built: four extra columns and the
+    `reading_kind` table, each justified there.
+  - `/healthz` now checks the database. `scripts/canopy-smoke-test.sh` stops
+    PostgreSQL and requires the container to go unhealthy, so the healthcheck
+    cannot become decoration.
+  - 25 new tests against a **real** PostgreSQL+TimescaleDB, one throwaway
+    database each (`./scripts/canopy-test-db.sh`, and a service container in
+    CI). They fail with that instruction rather than skipping.
+  - `canopy-api seed-demo` creates the CLD-008 demo site — 3 zones, 7 devices,
+    3 days of readings — and is idempotent, so `make canopy-dev` can run it
+    every time. **CLD-008's Terrarium-driven live hub still needs Pollen
+    (P3-T08); this is a still photograph.**
 
 ### P3-T03 — Accounts and auth ⬜
+- **Note:** the demo account's `password_hash` is `!`, which is not a PHC
+  string, so it cannot be logged into. Keep it that way.
 - **Spec:** CLD-010…013 · **Depends on:** P3-T02 · **Size:** L · 🤖
 - **Do:** register, verify email (SMTP via env config; log-only in dev), login, refresh rotation, logout, password reset, rate limits.
 - **Done when:** [ ] tests for token rotation and reuse detection; [ ] rate limit test

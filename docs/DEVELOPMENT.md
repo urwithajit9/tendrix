@@ -842,6 +842,73 @@ and 12 s from broker start to all five up against NFR-002's 30 s. Both are
 one-way — this board is slower than a CM5 in CPU and storage, so passing here
 makes passing there likely but does not record it. P1-T16b does that.
 
+## Phase 3 — Canopy
+
+### P3-T01 (done)
+
+`infra/canopy/docker-compose.yml` is the deployment: EMQX, PostgreSQL +
+TimescaleDB, three Rust services and Caddy. `crates/canopy-common` holds what
+the three share — environment configuration, `/healthz`, `/metrics` — and the
+services check their own health by running their own binary with `health`, so
+the image needs no `curl` and the check cannot drift from the server.
+
+Two test layers, and findings 50 and 51 are why both exist.
+`crates/canopy-common/tests/compose.rs` reads the compose file against spec 07
+§7.1; `scripts/canopy-smoke-test.sh` starts the stack. Every one of the
+fourteen file checks passed on a stack with two containers misconfigured.
+
+Secrets are blank in `.env.example`, so a VPS that forgets one fails to start
+rather than sharing a password with every other Canopy ever deployed;
+`scripts/canopy-env.sh` generates them for local work.
+
+### P3-T02 (done)
+
+`crates/canopy-db` is the schema, the migrations and the queries over them.
+`canopy-api` applies the migrations on start (CLD-007), and the other two wait
+for the schema rather than crash-loop against tables that are not there yet —
+a crash loop during the first ten seconds of a deployment looks exactly like a
+code fault, and it is the thing an owner would see first.
+
+Four things are worth writing down.
+
+**The tests use a real PostgreSQL, one database each.** Hypertables, a
+continuous aggregate, retention jobs and `on delete cascade` across a
+hypertable are all behaviour of the *server*; a fake would be a statement of
+what I believe TimescaleDB does, which is the thing actually in question.
+Same position as the Vein tests and a real broker (DEC-023), and they fail
+with an instruction rather than skipping. A database per test means nothing
+has to be ordered or cleaned up; the container is disposable.
+
+**`reading_kind` is a table because two stores have to agree.** The hub keeps
+a reading's kind as a small integer (`tendrix-rings`) and Canopy keeps the
+same integer. Nothing in either repository would notice if one of them
+renumbered — they are different databases, in different crates, written
+months apart — so the test reads both and compares. It is a dev-dependency on
+`tendrix-rings` for exactly one test, and worth it: the symptom of drift
+would be a chart of soil moisture labelled "flow".
+
+**Retention is as much about what has no policy as what does.** CLD-020 says
+raw readings for ninety days and aggregates and events kept while the site
+exists. The first half is one line and obvious. The second half is the
+dangerous one: a retention policy copied onto `event` or `reading_hourly`
+would delete somebody's watering history three months after it happened and
+report nothing, so the test asserts that `reading` is the *only* table with
+one.
+
+**`/healthz` checks the database now, and the smoke test proves it can
+fail.** The healthcheck was liveness-only at P3-T01, which was honest while
+the services depended on nothing. They hold a pool now, and a service that
+cannot reach its database is not healthy however well its own event loop is
+turning — otherwise `docker compose ps` shows six green containers around a
+dead PostgreSQL. `scripts/canopy-smoke-test.sh` stops PostgreSQL and requires
+the container to go unhealthy, then starts it and requires recovery. A
+healthcheck nobody has watched fail is findings 44 and 47 again.
+
+Deferred on purpose: CLD-008 also asks for a Terrarium-driven simulated hub
+feeding the demo site. That needs Pollen (P3-T08). `canopy-api seed-demo`
+writes a still photograph — three zones, seven devices, three days of
+readings — and says so rather than pretending to be live.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

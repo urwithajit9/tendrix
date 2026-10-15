@@ -10,17 +10,21 @@
 //! than an HTTP client crate, and the image needs no `curl`: the healthcheck
 //! is then the same code, built at the same time, as the server it checks.
 //!
-//! What `/healthz` means today is *liveness* — the process is running and its
-//! runtime can still accept a connection and answer. It is not readiness:
-//! checking that the database answers needs a database connection, which
-//! arrives with P3-T02, and claiming more than is checked is how a
-//! healthcheck becomes decoration.
+//! `/healthz` is liveness *and* readiness: the process is running, and the
+//! dependency it registered — since P3-T02, its database — answers. A
+//! service with nothing registered is simply alive, which is right for one
+//! that depends on nothing. Claiming more than is checked is how a
+//! healthcheck becomes decoration; so is checking less than the service
+//! needs.
 
+use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::http::header;
+use axum::http::{header, StatusCode};
 use axum::routing::get;
 use axum::Router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,14 +32,82 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::metrics::Metrics;
 
+/// What a service checks before calling itself healthy.
+type Check = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync + 'static,
+>;
+
+/// The dependency a service needs in order to be doing its job.
+///
+/// Empty until a service registers something, which is right for a process
+/// that depends on nothing — but a Canopy service holds a database, and one
+/// that cannot reach it is not healthy however well its own event loop is
+/// turning. Without this, `docker compose ps` would show six green
+/// containers around a dead PostgreSQL.
+#[derive(Clone, Default)]
+pub struct Readiness(Arc<Mutex<Option<Check>>>);
+
+impl fmt::Debug for Readiness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let registered = self.0.lock().is_ok_and(|c| c.is_some());
+        f.debug_struct("Readiness")
+            .field("registered", &registered)
+            .finish()
+    }
+}
+
+impl Readiness {
+    /// Register the check. Called once, by the service, as soon as it has
+    /// the thing being checked.
+    pub fn set<F, Fut>(&self, check: F)
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let boxed: Check = Arc::new(move || Box::pin(check()));
+        match self.0.lock() {
+            Ok(mut slot) => *slot = Some(boxed),
+            Err(poisoned) => *poisoned.into_inner() = Some(boxed),
+        }
+    }
+
+    /// Run the check. A service with none registered is ready.
+    ///
+    /// # Errors
+    /// Whatever the registered check said was wrong, for the response body.
+    pub async fn check(&self) -> Result<(), String> {
+        let check = match self.0.lock() {
+            Ok(slot) => slot.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        match check {
+            Some(check) => check().await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// The admin state: what to report, and what to report about.
+type Admin = (Metrics, Readiness);
+
 /// The admin router: `/healthz` and `/metrics`, and nothing else.
-pub fn router(metrics: Metrics) -> Router {
+pub fn router(metrics: Metrics, readiness: Readiness) -> Router {
     Router::new()
-        .route("/healthz", get(|| async { "ok\n" }))
+        .route(
+            "/healthz",
+            get(
+                |axum::extract::State((_, r)): axum::extract::State<Admin>| async move {
+                    match r.check().await {
+                        Ok(()) => (StatusCode::OK, "ok\n".to_owned()),
+                        Err(why) => (StatusCode::SERVICE_UNAVAILABLE, format!("{why}\n")),
+                    }
+                },
+            ),
+        )
         .route(
             "/metrics",
             get(
-                |axum::extract::State(m): axum::extract::State<Metrics>| async move {
+                |axum::extract::State((m, _)): axum::extract::State<Admin>| async move {
                     (
                         [(
                             header::CONTENT_TYPE,
@@ -46,7 +118,7 @@ pub fn router(metrics: Metrics) -> Router {
                 },
             ),
         )
-        .with_state(metrics)
+        .with_state((metrics, readiness))
 }
 
 /// Serve the admin endpoints on an already-bound listener until `shutdown`.
@@ -56,12 +128,13 @@ pub fn router(metrics: Metrics) -> Router {
 pub async fn serve_on<S>(
     listener: TcpListener,
     metrics: Metrics,
+    readiness: Readiness,
     shutdown: S,
 ) -> std::io::Result<()>
 where
     S: Future<Output = ()> + Send + 'static,
 {
-    axum::serve(listener, router(metrics))
+    axum::serve(listener, router(metrics, readiness))
         .with_graceful_shutdown(shutdown)
         .await
 }
@@ -70,13 +143,18 @@ where
 ///
 /// # Errors
 /// If the address cannot be bound, or the accept loop fails.
-pub async fn serve<S>(addr: SocketAddr, metrics: Metrics, shutdown: S) -> std::io::Result<()>
+pub async fn serve<S>(
+    addr: SocketAddr,
+    metrics: Metrics,
+    readiness: Readiness,
+    shutdown: S,
+) -> std::io::Result<()>
 where
     S: Future<Output = ()> + Send + 'static,
 {
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "admin endpoints on /healthz and /metrics");
-    serve_on(listener, metrics, shutdown).await
+    serve_on(listener, metrics, readiness, shutdown).await
 }
 
 #[derive(Debug, thiserror::Error)]

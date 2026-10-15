@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into reading (time, site_id, sensor_id, kind, value)\n         values ($1, $2, $3, $4, $5)\n         on conflict (site_id, sensor_id, kind, time) do update set value = excluded.value",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Int4",
+        "Int2",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "747d43a18c5a6dca78b5b2c57a6462de5625b78304d76ca9c716242d4e2ef4b2"
+}

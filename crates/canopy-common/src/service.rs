@@ -13,7 +13,7 @@ use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-use crate::admin::{self, probe, ProbeError};
+use crate::admin::{self, probe, ProbeError, Readiness};
 use crate::config::{Config, ConfigError};
 use crate::metrics::Metrics;
 use crate::telemetry;
@@ -76,24 +76,30 @@ pub enum ServiceError {
     Unhealthy(#[from] ProbeError),
     #[error("the admin server stopped: {0}")]
     Admin(#[source] std::io::Error),
+    #[error("{0}")]
+    Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 /// The whole life of a Canopy binary.
 ///
-/// `work` is the service's own job; it is expected not to finish on its own,
-/// and whatever it returns ends the process as cleanly as a `SIGTERM` would.
+/// `work` is the service's own job. It is handed a [`Readiness`] to register
+/// what it depends on — since P3-T02 every Canopy service has a database, and
+/// one that cannot reach it must not report healthy. It is expected not to
+/// finish on its own; returning `Ok` ends the process as cleanly as a
+/// `SIGTERM` would, and returning an error fails the container, which is what
+/// a failed migration or an unreachable database at startup should do.
 ///
 /// # Errors
 /// If the arguments or the environment are wrong, if the health check fails,
-/// or if the admin server cannot bind its address.
+/// if the admin server cannot bind its address, or if `work` fails.
 pub async fn run<F, Fut>(
     service: &'static str,
     version: &'static str,
     work: F,
 ) -> Result<(), ServiceError>
 where
-    F: FnOnce(Config, Metrics) -> Fut,
-    Fut: Future<Output = ()>,
+    F: FnOnce(Config, Metrics, Readiness) -> Fut,
+    Fut: Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>>,
 {
     let command = Command::parse(std::env::args().skip(1)).map_err(ServiceError::Usage)?;
     let config = Config::from_env(service)?;
@@ -108,25 +114,41 @@ where
     telemetry::init(service);
     let metrics = Metrics::new(service, version);
 
+    let readiness = Readiness::default();
     let (stop_admin, admin_stopped) = tokio::sync::watch::channel(false);
-    let mut admin = Box::pin(admin::serve(config.admin_addr, metrics.clone(), {
-        let mut admin_stopped = admin_stopped.clone();
-        async move {
-            let _ = admin_stopped.changed().await;
-        }
-    }));
+    let mut admin = Box::pin(admin::serve(
+        config.admin_addr,
+        metrics.clone(),
+        readiness.clone(),
+        {
+            let mut admin_stopped = admin_stopped.clone();
+            async move {
+                let _ = admin_stopped.changed().await;
+            }
+        },
+    ));
 
-    let work = work(config, metrics);
+    let work = work(config, metrics, readiness);
     tokio::pin!(work);
 
-    tokio::select! {
+    let outcome = tokio::select! {
         // If the admin server cannot bind, the container must fail rather
         // than run without a healthcheck anybody can read.
         result = &mut admin => return result.map_err(ServiceError::Admin),
-        () = crate::shutdown_signal() => tracing::info!("stopping"),
-        () = &mut work => tracing::info!("the service finished"),
-    }
+        () = crate::shutdown_signal() => {
+            tracing::info!("stopping");
+            Ok(())
+        }
+        result = &mut work => match result {
+            Ok(()) => {
+                tracing::info!("the service finished");
+                Ok(())
+            }
+            Err(e) => Err(ServiceError::Failed(e)),
+        },
+    };
 
     let _ = stop_admin.send(true);
-    admin.await.map_err(ServiceError::Admin)
+    admin.await.map_err(ServiceError::Admin)?;
+    outcome
 }

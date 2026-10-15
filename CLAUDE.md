@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **439 tests**.
+  `crates/terrarium`. The workspace is at **464 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -40,13 +40,15 @@ pure safety-critical core. Start with:
   accept/retry, backlog, pairing. **Everything left in both needs
   hardware**: the flash/ADC/GPIO/radio bindings, OTA rollback on a board,
   and pairing between two boards.
-* **Phase 3 has started** and needs no hardware at all. P3-T01 ✅:
-  `infra/canopy/docker-compose.yml` brings up EMQX, PostgreSQL+TimescaleDB,
-  three Rust services and Caddy, all healthy (`make canopy-dev`,
-  `make canopy-check`). `crates/canopy-common` holds what the three services
-  share — environment config, `/healthz`, `/metrics` — and they do nothing
-  else yet. **Next: P3-T02**, the schema and migrations, which also carries
-  CLD-008's demo seed.
+* **Phase 3 has started** and needs no hardware at all. P3-T01 ✅ and
+  P3-T02 ✅: `infra/canopy/docker-compose.yml` brings up EMQX,
+  PostgreSQL+TimescaleDB, three Rust services and Caddy, all healthy
+  (`make canopy-dev`, `make canopy-check` — 29 checks against the running
+  stack). `crates/canopy-common` holds what the services share (config,
+  `/healthz`, `/metrics`), `crates/canopy-db` holds the schema, migrations
+  and queries. They still do no work of their own: the API is P3-T06,
+  ingest P3-T05, the workers P3-T09/T10. **Next: P3-T03**, accounts and
+  auth.
 * **MSRV is 1.90**, and CI's `msrv` job now checks it. It said 1.80 until
   P3-T01 and had been untrue for months, because every job used `stable`
   (DEVELOPMENT.md finding 50).
@@ -79,6 +81,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo test --workspace --all-features               # feature-gated tests (serde)
+eval "$(./scripts/canopy-test-db.sh)"               # the canopy-db tests need a real one
 cargo deny check                                    # licences, advisories, sources
 cargo run --release -p tendrix-terrarium            # simulator report → terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list
@@ -90,6 +93,12 @@ make canopy-check                                   # the cloud stack, really st
 thing that answers "does the deployment work?" — the compose file's own tests
 (`crates/canopy-common/tests/compose.rs`) all passed on a stack with two
 containers misconfigured (finding 51).
+
+The `canopy-db` tests need a real PostgreSQL with TimescaleDB and **fail with
+that instruction rather than skipping**, for the same reason the Vein tests
+need a real broker: hypertables, continuous aggregates and retention jobs are
+behaviour of the server. `cargo sqlx prepare` updates `.sqlx/` after changing
+a `query!`, and CI builds with `SQLX_OFFLINE=true` so a stale cache fails.
 
 One-time setup: the Vein enforcement tests run a real broker, so they need
 
@@ -185,6 +194,6 @@ around these (scripts, checklists, test code) so the owner's part is short.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
 ✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,hub-api,trowel,hub-package,devsim,terrarium}`,
-`crates/{canopy-common,canopy-api,canopy-ingest,canopy-workers}`,
+`crates/{canopy-common,canopy-db,canopy-api,canopy-ingest,canopy-workers}`,
 `Makefile`, `packaging/{systemd,config,maintainer}`, `infra/canopy/`, `scripts/`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

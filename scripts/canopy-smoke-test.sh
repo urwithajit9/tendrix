@@ -137,6 +137,69 @@ else
 fi
 psql_q "drop table if exists smoke_test;" >/dev/null 2>&1
 
+phase "The schema is there (CLD-007, CLD-020)"
+# canopy-api applies the migrations on start. Nothing else does, so if this
+# is empty the deployed stack has no schema and the two services that wait
+# for one are still waiting.
+applied="$(psql_q 'select count(*) from _sqlx_migrations where success' 2>/dev/null | tr -d '\r')"
+if [ "${applied:-0}" -ge 2 ]; then
+    ok "canopy-api applied $applied migrations on start"
+else
+    no "canopy-api applied the migrations on start"
+    note "_sqlx_migrations says '${applied:-<nothing>}'"
+fi
+
+for want in reading event; do
+    if [ "$(psql_q "select count(*) from timescaledb_information.hypertables where hypertable_name = '$want'" 2>/dev/null | tr -d '\r')" = "1" ]; then
+        ok "\`$want\` is a hypertable in the deployed database"
+    else
+        no "\`$want\` is a hypertable in the deployed database"
+    fi
+done
+
+retention="$(psql_q "select config->>'drop_after' from timescaledb_information.jobs where proc_name = 'policy_retention' and hypertable_name = 'reading'" 2>/dev/null | tr -d '\r')"
+if [ "$retention" = "90 days" ]; then
+    ok "raw readings are dropped after 90 days (CLD-020)"
+else
+    no "raw readings are dropped after 90 days (CLD-020)"
+    note "the policy says '${retention:-<none>}'"
+fi
+
+phase "The demo site (CLD-008)"
+if "${COMPOSE[@]}" exec -T canopy-api canopy-api seed-demo >/dev/null 2>&1; then
+    ok "canopy-api seed-demo runs inside the container"
+else
+    no "canopy-api seed-demo runs inside the container"
+    "${COMPOSE[@]}" exec -T canopy-api canopy-api seed-demo 2>&1 | tail -5
+fi
+
+zones="$(psql_q "select count(*) from zone" 2>/dev/null | tr -d '\r')"
+buckets="$(psql_q "select count(*) from reading_hourly" 2>/dev/null | tr -d '\r')"
+if [ "${zones:-0}" -ge 3 ] && [ "${buckets:-0}" -gt 20 ]; then
+    ok "the demo site has $zones zones and $buckets hourly buckets"
+else
+    no "the demo site has zones and hourly buckets"
+    note "zones='${zones:-?}' buckets='${buckets:-?}'"
+fi
+
+phase "A service without its database is not healthy (CLD-006)"
+# The check that stops `docker compose ps` being decoration: six green
+# containers around a dead PostgreSQL is the failure this is here to catch.
+"${COMPOSE[@]}" stop postgres >/dev/null 2>&1
+if "${COMPOSE[@]}" exec -T canopy-workers canopy-workers health >/dev/null 2>&1; then
+    no "canopy-workers reports unhealthy while PostgreSQL is stopped"
+    note "its healthcheck passes with no database behind it"
+else
+    ok "canopy-workers reports unhealthy while PostgreSQL is stopped"
+fi
+"${COMPOSE[@]}" start postgres >/dev/null 2>&1
+for _ in $(seq 1 60); do
+    "${COMPOSE[@]}" exec -T canopy-workers canopy-workers health >/dev/null 2>&1 && break
+    sleep 1
+done
+check "canopy-workers is healthy again once PostgreSQL is back" \
+    "${COMPOSE[@]}" exec -T canopy-workers canopy-workers health
+
 phase "Secrets stay out of the logs (SEC-008)"
 if "${COMPOSE[@]}" logs 2>&1 | grep -qF "$PG_PASSWORD"; then
     no "the database password is not in the container logs"

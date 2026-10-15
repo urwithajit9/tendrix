@@ -6,6 +6,7 @@ members = [
     "crates/cambium",
     "crates/canopy-api",
     "crates/canopy-common",
+    "crates/canopy-db",
     "crates/canopy-ingest",
     "crates/canopy-workers",
     "crates/genome",
