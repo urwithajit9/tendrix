@@ -9,11 +9,13 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use tendrix_heartwood_svc::reload;
 use tendrix_heartwood_svc::service::{Service, SilentAlarm};
 use tendrix_heartwood_svc::state::{Restored, StateFile};
 use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, shutdown, telemetry, watchdog, Topics};
+use tokio::signal::unix::{signal, SignalKind};
 use tracing::{error, info};
 
 /// HUB-008.
@@ -110,12 +112,39 @@ async fn run() -> anyhow::Result<()> {
     let mut ticker = tokio::time::interval(TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    // HUB-010. The handler does nothing but wake the loop: reading and
+    // validating a file is not work for a signal handler, and the decision
+    // about *when* to apply it belongs with the hub's state, not here.
+    let mut sighup = signal(SignalKind::hangup()).context("listening for SIGHUP")?;
+    let heartwood_toml = etc.join("heartwood.toml");
+
     loop {
         tokio::select! {
             _ = ticker.tick() => {
                 let now = clock.now();
                 if let Err(e) = service.tick(&bus, now).await {
                     error!(error = ?e, "tick failed");
+                }
+                // A reload waits for an open valve to close (HUB-010), so
+                // this is checked every tick rather than only on the signal.
+                let after_reload = service.poll_reload(now);
+                if !after_reload.is_empty() {
+                    // A quiescent hub has nothing to close, so this is a
+                    // lockout being re-announced across the reload.
+                    if let Err(e) = service.announce_restore(&bus, now, &after_reload).await {
+                        error!("announcing the reloaded state failed: {e:#}");
+                    }
+                }
+            }
+            Some(()) = sighup.recv() => {
+                // Validated now, while whoever sent the signal is watching
+                // the log — not later, when the garden happens to go quiet.
+                match reload::read_and_validate(&heartwood_toml) {
+                    Ok(setup) => service.request_reload(setup),
+                    Err(e) => error!(
+                        "ignoring the new {}: {e}; the running configuration is unchanged",
+                        heartwood_toml.display()
+                    ),
                 }
             }
             Some(msg) = inbox.recv() => {

@@ -12,6 +12,7 @@
 //! * [`state`] — atomic persistence and restore (HUB-012, SAF-010).
 
 pub mod driver;
+pub mod reload;
 pub mod service;
 pub mod state;
 

@@ -179,7 +179,7 @@ driven by simulated devices, with the safety core in charge.
   - [x] Tests: Cambium's client cannot publish to `dev/x/cmd`; a device cannot publish to another device's topics; anonymous rejected
   - [x] Load test: 200 clients, 50 msg/s for 10 min, reconnect storm; no QoS 1 loss
 
-### P1-T08 — `heartwood-svc` ✅ (HUB-010 SIGHUP reload deferred, see below)
+### P1-T08 — `heartwood-svc` ✅
 - **Spec:** HUB-002…013 · **Depends on:** P1-T03, P1-T06, P1-T07 · **Size:** XL · 🤖
 - **Do:** event loop (MQTT → `Event`s, 1 s tick), publish `Action`s then drive Stems with leases (open → lease 90 s, renew every 30 s), ACK tracking with retries → `StemUnreachable`, supply mapping, snapshot persistence (write temp + fsync + rename on every change), restore on start, SIGHUP reload rules, `hub/safety/state` retained publish, buzzer/LED via a `LocalAlarm` trait (no-op on laptops).
 - **Result:** `crates/heartwood-svc`, 26 tests. Split so the hard parts are
@@ -200,10 +200,13 @@ driven by simulated devices, with the safety core in charge.
     a valve because the broker is unhappy is the wrong side to fail on.
   - Integration tests run a real broker with a fake Stem, so a command published
     to the wrong topic cannot pass.
-- **Deferred: HUB-010 (SIGHUP config reload).** It is an `S` requirement with no
-  Done-when box, and doing it properly means deferring the reload until every
-  valve is closed — which is easier to get right once `cambium-svc` exists to
-  generate real traffic. Not started; not pretended otherwise.
+- **HUB-010 (SIGHUP config reload): done later, as predicted.** It was
+  deferred here because doing it properly means waiting until every valve is
+  closed, which is easier to get right once `cambium-svc` exists to generate
+  real traffic. It landed after P1-T16a: `crates/heartwood-svc/src/reload.rs`,
+  13 unit tests on the decision plus an end-to-end case in
+  `crates/devsim/tests/hub.rs` that defers a reload while a valve is really
+  open — the only way to exercise rule 3.
 - **Done when:**
   - [x] Integration tests with a fake Stem: lease renewals, missed ACKs, restart mid-run (no valve open after restart; budgets preserved)
   - [x] Corrupt state file ⇒ starts locked out with `StateLost`

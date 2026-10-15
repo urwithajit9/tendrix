@@ -184,17 +184,32 @@ fn allowed(paths: &BundlePaths, report: &mut Report) -> Vec<(PathBuf, String)> {
     // `/var/lib/tendrix` holds nothing a bundle may carry — the key, the token
     // table, the databases and the safety state are all either secret or
     // personal. It is walked anyway so the manifest can say so.
-    if let Ok(entries) = std::fs::read_dir(&paths.var) {
-        let mut found: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        found.sort();
-        for path in found {
-            if !taken.contains(&path) {
-                report.excluded.push(path.display().to_string());
-            }
-        }
-    }
+    //
+    // Recursively, because each service keeps its state in its own
+    // subdirectory (`hub_common::paths`). Listing only the top level would
+    // tell the reader "api was withheld" where what they want to know is
+    // that the token table and the TLS key were.
+    let mut withheld = Vec::new();
+    walk(&paths.var, &taken, &mut withheld);
+    withheld.sort();
+    report.excluded.extend(withheld);
 
     out
+}
+
+/// Every file under `dir`, so the manifest can name what it held back.
+fn walk(dir: &Path, taken: &BTreeSet<PathBuf>, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, taken, out);
+        } else if !taken.contains(&path) {
+            out.push(path.display().to_string());
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

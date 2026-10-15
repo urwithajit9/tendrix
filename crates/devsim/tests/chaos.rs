@@ -274,7 +274,12 @@ fn write_config(dir: &Path, valves: &[ValveId], master_output: u32) {
 /// every water-now is for a zone it has never heard of — which is how the
 /// first version of this test watered nothing and passed.
 async fn seed_zones(var: &Path, sc: &scenarios::Scenario) {
-    let store = tendrix_cambium_svc::Store::open(&var.join("cambium.db"))
+    // Through `paths`, not a literal — this test seeded a flat
+    // `var/cambium.db` while the service had moved to a per-service
+    // directory, so Cambium came up with no zones at all and nothing ever
+    // watered. The test still passed its own startup checks and only the
+    // anti-vacuity guard caught it (finding 47).
+    let store = tendrix_cambium_svc::Store::open(&tendrix_hub_common::paths::cambium_db(var))
         .await
         .expect("cambium.db");
     for zone in &sc.zones {

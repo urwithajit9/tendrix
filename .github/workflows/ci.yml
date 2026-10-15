@@ -101,9 +101,19 @@ jobs:
       - name: Install cargo-deb and cross
         # `cross` brings its own linker and C runtime in a container, so the
         # result does not depend on what happens to be installed on a runner.
+        #
+        # Two things here are deliberate. `RUSTFLAGS` is cleared, because the
+        # workflow sets `-D warnings` for *our* code and letting that reach a
+        # third-party build makes an unrelated project's lint debt our build
+        # failure — which is exactly how this job first broke, on a
+        # `semicolon_in_expressions_from_non_local_macros` warning inside
+        # `cross`. And a published version rather than git HEAD, so the
+        # toolchain that produces a release artefact is one we chose.
+        env:
+          RUSTFLAGS: ""
         run: |
-          cargo install cargo-deb --locked
-          cargo install cross --git https://github.com/cross-rs/cross --locked
+          cargo install cargo-deb --locked --version ^3
+          cargo install cross --locked --version ^0.2
       - name: Build the .deb for aarch64
         run: make deb-arm64
       - uses: actions/upload-artifact@v4

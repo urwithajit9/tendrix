@@ -511,6 +511,34 @@ choices:
     visible until the hardware arrived, and all of it was findable on a
     laptop.
 
+47. **An `#[ignore]`d test is a test that does not defend anything between
+    CI runs.** (HUB-010, found by CI.) Moving the services' state into
+    per-service directories (finding 46) broke the chaos test: it seeded
+    zones at the old flat `var/cambium.db` while the binary had moved to
+    `var/cambium/cambium.db`, so Cambium came up with no zones and nothing
+    ever watered. `cargo test --workspace` compiled it and skipped it —
+    391 green — and only `make e2e` in CI ran it.
+    The test's own anti-vacuity guard is what reported it, which is the one
+    cheerful part: "no valve ever opened" rather than a confident pass. The
+    guard was added in P1-T15 for a different reason (finding 44) and paid
+    for itself here.
+    It is now derived from `hub_common::paths` like everything else, so that
+    particular break cannot recur. The general point stands though: a slow
+    test is still a test, and the gap between "the workspace is green" and
+    "the system works" is exactly the width of the `#[ignore]` list. Run
+    `make e2e` before believing a change to the hub's layout, paths or
+    startup is safe.
+
+48. **`-D warnings` in a workflow's global `env` reaches other people's
+    code.** (P1-T16a, CI.) The `package` job installs `cross` to
+    cross-compile the `.deb`, and `cargo install` inherited the workflow's
+    `RUSTFLAGS: -D warnings` — so an unrelated project's
+    `semicolon_in_expressions_from_non_local_macros` warnings became our
+    build failure, in a job that had nothing to do with our lint policy.
+    The install step now clears `RUSTFLAGS` and pins published versions
+    rather than git HEAD, so the toolchain that produces a release artefact
+    is one we chose rather than whatever landed on `main` that morning.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

@@ -908,3 +908,190 @@ async fn a_flow_test_against_devsim_measures_the_zone_within_five_percent() {
         "wrote {lpm}, read back {stored}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// HUB-010: a reload waits for the valve to close
+// ---------------------------------------------------------------------------
+
+/// Rule 3 of HUB-010, which only a hub with a genuinely open valve can test.
+///
+/// The valve map can change between versions of `heartwood.toml`, so applying
+/// one mid-run would leave Heartwood's idea of what is open disagreeing with
+/// the hardware — the exact condition SAF-022 and SAF-023 exist to notice.
+/// A hub that reloaded while watering would be manufacturing its own alarms.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configuration_reload_waits_for_the_valve_to_close() {
+    use tendrix_cambium_svc::service::command_from;
+    use tendrix_hub_common::config::parse_heartwood;
+    use tendrix_trowel::flow;
+
+    let port = broker::start().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut hub, mut sim) = setup_with_step(port, "balcony-summer", dir.path(), 5).await;
+    let topics = Topics::new(SITE).expect("site");
+    let sc = scenarios::by_key("balcony-summer").expect("scenario");
+
+    run_for(&mut hub, &mut sim, 1).await;
+
+    let zone = sc.zones.first().expect("a zone").id;
+    let valve = sc.zones.first().expect("a zone").valve;
+    let output = output_for(&hub, valve);
+    let before = hub.heartwood.heartwood.config().max_run_s;
+
+    // The same wiring the hub is already running, with one limit changed —
+    // so that "was it applied?" is a single number.
+    let mut toml = format!(
+        "supply = \"mains_master\"\nmax_run_s = {}\nmax_daily_s = 7200\nmax_concurrent = 1\n",
+        before + 123
+    );
+    for (i, z) in sc.zones.iter().enumerate() {
+        toml.push_str(&format!(
+            "\n[[valve]]\nid = {}\nstem = \"{STEM}\"\noutput = {}\n",
+            z.valve.0,
+            i + 1
+        ));
+    }
+    toml.push_str(&format!(
+        "\n[master]\nstem = \"{STEM}\"\noutput = {}\n",
+        sc.beds.len() + 1
+    ));
+    let new_setup = parse_heartwood(&toml).expect("the new configuration is valid");
+
+    // Start watering.
+    let api_bus = bus(port, "reload-driver").await;
+    api_bus
+        .publish_raw(
+            &topics.cambium_cmd(),
+            flow::water_request(zone, sim.now(), flow::RUN_S),
+            Qos::AtLeastOnce,
+            false,
+        )
+        .await
+        .expect("publish");
+
+    // Hand the command to Cambium before anything else touches the inbox.
+    // `pump` drains this same inbox into `Cambium::absorb`, which ignores
+    // the command topic — so a single `settle` between the publish and this
+    // loop is enough to swallow the water-now and leave the test watching a
+    // hub that was never asked to do anything.
+    let mut delivered = false;
+    for _ in 0..500 {
+        while let Some(msg) = hub.cb_inbox.try_recv() {
+            if let Some(command) = command_from(&topics, &msg) {
+                hub.cambium
+                    .apply(&hub.cb_bus, sim.now(), command)
+                    .await
+                    .expect("cambium applies the request");
+                delivered = true;
+            } else {
+                let _ = hub.cambium.absorb(sim.now(), &msg);
+            }
+        }
+        if delivered {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(delivered, "Cambium never received the water-now");
+
+    let mut asked = false;
+    let mut deferred_at_least_once = false;
+    let mut applied = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+
+    while std::time::Instant::now() < deadline {
+        let now = sim.now();
+
+        // Commands first, and *before* `settle`. `pump` drains this same
+        // inbox straight into `Cambium::absorb`, which ignores anything on
+        // the command topic — so settling first silently eats the water-now
+        // and nothing ever opens.
+        while let Some(msg) = hub.cb_inbox.try_recv() {
+            if let Some(command) = command_from(&topics, &msg) {
+                hub.cambium
+                    .apply(&hub.cb_bus, now, command)
+                    .await
+                    .expect("cambium applies the request");
+            } else {
+                let _ = hub.cambium.absorb(now, &msg);
+            }
+        }
+
+        // Then let the hub and the simulated hardware agree before looking
+        // at either: without this the test samples a close that is still
+        // crossing the broker and sees Heartwood "quiet" while an output is
+        // open — the skew findings 32 and 33 are about.
+        settle(&mut hub, &mut sim, now).await;
+
+        // Heartwood's own view is what the rule turns on, and after `settle`
+        // the hardware agrees with it.
+        let watering = !hub.heartwood.heartwood.open_valves().is_empty();
+        if watering {
+            assert!(
+                sim.output_open(output),
+                "Heartwood believes valve {valve} is open but the Stem's \
+                 output {output} is not"
+            );
+        }
+
+        if watering && !asked {
+            hub.heartwood.request_reload(new_setup.clone());
+            asked = true;
+        }
+
+        if asked {
+            let _ = hub.heartwood.poll_reload(now);
+            let now_applied = hub.heartwood.heartwood.config().max_run_s != before;
+            if watering {
+                assert!(
+                    !now_applied,
+                    "the configuration was applied while valve {valve} was open — \
+                     the valve map can change, and Heartwood would stop agreeing \
+                     with the hardware (HUB-010)"
+                );
+                deferred_at_least_once = true;
+            } else if now_applied {
+                assert_eq!(
+                    sim.open_outputs(),
+                    0,
+                    "the reload was applied while the Stem still had outputs open"
+                );
+                applied = true;
+                break;
+            }
+        }
+
+        sim.step();
+        let after = sim.now();
+        publish_all(&hub.devsim_bus, sim.telemetry())
+            .await
+            .expect("telemetry");
+        settle(&mut hub, &mut sim, after).await;
+        hub.cambium.tick(&hub.cb_bus, after).await.expect("cambium");
+        settle(&mut hub, &mut sim, after).await;
+        hub.heartwood
+            .tick(&hub.hw_bus, after)
+            .await
+            .expect("heartwood");
+        settle(&mut hub, &mut sim, after).await;
+    }
+
+    // Both halves, or the test proves only that nothing happened.
+    assert!(
+        asked,
+        "no valve ever opened, so the deferral was never exercised"
+    );
+    assert!(
+        deferred_at_least_once,
+        "the reload was never observed waiting while the valve was open"
+    );
+    assert!(
+        applied,
+        "the reload was deferred and then never applied once the valve closed"
+    );
+    assert_eq!(
+        hub.heartwood.heartwood.config().max_run_s,
+        before + 123,
+        "the applied configuration is not the one that was requested"
+    );
+}

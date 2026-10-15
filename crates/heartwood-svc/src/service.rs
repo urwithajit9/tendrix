@@ -25,6 +25,7 @@ use tendrix_seed::SensorId;
 use tracing::{debug, error, info, warn};
 
 use crate::driver::StemDriver;
+use crate::reload::{Decision, ReloadGate};
 use crate::state::StateFile;
 
 /// Something the hub can do to get a person's attention locally: the Grove
@@ -50,6 +51,8 @@ pub struct Service {
     pub alarm: Box<dyn LocalAlarm>,
     /// Set when the persisted state differs from what was last written.
     dirty: bool,
+    /// A validated configuration waiting for the garden to go quiet (HUB-010).
+    reload: ReloadGate,
 }
 
 impl core::fmt::Debug for Service {
@@ -78,7 +81,70 @@ impl Service {
             topics,
             alarm,
             dirty: true,
+            reload: ReloadGate::default(),
         }
+    }
+
+    /// Whether a new configuration may be applied right now (HUB-010).
+    ///
+    /// All three conditions matter. An open valve or a live supply means the
+    /// valve map must not change under the hardware; an unacknowledged
+    /// command means a Stem may be about to report an output this hub is
+    /// about to stop believing in.
+    #[must_use]
+    pub fn is_quiescent(&self) -> bool {
+        self.heartwood.open_valves().is_empty()
+            && !self.heartwood.supply_on()
+            && self.driver.awaiting_acks() == 0
+    }
+
+    /// Queues a validated configuration (HUB-010).
+    pub fn request_reload(&mut self, setup: HeartwoodSetup) {
+        if self.is_quiescent() {
+            info!("configuration reload requested");
+        } else {
+            info!("configuration reload requested; waiting for watering to finish");
+        }
+        self.reload.request(setup);
+    }
+
+    #[must_use]
+    pub fn reload_pending(&self) -> bool {
+        self.reload.is_pending()
+    }
+
+    /// Applies a queued configuration if it is safe to (HUB-010).
+    ///
+    /// The runtime state is carried across rather than restarted:
+    /// `Heartwood::restore` rebuilds from a snapshot, so the daily budget
+    /// already spent, a latched lockout and the wet sensors all survive a
+    /// reload. A reload that reset the day's usage would be a way to water
+    /// twice the daily limit by editing a comment.
+    ///
+    /// Returns the actions the restore produced. They should be empty — the
+    /// hub is quiescent, so there is nothing to close — except when a lockout
+    /// is being re-announced.
+    pub fn poll_reload(&mut self, now: Ts) -> Vec<Action> {
+        let Decision::Apply(setup) = self.reload.poll(self.is_quiescent()) else {
+            return Vec::new();
+        };
+
+        let snapshot = self.heartwood.snapshot(now);
+        let (heartwood, actions) = Heartwood::restore(setup.config.clone(), &snapshot, now);
+        self.heartwood = heartwood;
+        // The wiring lives in the driver, not in Heartwood, and it can change
+        // between versions too. Safe to rebuild only because nothing is open
+        // and nothing is awaiting an acknowledgement.
+        self.driver = StemDriver::new(&setup);
+        self.dirty = true;
+
+        info!(
+            max_run_s = setup.config.max_run_s,
+            max_daily_s = setup.config.max_daily_s,
+            valves = setup.valves.len(),
+            "configuration reloaded"
+        );
+        actions
     }
 
     /// The topics Heartwood listens on (HUB-002).

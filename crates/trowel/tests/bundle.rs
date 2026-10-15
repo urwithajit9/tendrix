@@ -82,25 +82,34 @@ output = 5
     .expect("passwd");
 
     // hub-api's token table. Hashes, not tokens — but still not something to
-    // post in a forum thread.
+    // post in a forum thread. Under the per-service layout the hub really
+    // uses (`hub_common::paths`), so this plants secrets where they would
+    // actually be rather than where they used to be.
+    std::fs::create_dir_all(var.join("api")).expect("api dir");
     std::fs::write(
-        var.join("api-tokens"),
+        var.join("api/api-tokens"),
         "# Tendrix API token hashes. Not the tokens.\nSECRET-API-TOKEN-HASH-0123456789abcdef\n",
     )
     .expect("api-tokens");
 
     // The TLS private key.
     std::fs::write(
-        var.join("hub-api.key.der"),
+        var.join("api/hub-api.key.der"),
         b"SECRET-PRIVATE-KEY-MATERIAL".as_slice(),
     )
     .expect("key");
-    std::fs::write(var.join("hub-api.cert.der"), b"a certificate".as_slice()).expect("cert");
+    std::fs::write(
+        var.join("api/hub-api.cert.der"),
+        b"a certificate".as_slice(),
+    )
+    .expect("cert");
 
     // Databases, which are large and full of personal data (where the garden
     // is, when the house is empty).
-    std::fs::write(var.join("cambium.db"), b"sqlite".as_slice()).expect("db");
-    std::fs::write(var.join("rings.db"), b"sqlite".as_slice()).expect("db");
+    for (dir, name) in [("cambium", "cambium.db"), ("rings", "rings.db")] {
+        std::fs::create_dir_all(var.join(dir)).expect("state dir");
+        std::fs::write(var.join(dir).join(name), b"sqlite".as_slice()).expect("db");
+    }
 
     BundlePaths {
         etc: etc.clone(),
