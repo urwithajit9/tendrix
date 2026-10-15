@@ -1,0 +1,129 @@
+# Canopy, self-hosted (spec 07 §7.1, CLD-001, DEC-015).
+#
+#   cp .env.example .env   # fill in the blanks
+#   docker compose up -d
+#
+# One VPS, one command. `crates/canopy-common/tests/compose.rs` checks this
+# file against the spec on every `cargo test`, because a mistake here only
+# shows up on the machine nobody is watching.
+#
+# Two rules this file follows and that test enforces:
+#   * every container has a healthcheck, or `docker compose ps` is decoration;
+#   * nothing is published to the host except Caddy and the device listener,
+#     so a copied port mapping cannot put PostgreSQL on the public internet.
+
+name: canopy
+
+x-canopy-service: &canopy-service
+  build:
+    context: ../..
+    dockerfile: infra/canopy/Dockerfile
+  image: tendrix/canopy:0.1.0
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+  environment:
+    CANOPY_ADMIN_ADDR: 0.0.0.0:9100
+    CANOPY_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    RUST_LOG: ${CANOPY_LOG}
+
+services:
+  postgres:
+    image: timescale/timescaledb:2.18.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # `pg_isready` alone answers before the server finishes its first-boot
+      # initialisation, so the query is what makes this mean "ready".
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -q && psql -U $${POSTGRES_USER} -d $${POSTGRES_DB} -c 'select 1' > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  emqx:
+    image: emqx/emqx:5.8.6
+    restart: unless-stopped
+    environment:
+      # `emqx@<hostname>` would need the container's hostname to resolve from
+      # inside itself, which it does not — `emqx ctl` then reports "not
+      # responding to pings" and the container never goes healthy. Canopy is
+      # one node (DEC-015), so the loopback name is both correct and simpler.
+      EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?set EMQX_NODE_COOKIE in .env}
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:?set EMQX_DASHBOARD_PASSWORD in .env}
+    ports:
+      # The device listener (CLD-002). The 1883 plaintext listener and the
+      # 18083 dashboard stay on the Compose network.
+      - "${CANOPY_MQTT_PORT}:8883"
+    volumes:
+      - emqx-data:/opt/emqx/data
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+  canopy-api:
+    <<: *canopy-service
+    command: ["canopy-api"]
+    healthcheck: &canopy-healthcheck
+      # The service probes its own /healthz. Running the binary means the
+      # image needs no curl, and the check is the same code as the server.
+      test: ["CMD", "canopy-api", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  canopy-ingest:
+    <<: *canopy-service
+    command: ["canopy-ingest"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      emqx:
+        condition: service_healthy
+    healthcheck:
+      <<: *canopy-healthcheck
+      test: ["CMD", "canopy-ingest", "health"]
+
+  canopy-workers:
+    <<: *canopy-service
+    command: ["canopy-workers"]
+    healthcheck:
+      <<: *canopy-healthcheck
+      test: ["CMD", "canopy-workers", "health"]
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      canopy-api:
+        condition: service_healthy
+    environment:
+      CANOPY_SITE_ADDRESS: ${CANOPY_SITE_ADDRESS}
+    ports:
+      - "${CANOPY_HTTP_PORT}:80"
+      - "${CANOPY_HTTPS_PORT}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  emqx-data:
+  caddy-data:

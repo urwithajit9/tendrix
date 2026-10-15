@@ -13,12 +13,31 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 
 ---
 
-### P3-T01 — Compose stack and local dev ⬜
+### P3-T01 — Compose stack and local dev ✅
 - **Spec:** CLD-001, CLD-006, CLD-008 · **Depends on:** — · **Size:** M · 🤖
 - **Do:** `infra/canopy/docker-compose.yml` (emqx, postgres+timescaledb, canopy-api, canopy-ingest, canopy-workers, caddy), `.env.example`, `make dev` with a seeded demo site, healthchecks.
-- **Done when:** [ ] `make dev` works from a clean clone; [ ] all containers healthy
+- **Done when:** [x] `make canopy-dev` works from a clean clone; [x] all containers healthy
+- **Notes:**
+  - The plan and CLD-008 originally said `make dev`; that target already runs
+    a *hub* locally in this repository, so the Canopy one is `make canopy-dev`
+    (and `make canopy-check` runs `scripts/canopy-smoke-test.sh`, 21 checks
+    against the running stack).
+  - `.env.example` leaves every secret blank so a deployment that forgets one
+    fails rather than sharing a password with every other Canopy;
+    `scripts/canopy-env.sh` generates them for local work.
+  - **The seeded demo site in CLD-008 is not here**: there is no schema until
+    P3-T02 and no hub-side sync until P3-T08, so it lands with P3-T02.
+  - The three Rust services serve `/healthz` and `/metrics` and nothing else
+    yet — `canopy-api`'s API is P3-T06, ingest is P3-T05, the workers are
+    P3-T09/T10. Caddy answers a placeholder rather than proxying to a
+    listener that does not exist.
+  - Found on the way: the workspace MSRV had been wrong since before Phase 3
+    (finding 50) and two containers were misconfigured in ways the compose
+    file could not show (finding 51). CI gained an `msrv` job and a `canopy`
+    job.
 
 ### P3-T02 — Database schema and migrations ⬜
+- **Also:** the CLD-008 demo seed, deferred from P3-T01 (there was no schema to seed).
 - **Spec:** 07 §7.3, CLD-007, CLD-020 · **Depends on:** P3-T01 · **Size:** M · 🤖
 - **Done when:** [ ] migrations create hypertables and the hourly continuous aggregate; [ ] retention policy jobs set; [ ] `sqlx` offline query data committed
 

@@ -26,7 +26,7 @@ and portable to any provider (DEC-015).
 | CLD-005 | Push notifications via Firebase Cloud Messaging (Android) and APNs (iOS) | M |
 | CLD-006 | Healthchecks for every container; `docker compose ps` shows healthy; Prometheus metrics endpoint on each Rust service | M |
 | CLD-007 | Database migrations with `sqlx migrate`, run automatically on `canopy-api` start | M |
-| CLD-008 | Local development: the same Compose file runs on a laptop (`make dev`) with a seeded demo site and a simulated hub (Terrarium-driven) | M |
+| CLD-008 | Local development: the same Compose file runs on a laptop (`make canopy-dev`) with a seeded demo site and a simulated hub (Terrarium-driven) | M |
 
 ## 7.2 Authentication
 

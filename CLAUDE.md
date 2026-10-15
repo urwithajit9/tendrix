@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **407 tests**.
+  `crates/terrarium`. The workspace is at **439 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -39,8 +39,17 @@ pure safety-critical core. Start with:
   tests — button, LED, OTA deadline, identity, battery, the ESP-NOW frame,
   accept/retry, backlog, pairing. **Everything left in both needs
   hardware**: the flash/ADC/GPIO/radio bindings, OTA rollback on a board,
-  and pairing between two boards. Phase 3 (cloud) can start in parallel; it
-  only needed P1-T05.
+  and pairing between two boards.
+* **Phase 3 has started** and needs no hardware at all. P3-T01 ✅:
+  `infra/canopy/docker-compose.yml` brings up EMQX, PostgreSQL+TimescaleDB,
+  three Rust services and Caddy, all healthy (`make canopy-dev`,
+  `make canopy-check`). `crates/canopy-common` holds what the three services
+  share — environment config, `/healthz`, `/metrics` — and they do nothing
+  else yet. **Next: P3-T02**, the schema and migrations, which also carries
+  CLD-008's demo seed.
+* **MSRV is 1.90**, and CI's `msrv` job now checks it. It said 1.80 until
+  P3-T01 and had been untrue for months, because every job used `stable`
+  (DEVELOPMENT.md finding 50).
 
 ## How to pick up a task
 
@@ -74,7 +83,13 @@ cargo deny check                                    # licences, advisories, sour
 cargo run --release -p tendrix-terrarium            # simulator report → terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list
 (cd genome && buf lint)                             # wire contracts (PRO-005)
+make canopy-check                                   # the cloud stack, really started
 ```
+
+`make canopy-check` needs Docker. Like the hub's `make dev`, it is the only
+thing that answers "does the deployment work?" — the compose file's own tests
+(`crates/canopy-common/tests/compose.rs`) all passed on a stack with two
+containers misconfigured (finding 51).
 
 One-time setup: the Vein enforcement tests run a real broker, so they need
 
@@ -170,5 +185,6 @@ around these (scripts, checklists, test code) so the owner's part is short.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
 ✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,hub-api,trowel,hub-package,devsim,terrarium}`,
-`Makefile`, `packaging/{systemd,config,maintainer}`, `scripts/`,
+`crates/{canopy-common,canopy-api,canopy-ingest,canopy-workers}`,
+`Makefile`, `packaging/{systemd,config,maintainer}`, `infra/canopy/`, `scripts/`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

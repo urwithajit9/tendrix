@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Proves the Canopy Compose stack actually comes up (P3-T01, CLD-001, CLD-006).
+#
+# `crates/canopy-common/tests/compose.rs` checks that the compose file says
+# the right things. This checks that what it says is true — which is a
+# different question, and the one that keeps being the expensive one
+# (DEVELOPMENT.md findings 43 and 46: the command nobody ran is the one that
+# failed).
+#
+#   ./scripts/canopy-smoke-test.sh            # build, up, check, leave running
+#   ./scripts/canopy-smoke-test.sh --down     # ... and tear down afterwards
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+COMPOSE=(docker compose -f infra/canopy/docker-compose.yml)
+DOWN=0
+[ "${1:-}" = "--down" ] && DOWN=1
+
+pass=0; fail=0
+ok() { pass=$((pass+1)); printf '  PASS  %s\n' "$*"; }
+no() { fail=$((fail+1)); printf '  FAIL  %s\n' "$*"; }
+note() { printf '        %s\n' "$*"; }
+phase() { printf '\n== %s ==\n' "$*"; }
+
+check() { # check "<description>" <command...>
+    local what="$1"; shift
+    if "$@" >/dev/null 2>&1; then ok "$what"; else no "$what"; fi
+}
+
+phase "Prerequisites"
+if ! docker info >/dev/null 2>&1; then
+    echo "the Docker daemon is not reachable; this test needs it" >&2
+    exit 2
+fi
+ok "the Docker daemon answers"
+./scripts/canopy-env.sh
+
+phase "Build and start"
+if "${COMPOSE[@]}" up -d --build --wait --wait-timeout 420; then
+    ok "docker compose up --wait returned success"
+else
+    no "docker compose up --wait returned success"
+    note "the stack did not become healthy; the logs follow"
+    "${COMPOSE[@]}" ps
+    "${COMPOSE[@]}" logs --tail 40
+fi
+
+phase "Every container is healthy (CLD-006)"
+# `docker compose ps` is the requirement's own wording, so it is what is read.
+for svc in postgres emqx canopy-api canopy-ingest canopy-workers caddy; do
+    state="$("${COMPOSE[@]}" ps --format '{{.Service}} {{.Health}} {{.State}}' \
+        | awk -v s="$svc" '$1 == s { print $2 " " $3 }')"
+    case "$state" in
+        "healthy running") ok "$svc is healthy" ;;
+        "") no "$svc is not in the stack" ;;
+        *) no "$svc is '$state'" ;;
+    esac
+done
+
+phase "The services answer for themselves"
+for svc in canopy-api canopy-ingest canopy-workers; do
+    # The same command Compose uses as the healthcheck, run by hand: if this
+    # passes while the container is down, the healthcheck proves nothing.
+    check "$svc answers its own health command" "${COMPOSE[@]}" exec -T "$svc" "$svc" health
+
+    # Scraped from another container, which is how a Prometheus would do it.
+    body="$("${COMPOSE[@]}" exec -T caddy wget -qO- "http://$svc:9100/metrics" 2>/dev/null)"
+    if printf '%s' "$body" | grep -q "canopy_build_info{service=\"$svc\""; then
+        ok "$svc exposes Prometheus metrics naming itself"
+    else
+        no "$svc exposes Prometheus metrics naming itself"
+        note "got: $(printf '%s' "$body" | head -3)"
+    fi
+done
+
+phase "The stack is reachable where it should be, and nowhere else"
+HTTP_PORT="$(grep -E '^CANOPY_HTTP_PORT=' infra/canopy/.env | cut -d= -f2)"
+MQTT_PORT="$(grep -E '^CANOPY_MQTT_PORT=' infra/canopy/.env | cut -d= -f2)"
+
+# The Host header has to be the configured site: Caddy serves
+# CANOPY_SITE_ADDRESS and answers an empty 200 to anything else, which is
+# what we want on a VPS and a trap in a test.
+SITE_HOST="$(grep -E '^CANOPY_SITE_ADDRESS=' infra/canopy/.env | cut -d= -f2- | sed -e 's|^https\?://||' -e 's|/.*$||')"
+if curl -fsS --max-time 10 -H "Host: ${SITE_HOST}" "http://127.0.0.1:${HTTP_PORT}/" | grep -q 'Canopy is up'; then
+    ok "Caddy serves ${SITE_HOST} on :${HTTP_PORT}"
+else
+    no "Caddy serves ${SITE_HOST} on :${HTTP_PORT}"
+    note "got: $(curl -sS --max-time 10 -i -H "Host: ${SITE_HOST}" "http://127.0.0.1:${HTTP_PORT}/" | head -1)"
+fi
+
+check "the device MQTT listener accepts a connection on :${MQTT_PORT}" \
+    timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${MQTT_PORT}"
+
+# The inverse, and the one worth having: a port mapping copied from a laptop
+# setup is how a VPS ends up with PostgreSQL on the public internet.
+if timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432' 2>/dev/null; then
+    no "PostgreSQL is NOT published to the host"
+    note "something is listening on 5432 — if it is this stack, take the mapping out"
+else
+    ok "PostgreSQL is NOT published to the host"
+fi
+if timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/18083' 2>/dev/null; then
+    no "the EMQX dashboard is NOT published to the host"
+else
+    ok "the EMQX dashboard is NOT published to the host"
+fi
+
+phase "State survives a restart"
+# Not `pg_isready` after a restart — that only says a server is listening,
+# and it says it about a brand new empty one just as happily. The property
+# worth checking is that the named volume kept the data, because the way to
+# get that wrong is a typo in the mount path, and the symptom is an empty
+# database after the first upgrade.
+PG_USER="$(grep -E '^POSTGRES_USER=' infra/canopy/.env | cut -d= -f2)"
+PG_DB="$(grep -E '^POSTGRES_DB=' infra/canopy/.env | cut -d= -f2)"
+PG_PASSWORD="$(grep -E '^POSTGRES_PASSWORD=' infra/canopy/.env | cut -d= -f2)"
+
+psql_q() { "${COMPOSE[@]}" exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -tAqc "$1"; }
+
+if psql_q "create table if not exists smoke_test (v text); delete from smoke_test; insert into smoke_test values ('p3-t01');" >/dev/null 2>&1; then
+    ok "a row can be written"
+else
+    no "a row can be written"
+fi
+
+"${COMPOSE[@]}" restart postgres >/dev/null 2>&1
+for _ in $(seq 1 60); do
+    "${COMPOSE[@]}" exec -T postgres pg_isready -q >/dev/null 2>&1 && break
+    sleep 1
+done
+
+if [ "$(psql_q 'select v from smoke_test;' 2>/dev/null | tr -d '\r')" = "p3-t01" ]; then
+    ok "the row is still there after the container restarts"
+else
+    no "the row is still there after the container restarts"
+    note "the postgres-data volume is not holding PGDATA"
+fi
+psql_q "drop table if exists smoke_test;" >/dev/null 2>&1
+
+phase "Secrets stay out of the logs (SEC-008)"
+if "${COMPOSE[@]}" logs 2>&1 | grep -qF "$PG_PASSWORD"; then
+    no "the database password is not in the container logs"
+else
+    ok "the database password is not in the container logs"
+fi
+
+if [ "$DOWN" -eq 1 ]; then
+    phase "Teardown"
+    check "the stack stops cleanly" "${COMPOSE[@]}" down
+fi
+
+printf '\n== Result ==\n  %d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

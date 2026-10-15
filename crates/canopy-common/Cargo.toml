@@ -1,0 +1,30 @@
+[package]
+name = "tendrix-canopy-common"
+description = "Shared plumbing for the Canopy services: environment config, the admin endpoints and Prometheus metrics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "tokio",
+] }
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt", "net", "time", "signal", "macros", "sync", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+# The Compose stack is configuration that only ever runs on a VPS, which is
+# the worst place to find out it is wrong (the same reasoning as
+# hub-common/tests/units.rs). `tests/compose.rs` reads it here instead, so a
+# YAML parser is a test dependency and nothing more. Default features off
+# drops `encoding_rs`: the file is UTF-8 and always will be.
+saphyr = { version = "0.2", default-features = false }
+
+[lints]
+workspace = true

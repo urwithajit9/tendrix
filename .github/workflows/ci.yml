@@ -110,6 +110,19 @@ jobs:
       - name: The workspace builds on its stated minimum
         run: cargo check --workspace --all-features --all-targets
 
+  canopy:
+    # CLD-001: one command brings the cloud stack up. The compose file is
+    # checked by `cargo test` (crates/canopy-common/tests/compose.rs); this is
+    # the half that can only be answered by running it, and the first run of
+    # it found an EMQX node name that made the container permanently
+    # unhealthy. Same reasoning as `e2e` above.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: make canopy-check
+        run: ./scripts/canopy-smoke-test.sh --down
+
   package:
     # The .deb for a Raspberry Pi (NFR-001). Built on every push rather than
     # only on a release, because packaging breaks quietly: a binary renamed,

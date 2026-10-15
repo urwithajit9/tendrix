@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Write infra/canopy/.env for local development (CLD-008).
+#
+# `.env.example` leaves every secret blank on purpose, so it cannot be used
+# as-is — which is right for a VPS and useless for `make canopy-dev`. This
+# fills the blanks with generated values the first time and then leaves the
+# file alone, so a developer's stack keeps its database across restarts.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ENV_FILE="infra/canopy/.env"
+
+if [ -f "$ENV_FILE" ]; then
+    echo "$ENV_FILE exists; leaving it alone"
+    exit 0
+fi
+
+secret() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+# Fill in any KEY= line whose name looks like a secret; copy everything else.
+awk -v p="$(secret)" -v e="$(secret)" '
+    /^[A-Z_]+=$/ {
+        split($0, kv, "=")
+        if (kv[1] ~ /PASSWORD|SECRET|KEY|COOKIE/) {
+            print kv[1] "=" (kv[1] == "POSTGRES_PASSWORD" ? p : e)
+            next
+        }
+    }
+    { print }
+' infra/canopy/.env.example > "$ENV_FILE"
+
+chmod 600 "$ENV_FILE"
+echo "wrote $ENV_FILE with generated secrets"
+
+# Anything still blank would have Compose refuse to start with `${VAR:?...}`,
+# which is the right failure but a confusing one here: it would mean this
+# script and .env.example disagree about what a secret is called.
+if grep -qE '^[A-Z_]+=$' "$ENV_FILE"; then
+    echo "these are still empty in $ENV_FILE:" >&2
+    grep -nE '^[A-Z_]+=$' "$ENV_FILE" >&2
+    exit 1
+fi

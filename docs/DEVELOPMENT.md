@@ -583,6 +583,30 @@ choices:
     Still unverified: the firmware repository states its own MSRV and
     consumes the shared crates by tag. That is its own task.
 
+51. **Two of the six containers were wrong in the one way a compose file
+    cannot show you.** (P3-T01, found by the first `docker compose up`.)
+    `crates/canopy-common/tests/compose.rs` checks the stack against spec 07
+    in fourteen ways, and every one of them passed on a file with two
+    deployment faults in it.
+    * **EMQX was permanently unhealthy.** `EMQX_NODE__NAME: emqx@emqx`
+      names a node at a hostname a container does not resolve for itself, so
+      `emqx ctl status` reported "not responding to pings" forever.
+      `canopy-ingest` waits for EMQX to be healthy, so it never started at
+      all — one wrong hostname took out two services, and the file looked
+      correct. The node is `emqx@127.0.0.1` now: Canopy is a single node
+      (DEC-015), so there is nothing to resolve.
+    * **Caddy served nothing at `127.0.0.1`.** With
+      `CANOPY_SITE_ADDRESS=http://localhost`, Caddy matches on the `Host`
+      header and answers an empty 200 to anything else. That is correct — it
+      is what keeps a VPS from serving its own IP address — and it was the
+      *smoke test* that was wrong for asking at the wrong name. Worth the
+      note because the symptom (an empty 200, not an error) is one that
+      reads as success.
+
+    The division of labour that came out of it: the compose test says the
+    file is right, `scripts/canopy-smoke-test.sh` says what it describes
+    comes up, and CI runs both. Neither one subsumes the other.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight

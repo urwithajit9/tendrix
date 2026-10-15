@@ -1,0 +1,12 @@
+# The build context is the whole repository, because the Canopy crates are
+# workspace members. Everything here is either large, machine-specific or
+# irrelevant to `cargo build -p tendrix-canopy-*`.
+target/
+terrarium-out/
+.git/
+*.deb
+docs/
+genome/
+infra/
+packaging/
+scripts/

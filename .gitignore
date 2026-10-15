@@ -3,3 +3,6 @@
 # Smoke-test reports land in the working directory; the ones worth keeping
 # are copied into docs/reports/ by hand.
 /tendrix-smoke-*.txt
+
+# Local Canopy development secrets (scripts/canopy-env.sh writes this).
+infra/canopy/.env

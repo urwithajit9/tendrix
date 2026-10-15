@@ -1,0 +1,27 @@
+# Caddy terminates TLS for Canopy (spec 07 §7.1).
+#
+# With a real hostname in CANOPY_SITE_ADDRESS, Caddy obtains and renews a
+# Let's Encrypt certificate on its own; with `http://localhost` it stays on
+# plain HTTP, which is what local development wants.
+
+{
+	# The admin API is the container's healthcheck and nothing else, so it
+	# stays on loopback inside the container.
+	admin 127.0.0.1:2019
+}
+
+{$CANOPY_SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	# P3-T06 adds `handle /v1/* { reverse_proxy canopy-api:8080 }` here, and
+	# Phase 4 adds the Console as the static root. Proxying to a listener
+	# that does not exist yet would answer 502 and look like a fault, so
+	# until there is an API this says what is true.
+	respond "Canopy is up. There is no API yet (P3-T06)." 200
+}

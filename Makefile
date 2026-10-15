@@ -88,3 +88,25 @@ terrarium: ## Run every simulator scenario and write the report
 .PHONY: clean
 clean: ## Remove build output
 	$(CARGO) clean
+
+# --- Canopy (Phase 3) ------------------------------------------------------
+
+CANOPY := docker compose -f infra/canopy/docker-compose.yml
+
+.PHONY: canopy-dev
+canopy-dev: ## Bring the Canopy stack up locally (CLD-008)
+	./scripts/canopy-env.sh
+	$(CANOPY) up -d --build --wait --wait-timeout 420
+	$(CANOPY) ps
+
+.PHONY: canopy-check
+canopy-check: ## Build the stack and prove every container comes up healthy
+	./scripts/canopy-smoke-test.sh
+
+.PHONY: canopy-logs
+canopy-logs: ## Follow the Canopy logs
+	$(CANOPY) logs -f
+
+.PHONY: canopy-down
+canopy-down: ## Stop the Canopy stack (keeps the database)
+	$(CANOPY) down
