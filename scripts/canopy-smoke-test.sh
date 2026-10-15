@@ -182,6 +182,92 @@ else
     note "zones='${zones:-?}' buckets='${buckets:-?}'"
 fi
 
+phase "Auth through Caddy (CLD-010, CLD-011, CLD-013)"
+# Through the proxy, not against canopy-api directly: the API is not
+# published, and `X-Forwarded-For` only means anything because Caddy sets it.
+API="http://127.0.0.1:${HTTP_PORT}/v1/auth"
+curl_api() { # curl_api <path> <json>
+    curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+        -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        -d "$2" "${API}/$1"
+}
+
+EMAIL="smoke-$(date +%s)@example.test"
+PASSWORD="a long enough password"
+
+code="$(curl_api register "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}")"
+if [ "$code" = "202" ]; then
+    ok "registration is accepted through Caddy"
+else
+    no "registration is accepted through Caddy"
+    note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+fi
+
+# The verification link goes to the log, because no SMTP server is
+# configured. That is the documented development behaviour, so check it is
+# actually what happens rather than assuming.
+if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -q "/v1/auth/verify?token="; then
+    ok "the verification link is written to the log (no SMTP yet)"
+else
+    no "the verification link is written to the log (no SMTP yet)"
+fi
+
+code="$(curl_api login "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}")"
+if [ "$code" = "200" ] && grep -q '"access_token"' /tmp/canopy-smoke-body; then
+    ok "login returns a session"
+    REFRESH="$(sed -n 's/.*"refresh_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+else
+    no "login returns a session"
+    note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    REFRESH=""
+fi
+
+code="$(curl_api login "{\"email\":\"${EMAIL}\",\"password\":\"the wrong one entirely\"}")"
+if [ "$code" = "401" ] && grep -q 'urn:tendrix:canopy' /tmp/canopy-smoke-body; then
+    ok "a wrong password is refused as an RFC 9457 problem"
+else
+    no "a wrong password is refused as an RFC 9457 problem"
+    note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+fi
+
+if [ -n "$REFRESH" ]; then
+    code="$(curl_api refresh "{\"refresh_token\":\"${REFRESH}\"}")"
+    first="$code"
+    code="$(curl_api refresh "{\"refresh_token\":\"${REFRESH}\"}")"
+    if [ "$first" = "200" ] && [ "$code" = "401" ]; then
+        ok "a refresh token rotates once and the replay is refused"
+    else
+        no "a refresh token rotates once and the replay is refused"
+        note "first=$first replay=$code"
+    fi
+else
+    no "a refresh token rotates once and the replay is refused"
+    note "there was no session to refresh"
+fi
+
+# CLD-013, from an address of its own so the checks above are unaffected.
+limited=0
+for _ in $(seq 1 12); do
+    code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' \
+        -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        -H 'X-Forwarded-For: 203.0.113.250' \
+        -d '{"email":"nobody@example.test","password":"wrong but long enough"}' \
+        "${API}/login")"
+    [ "$code" = "429" ] && limited=1 && break
+done
+if [ "$limited" = "1" ]; then
+    ok "the rate limiter refuses a burst of logins (CLD-013)"
+else
+    no "the rate limiter refuses a burst of logins (CLD-013)"
+fi
+
+# The password is never in the log, however many times it is typed wrong.
+if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -qF "$PASSWORD"; then
+    no "the password is not in canopy-api's log (SEC-008)"
+else
+    ok "the password is not in canopy-api's log (SEC-008)"
+fi
+
 phase "A service without its database is not healthy (CLD-006)"
 # The check that stops `docker compose ps` being decoration: six green
 # containers around a dead PostgreSQL is the failure this is here to catch.

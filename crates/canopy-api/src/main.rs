@@ -1,10 +1,19 @@
 //! Canopy's REST API for the app and the Console (spec 07 §7.4).
 //!
-//! At P3-T02 it applies the migrations and serves `/healthz` and `/metrics`.
-//! The API itself is P3-T06 and the accounts behind it are P3-T03.
+//! The binary: it reads the environment, applies the migrations (CLD-007),
+//! and serves two things on two ports — the API on `CANOPY_API_ADDR`, which
+//! only Caddy can reach, and `/healthz` and `/metrics` on
+//! `CANOPY_ADMIN_ADDR`, which only Compose does.
+//!
+//! The router itself is in the library, so the contract tests drive it
+//! without a socket.
 
 use std::error::Error;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
+use tendrix_canopy_api::mail::{LogMailer, Mailer};
+use tendrix_canopy_api::{router, ApiConfig, AppState};
 use tendrix_canopy_common::service;
 use tendrix_canopy_db as db;
 
@@ -29,27 +38,64 @@ async fn main() -> anyhow::Result<()> {
         "canopy-api",
         env!("CARGO_PKG_VERSION"),
         |config, _metrics, readiness| async move {
+            let api_config = ApiConfig::from_env()?;
             let pool = db::connect(config.database_url.expose(), 8).await?;
+
             // CLD-007: the schema is applied here, on every start, by the
             // service that carries it. There is no separate migration step
             // for an owner of a VPS to forget.
             db::migrate(&pool).await?;
             tracing::info!("the schema is up to date");
 
-            // The container's healthcheck asks this. A service holding a
-            // pool that no longer connects is not healthy, however well its
-            // own event loop is turning.
-            readiness.set(move || {
+            readiness.set({
                 let pool = pool.clone();
-                async move { db::ping(&pool).await.map_err(|e| e.to_string()) }
+                move || {
+                    let pool = pool.clone();
+                    async move { db::ping(&pool).await.map_err(|e| e.to_string()) }
+                }
             });
 
-            // Nothing to do yet; staying up and healthy is the honest
-            // version. The task that gives this service a job replaces this.
-            std::future::pending::<()>().await;
+            let mailer = mailer(&api_config)?;
+            let listen = api_config.listen;
+            let state = AppState::new(pool, api_config, mailer);
+
+            let listener = tokio::net::TcpListener::bind(listen).await?;
+            tracing::info!(%listen, "the API is on /v1");
+            // `into_make_service_with_connect_info` so the rate limiter has
+            // a peer address to fall back on when there is no
+            // `X-Forwarded-For` (CLD-013).
+            axum::serve(
+                listener,
+                router(state).into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(tendrix_canopy_common::shutdown_signal())
+            .await?;
             Ok::<(), Box<dyn Error + Send + Sync>>(())
         },
     )
     .await?;
     Ok(())
+}
+
+/// How the verification and reset links get to people.
+///
+/// There is exactly one implementation today, and it writes the message to
+/// the log. A configured `CANOPY_SMTP_URL` is therefore refused rather than
+/// ignored: a VPS whose operator believes mail is being sent, while every
+/// password-reset link goes to the container log instead, is a worse
+/// outcome than a service that will not start and says why.
+fn mailer(config: &ApiConfig) -> Result<Arc<dyn Mailer>, Box<dyn Error + Send + Sync>> {
+    if config.smtp_url.is_some() {
+        return Err(
+            "CANOPY_SMTP_URL is set, but SMTP delivery is not implemented yet (P3-T12). \
+             Leave it empty: verification and reset links are written to this \
+             service's log, where only an operator can read them."
+                .into(),
+        );
+    }
+    tracing::warn!(
+        "no SMTP server configured: verification and password-reset links \
+         will be written to this log instead of being sent (P3-T12)"
+    );
+    Ok(Arc::new(LogMailer))
 }

@@ -909,6 +909,67 @@ feeding the demo site. That needs Pollen (P3-T08). `canopy-api seed-demo`
 writes a still photograph — three zones, seven devices, three days of
 readings — and says so rather than pretending to be live.
 
+### P3-T03 (done)
+
+`/v1/auth/*`: register, verify, log in, refresh, log out, reset. Caddy
+proxies `/v1/*` to `canopy-api` now that there is something behind it.
+
+**The JWT is written out rather than taken from a library, and that is a
+security decision as much as a dependency one.** Most of the famous JWT
+failures are a verifier doing what the *token* told it: `alg: none`, or
+`alg: HS256` against a key meant for RSA. A library has to support that
+negotiation because its callers need every algorithm; Canopy issues and
+verifies its own tokens with one algorithm and one key, so the flexibility
+is pure liability. The verifier rejects anything whose header is not exactly
+`EdDSA`, and there is no code path that could use another. The dependency
+argument points the same way: `jsonwebtoken`'s pure-Rust backend pulls in
+`rsa`, which carries RUSTSEC-2023-0071 and would fail `cargo deny`.
+`ed25519-dalek` does the cryptography; what is hand-written is base64 and
+JSON.
+
+**No endpoint says whether an address has an account**, which is now
+CLD-015 in the spec because it is the property most of the endpoints are
+shaped by. Registration with a taken address returns the same 202 and the
+same body as a new one — the owner is told by email, where only they can
+read it. Login hashes the submitted password even when the address is
+unknown, because returning early makes the response measurably faster and a
+stopwatch is then an account-enumeration tool. Password reset always answers
+202.
+
+**Two of my own tests contradicted each other, and the contradiction was the
+interesting part.** One said a noisy address must not lock a legitimate user
+out; the other said a single account must not be brute-forceable from many
+addresses. Both cannot hold: a per-account limit *is* a way to lock that
+account out for a minute, and that is the trade CLD-013 chose when it asked
+for both halves. The tests now pin what is actually defensible — the blast
+radius stays on the targeted account, bystanders are unaffected, and the
+window lifts — and the window is a minute rather than an hour for exactly
+this reason.
+
+**The rate limiter reads `X-Forwarded-For`, which is only safe because of
+the deployment.** `canopy-api` publishes no port; Caddy is the only thing
+that can reach it. Without the header every request would appear to come
+from Caddy's container address and "ten a minute" would be the limit for the
+whole internet. The compose test that keeps the API unpublished is what
+holds that reasoning up, which is a nice illustration of two tests in
+different crates defending one property between them.
+
+**A mutation survived, and closing it was worth more than the fix.** Deleting
+`revoke_family` from `logout` broke no test: spending the refresh token
+already stops a refresh, because the next presentation comes back as a
+replay and revokes the family on the way past. The behaviour is still worth
+having — a replay is Canopy's only evidence that somebody copied a session,
+and if every ordinary logout produced one the real ones would be buried — so
+the gap was in the tests, not the code. There is now one that says logging
+out leaves no live row in the family.
+
+Deferred, and said out loud rather than quietly: **SMTP is not
+implemented**. Links go to `canopy-api`'s log, and a *set* `CANOPY_SMTP_URL`
+makes the service refuse to start, because a VPS whose operator believes
+mail is being sent while every reset link lands in a container log is worse
+than one that will not start. **CLD-012 (TOTP) is priority S** and is not in
+this task's list.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

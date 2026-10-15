@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **464 tests**.
+  `crates/terrarium`. The workspace is at **523 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -46,9 +46,14 @@ pure safety-critical core. Start with:
   (`make canopy-dev`, `make canopy-check` — 29 checks against the running
   stack). `crates/canopy-common` holds what the services share (config,
   `/healthz`, `/metrics`), `crates/canopy-db` holds the schema, migrations
-  and queries. They still do no work of their own: the API is P3-T06,
-  ingest P3-T05, the workers P3-T09/T10. **Next: P3-T03**, accounts and
-  auth.
+  and queries. P3-T03 ✅ added `/v1/auth/*` — accounts, argon2id, EdDSA
+  access tokens, rotating refresh tokens with replay detection, rate
+  limits — behind Caddy. `canopy-ingest` and `canopy-workers` still do
+  nothing (P3-T05, P3-T09/T10). **Next: P3-T04**, the device CA and
+  enrolment.
+* Two things in Canopy are deliberately absent and will bite if forgotten:
+  **SMTP** (links go to `canopy-api`'s log; a set `CANOPY_SMTP_URL` refuses
+  to start — P3-T12) and **TOTP** (CLD-012, priority S).
 * **MSRV is 1.90**, and CI's `msrv` job now checks it. It said 1.80 until
   P3-T01 and had been untrue for months, because every job used `stable`
   (DEVELOPMENT.md finding 50).

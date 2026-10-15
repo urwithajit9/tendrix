@@ -63,12 +63,30 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     every time. **CLD-008's Terrarium-driven live hub still needs Pollen
     (P3-T08); this is a still photograph.**
 
-### P3-T03 — Accounts and auth ⬜
+### P3-T03 — Accounts and auth ✅
 - **Note:** the demo account's `password_hash` is `!`, which is not a PHC
   string, so it cannot be logged into. Keep it that way.
-- **Spec:** CLD-010…013 · **Depends on:** P3-T02 · **Size:** L · 🤖
+- **Spec:** CLD-010…013, CLD-015 · **Depends on:** P3-T02 · **Size:** L · 🤖
 - **Do:** register, verify email (SMTP via env config; log-only in dev), login, refresh rotation, logout, password reset, rate limits.
-- **Done when:** [ ] tests for token rotation and reuse detection; [ ] rate limit test
+- **Done when:** [x] tests for token rotation and reuse detection; [x] rate limit test
+- **Notes:**
+  - `/v1/auth/*` is live behind Caddy. 59 new tests: 16 on the storage, 21 on
+    passwords/tokens/limits, 22 through the router against a real database.
+  - **CLD-015 is new**, written down because it is the property most of these
+    endpoints are shaped by: registration, login and password reset answer
+    identically whether or not the address has an account.
+  - The JWT is written out in `canopy-api/src/token.rs` rather than taken
+    from a library. `jsonwebtoken`'s pure-Rust backend pulls in `rsa`, which
+    carries an unresolved advisory `cargo deny` refuses — and a verifier that
+    knows only EdDSA cannot be talked into `alg: none`.
+  - **SMTP is not implemented.** Links are written to `canopy-api`'s log, and
+    a *set* `CANOPY_SMTP_URL` makes the service refuse to start rather than
+    quietly log what it was asked to send. P3-T12 gives it a real one.
+  - **CLD-012 (TOTP, priority S) is not done.** It is not in this task's
+    "Do" list and wants a settled login flow first.
+  - A per-account rate limit is itself a way to lock one account out for a
+    minute. That is the trade CLD-013 chose; the tests pin the blast radius
+    to the targeted account and require the window to lift.
 
 ### P3-T04 — Device CA and enrolment ⬜
 - **Spec:** CLD-002, PRO-051, PRO-052 · **Depends on:** P3-T02 · **Size:** L · 🤖
@@ -105,5 +123,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **Done when:** [ ] daily off-site backup + automated restore test; [ ] Prometheus + Grafana (optional compose profile) with a basic dashboard
 
 ### P3-T12 — Deploy to a VPS 👤 ⬜
+- **Also:** SMTP delivery, deferred from P3-T03 — `canopy-api` refuses to
+  start with `CANOPY_SMTP_URL` set until there is an implementation behind it.
 - **Depends on:** P3-T01…T11 · **Size:** S · 👤 VPS + domain + DNS
 - **Done when:** [ ] `https://api.<domain>/v1/openapi.json` reachable; [ ] a hub enrols against it

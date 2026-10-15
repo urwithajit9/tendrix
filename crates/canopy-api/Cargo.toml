@@ -15,8 +15,35 @@ path = "src/main.rs"
 tendrix-canopy-common = { path = "../canopy-common" }
 tendrix-canopy-db = { path = "../canopy-db" }
 anyhow = "1.0"
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "json",
+  "query",
+  "tokio",
+] }
+# CLD-010. Argon2id, with the salt generated per hash.
+argon2 = "0.6"
+base64 = "0.22"
+# CLD-011's EdDSA. The JWT itself is written out in `token.rs`; see the note
+# there on why this is not `jsonwebtoken`.
+ed25519-dalek = "3"
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio",
+  "postgres",
+] }
+thiserror = "2.0"
+time = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

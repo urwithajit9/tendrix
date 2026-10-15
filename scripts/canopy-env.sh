@@ -32,11 +32,20 @@ awk -v p="$(secret)" -v e="$(secret)" '
 chmod 600 "$ENV_FILE"
 echo "wrote $ENV_FILE with generated secrets"
 
-# Anything still blank would have Compose refuse to start with `${VAR:?...}`,
-# which is the right failure but a confusing one here: it would mean this
-# script and .env.example disagree about what a secret is called.
-if grep -qE '^[A-Z_]+=$' "$ENV_FILE"; then
+# Variables that are meant to be empty. Each one has to be a deliberate
+# entry here, so that a blank nobody intended is still caught below.
+#
+#   CANOPY_SMTP_URL — empty means "write the mail to the log", which is what
+#   local development wants. P3-T12 gives it a value.
+OPTIONAL='CANOPY_SMTP_URL'
+
+# Anything else still blank would have Compose refuse to start with
+# `${VAR:?...}`, which is the right failure but a confusing one here: it
+# would mean this script and .env.example disagree about what a secret is
+# called.
+still_empty="$(grep -nE '^[A-Z_]+=$' "$ENV_FILE" | grep -vE ":(${OPTIONAL// /|})=$" || true)"
+if [ -n "$still_empty" ]; then
     echo "these are still empty in $ENV_FILE:" >&2
-    grep -nE '^[A-Z_]+=$' "$ENV_FILE" >&2
+    echo "$still_empty" >&2
     exit 1
 fi

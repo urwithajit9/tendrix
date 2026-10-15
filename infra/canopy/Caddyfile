@@ -19,9 +19,18 @@
 		Referrer-Policy "no-referrer"
 	}
 
-	# P3-T06 adds `handle /v1/* { reverse_proxy canopy-api:8080 }` here, and
-	# Phase 4 adds the Console as the static root. Proxying to a listener
-	# that does not exist yet would answer 502 and look like a fault, so
-	# until there is an API this says what is true.
-	respond "Canopy is up. There is no API yet (P3-T06)." 200
+	# The API. P3-T03 put `/v1/auth/*` behind this; P3-T06 adds the rest.
+	#
+	# canopy-api trusts `X-Forwarded-For` to tell one caller from another
+	# for its rate limiter (CLD-013), and Caddy sets it. That is only safe
+	# because canopy-api is unreachable except through here — the compose
+	# file publishes no port for it, and a test keeps it that way.
+	handle /v1/* {
+		reverse_proxy canopy-api:8080
+	}
+
+	# Phase 4 adds the Console as the static root.
+	handle {
+		respond "Canopy is up. The Console is Phase 4." 200
+	}
 }

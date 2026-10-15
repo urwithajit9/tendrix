@@ -20,6 +20,11 @@ use std::net::SocketAddr;
 pub struct Secret(String);
 
 impl Secret {
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
     /// The value itself. Call this where it is used, never where it is logged.
     #[must_use]
     pub fn expose(&self) -> &str {

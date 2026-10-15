@@ -9,6 +9,7 @@
 //! `canopy-api` carries the schema it expects and applies it on start
 //! (CLD-007). There is no separate migration step for an owner to forget.
 
+pub mod auth;
 pub mod seed;
 
 use std::time::Duration;
@@ -30,6 +31,8 @@ pub enum DbError {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("the database has no Canopy schema after {0:?}; is canopy-api running?")]
     NoSchema(Duration),
+    #[error("that email address already has an account")]
+    EmailTaken,
 }
 
 /// Connect, with a pool sized for one container.

@@ -36,6 +36,7 @@ and portable to any provider (DEC-015).
 | CLD-011 | Access tokens: JWT (EdDSA), 15 min; refresh tokens: opaque, rotating, 30 days, stored hashed | M |
 | CLD-012 | Optional TOTP two-factor authentication | S |
 | CLD-013 | Rate limiting on auth endpoints (10/min per IP and per account) | M |
+| CLD-015 | No auth endpoint reveals whether an address has an account: registration, login and password reset answer identically either way | M |
 | CLD-014 | OIDC / social sign-in | L |
 
 ## 7.3 Data model
@@ -98,6 +99,8 @@ token; site access is checked against `site_member`.
 | Method & path | Purpose | Roles |
 |---|---|---|
 | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and sessions | — |
+| `POST /auth/verify`, `GET /auth/verify?token=` | Confirm an address (CLD-010) | — |
+| `POST /auth/password-reset`, `/auth/password-reset/confirm` | Forgotten password (CLD-010) | — |
 | `GET /sites`, `POST /sites` | List / create sites | any |
 | `GET /sites/{id}` | Site with zones, devices, safety state | member+ |
 | `POST /sites/{id}/claim-tokens` | Claim token for provisioning | owner |
