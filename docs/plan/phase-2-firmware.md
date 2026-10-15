@@ -22,10 +22,23 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 
 ---
 
-### P2-T01 — Firmware workspace and CI ⬜
+### P2-T01 — Firmware workspace and CI 🔄 (builds; CI needs a token, flashing needs a board)
 - **Spec:** 04 §4.1 · **Depends on:** — · **Size:** M · 🤖
 - **Do:** in repository `tendrix-firmware`: Cargo workspace (`riscv32imac-unknown-none-elf`), `esp-hal` + `embassy`, `probe-rs` runner config, `defmt` logging, one binary per device, CI build job (build only, no hardware); depend on `tendrix-seed`/`heartwood`/`cambium` via git tag `core-v0.1.0` with `default-features = false` (this also closes P1-T04's RISC-V check).
-- **Done when:** [ ] all firmware binaries build in CI; [ ] `cargo run` flashes a dev board (verified by 👤)
+- **Done when:** [x] all firmware binaries build — five images link for
+  `riscv32imac-unknown-none-elf`, workflow in `tendrix-firmware`; [ ] CI
+  actually runs it (needs the `CORE_REPO_TOKEN` secret, 👤); [ ] `cargo run`
+  flashes a dev board (👤, needs hardware)
+- **Result:** `tendrix-firmware` at `65dd664`. `fw-common` plus one binary per
+  device on `esp-hal` 1.x, `embassy`, `defmt`, `probe-rs`. `fw-stem` takes all
+  three shared crates by tag, so this is the first thing to consume P1-T04's
+  `no_std` work from outside the repository that produced it — it holds.
+  `fw-common` has no `esp-hal` dependency yet on purpose, so its logic tests
+  on the host; P2-T04 adds what needs the chip.
+  **Blocked on 👤:** the main repository is private, so cargo cannot resolve
+  the shared crates without credentials — locally or in CI. `Cargo.lock` is
+  therefore absent and should be committed after the first authenticated
+  build.
 
 ### P2-T02 — Spike: deep-sleep current 👤🤖 ⬜
 - **Spec:** FW-001, NFR-007 · **Depends on:** P2-T01 · **Size:** M

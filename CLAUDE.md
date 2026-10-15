@@ -31,9 +31,13 @@ pure safety-critical core. Start with:
   **Run `make dev` or the smoke test before believing a change works on a
   hub**: five bugs that no test in the workspace could see came out of doing
   that once (DEVELOPMENT.md finding 46).
-  HUB-010 (SIGHUP reload) is done, and `core-v0.1.0` now points at the
-  current shared crates, so Phase 2 firmware is unblocked. Phase 3 (cloud)
-  can start in parallel; it only needed P1-T05.
+  HUB-010 (SIGHUP reload) is done and `core-v0.1.0` points at the current
+  shared crates.
+* **Phase 2 has started.** P2-T01 🔄 in `tendrix-firmware`: five device
+  images build and link for the ESP32-C6. Blocked on 👤 for a
+  `CORE_REPO_TOKEN` CI secret (the shared crates come from this private
+  repository by tag) and on a dev board for flashing. Phase 3 (cloud) can
+  start in parallel; it only needed P1-T05.
 
 ## How to pick up a task
 
