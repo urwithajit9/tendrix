@@ -10,10 +10,15 @@ publish = false
 [dependencies]
 tendrix-command = { path = "../command" }
 tendrix-genome = { path = "../genome" }
+# The hub's history, which HUB-052 replays from.
+tendrix-rings = { path = "../rings" }
+tendrix-seed = { path = "../seed" }
 prost = "0.13"
 
 [dev-dependencies]
 tendrix-command = { path = "../command" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tempfile = "3"
 
 [lints]
 workspace = true

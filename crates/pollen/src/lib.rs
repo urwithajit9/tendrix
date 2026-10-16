@@ -5,11 +5,14 @@
 //! weather outlook. The hub keeps watering whether or not any of this is
 //! working, which is the whole reason Canopy is optional (PRD-021).
 //!
-//! Two decision halves are here, both pure and both testable without a
-//! broker: [`downlink`] for HUB-053, and [`uplink`] for HUB-051's
-//! batching and HUB-052's replay pacing. The MQTT session that feeds
-//! them is next, built on `mqtt-protocol-core` over the workspace's own
-//! TLS stack (DEC-027).
+//! Three parts, none of which needs a broker to test. [`downlink`] and
+//! [`uplink`] are pure — bytes and a clock reading in, a decision out —
+//! covering HUB-053, HUB-051's batching and HUB-052's pacing. [`replay`]
+//! is not pure and could not be: it owns the promise that a reading
+//! reaches Canopy exactly once across a crash, and that promise lives in
+//! Rings. The MQTT session that drives all three is next, built on
+//! `mqtt-protocol-core` over the workspace's own TLS stack (DEC-027).
 
 pub mod downlink;
+pub mod replay;
 pub mod uplink;

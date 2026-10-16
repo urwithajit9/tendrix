@@ -3382,8 +3382,12 @@ name = "tendrix-pollen"
 version = "0.1.0"
 dependencies = [
  "prost",
+ "tempfile",
  "tendrix-command",
  "tendrix-genome",
+ "tendrix-rings",
+ "tendrix-seed",
+ "tokio",
 ]
 
 [[package]]

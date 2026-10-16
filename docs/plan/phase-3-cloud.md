@@ -242,14 +242,13 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **Still to do:**
   - The MQTT session over `mqtt-protocol-core` + rustls (connect, mTLS
     with the hub's device certificate, subscribe, keepalive, reconnect).
-  - **Reading replay needs a cursor Rings does not have.** HUB-043 gave
-    `event` an `INTEGER PRIMARY KEY` and an `upload_cursor`; `reading` is
-    `WITHOUT ROWID` on `(sensor, kind, ts)`, so there is no global
-    oldest-first position to resume from and a cross-sensor scan by `ts`
-    is a sort, not an index walk. Either add a `(ts, sensor, kind)` index
-    and make the cursor that triple, or give `reading` a monotonic id.
-    Decide before wiring `uplink` to Rings — until then the replay test
-    proves the pacing and the ordering, not the fetch.
+  - **Done:** the reading cursor. 👤 chose the `(ts, sensor, kind)` index
+    over a monotonic id — on a `WITHOUT ROWID` table an id is a second
+    key on every row for the life of the database. The index brought one
+    thing with it: a time-ordered cursor cannot see a reading written
+    *behind* it, and FW-003 produces exactly that (a device holds twelve
+    unsent readings and sends them later). `reading_backfill` queues
+    those on write and `pending_readings` merges them into the walk.
   - The hourly weather fetch (HUB-054).
   - Both Done-when tests.
 - **Transport settled (DEC-027):** `mqtt-protocol-core` (sans-I/O) over
@@ -263,11 +262,15 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   Backed out again until the session code needs it, so the workspace
   does not carry a dependency nothing imports.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
-- **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [x] Pollen cannot publish to `dev/+/cmd` (ACL test)
-  - The first box stays open deliberately. `a_day_offline_replays_in_order_without_duplicates`
-    passes, but it feeds the uplink from a fixture. HUB-052 says "replay
-    *from Rings*", and nothing yet reads Rings — the same shape as
-    P3-T07's verifier that nobody called.
+- **Done when:** [x] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [x] Pollen cannot publish to `dev/+/cmd` (ACL test)
+  - The first is `a_day_offline_replays_from_rings_in_order_without_duplicates`,
+    which reads a real Rings on disk rather than a fixture: three
+    sensors, twenty-four hours, 12,960 readings in sixty-five batches,
+    and the cursor that decides what has already gone. Three sensors
+    because the index exists to order *across* them. Six mutation
+    checks, including one that advances the cursor when a batch is
+    queued rather than when the broker takes it — the restart that
+    loses a day of history.
   - The second is ticked on two tests, not one: `pollen_cannot_publish_to_every_device_at_once`
     against the model, and `pollen_cannot_publish_to_a_device_however_it_is_addressed`
     against a real Mosquitto. The broker one hand-rolls its packets,

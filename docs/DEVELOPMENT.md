@@ -1292,6 +1292,36 @@ with less memory than this machine was killed partway through
 applies to `"*"`, because unlike `opt-level`, leaving debug info out
 costs nothing at compile time or in memory.
 
+**A cursor that can move backwards re-uploads the history.** Rings'
+reading cursor is `(ts, sensor, kind)`, and the obvious way to advance
+it is to the last row of each batch. That is correct until a batch comes
+entirely from the backfill queue, which ends on an *old* reading:
+writing that position back rewinds the stream and re-sends everything
+after it. The refusal belongs in the store rather than in a comment on
+the caller, so `set_reading_cursor` is monotonic — an earlier position
+clears the backfill and leaves the cursor alone. A test caught this; the
+design did not.
+
+**The cursor must move after the broker takes the batch, never before.**
+`Replay::top_up` queues a batch and `Replay::sent` records it, as two
+calls rather than one, because every cheaper arrangement loses data to a
+badly-timed restart and no test of the happy path can tell the
+difference. The mutation that advances the cursor at queue time passes
+every ordering and duplication check and fails only
+`an_unconfirmed_batch_is_offered_again_after_a_restart`, which opens the
+database twice on purpose.
+
+Two more surfaced the same way. A second batch read while one is
+unconfirmed is a second copy of the *same* readings, since nothing has
+moved the cursor past the first. And a dropped connection leaves batches
+nobody will ever confirm, so `connection_lost` puts them back — without
+it the replay waits for ever for a session that no longer exists. The
+emptiest-looking case was the last to be caught: an empty backlog that
+still recorded a batch in flight would answer "nothing to send" on every
+later poll with a full database behind it. A hub that quietly stops
+uploading, found by asking a test that already passed to also assert
+nothing was owed.
+
 **A token bucket is not a rate limit, if the requirement means what it
 says.** HUB-052 caps replay at fifty messages a second, and the obvious
 implementation is a bucket of fifty refilling at fifty a second. The

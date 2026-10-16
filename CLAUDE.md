@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **642 tests**.
+  `crates/terrarium`. The workspace is at **664 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -68,14 +68,15 @@ pure safety-critical core. Start with:
   `downlink` verifies a command, refuses replays and routes to Cambium
   or Heartwood; `uplink` batches telemetry (HUB-051) and paces the
   replay (HUB-052). Its second Done-when box is ticked — Pollen cannot
-  publish to `dev/+/cmd`, proved against a real Mosquitto. **The
-  transport is settled (DEC-027)** — `mqtt-protocol-core` over the
-  workspace's own rustls, because `rumqttc` 0.24 and 0.25 both fail
-  `cargo deny`. **Still to write: the MQTT session itself**, the fetch
-  from Rings, and the weather fetch. The fetch is blocked on a schema
-  question: `event` has an id and an upload cursor, `reading` is
-  `WITHOUT ROWID` on `(sensor, kind, ts)` and so has no global
-  oldest-first position to resume from.
+  publish to `dev/+/cmd`, proved against a real Mosquitto; and
+  `replay` wires Rings to the uplink, so the 24 h offline replay box is
+  ticked against a real database rather than a fixture. Rings gained a
+  `(ts, sensor, kind)` index, a reading cursor and `reading_backfill`
+  — a time-ordered cursor cannot see a reading written behind it, and
+  FW-003 produces exactly that. **The transport is settled (DEC-027)**
+  — `mqtt-protocol-core` over the workspace's own rustls, because
+  `rumqttc` 0.24 and 0.25 both fail `cargo deny`. **Still to write: the
+  MQTT session itself** and the weather fetch (HUB-054).
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

@@ -150,6 +150,16 @@ fn flush_closes_a_batch_no_limit_has_closed() {
 }
 
 #[test]
+fn an_empty_batch_is_not_queued() {
+    let mut up = Uplink::new();
+    up.batch(Vec::new(), Some(7));
+    assert!(
+        up.poll(NOW).is_none(),
+        "a replay with nothing left must not put an empty message on the wire"
+    );
+}
+
+#[test]
 fn flushing_nothing_sends_nothing() {
     let mut up = Uplink::new();
     up.flush();

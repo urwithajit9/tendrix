@@ -59,6 +59,13 @@ impl Stream {
 pub struct Outgoing {
     pub stream: Stream,
     pub payload: Vec<u8>,
+    /// What the submitter attached, returned untouched once this message
+    /// is handed out.
+    ///
+    /// Opaque on purpose: it is how the replay knows which Rings cursor a
+    /// batch corresponds to, without this module learning what Rings is.
+    /// Live telemetry and events carry `None`.
+    pub mark: Option<u64>,
 }
 
 /// HUB-052's rate limit, as a minimum gap between messages.
@@ -108,8 +115,9 @@ pub struct Uplink {
     open: Vec<pb::Telemetry>,
     /// When the open batch's first reading arrived; `None` when empty.
     opened_ms: Option<u64>,
-    /// Batches a limit has closed, waiting on the pacer, oldest first.
-    closed: VecDeque<pb::TelemetryBatch>,
+    /// Batches a limit has closed, waiting on the pacer, oldest first,
+    /// each with the mark its submitter attached.
+    closed: VecDeque<(pb::TelemetryBatch, Option<u64>)>,
     /// Actions, alarms, notifications and command outcomes, oldest first.
     events: VecDeque<pb::CloudEvent>,
     pace: Pace,
@@ -150,6 +158,21 @@ impl Uplink {
         self.events.push_back(event);
     }
 
+    /// Queues a batch that is already complete, with a `mark` returned
+    /// on the [`Outgoing`] it becomes.
+    ///
+    /// For the replay, where Rings has already done the batching: its
+    /// `LIMIT` is the batch size and its cursor is the mark. The open
+    /// batch of live readings is untouched and keeps its own place in
+    /// the queue, so a replay in progress does not reorder what the hub
+    /// is measuring right now.
+    pub fn batch(&mut self, items: Vec<pb::Telemetry>, mark: Option<u64>) {
+        if items.is_empty() {
+            return;
+        }
+        self.closed.push_back((pb::TelemetryBatch { items }, mark));
+    }
+
     /// Closes the open batch whatever its size.
     ///
     /// For the end of a replay and for a clean disconnect: without it the
@@ -186,10 +209,12 @@ impl Uplink {
             Stream::Event => self.events.pop_front().map(|event| Outgoing {
                 stream: Stream::Event,
                 payload: event.encode_to_vec(),
+                mark: None,
             }),
-            Stream::Telemetry => self.closed.pop_front().map(|batch| Outgoing {
+            Stream::Telemetry => self.closed.pop_front().map(|(batch, mark)| Outgoing {
                 stream: Stream::Telemetry,
                 payload: batch.encode_to_vec(),
+                mark,
             }),
         }
     }
@@ -229,9 +254,12 @@ impl Uplink {
         if self.open.is_empty() {
             return;
         }
-        self.closed.push_back(pb::TelemetryBatch {
-            items: std::mem::take(&mut self.open),
-        });
+        self.closed.push_back((
+            pb::TelemetryBatch {
+                items: std::mem::take(&mut self.open),
+            },
+            None,
+        ));
         self.opened_ms = None;
     }
 }
