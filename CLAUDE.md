@@ -59,11 +59,13 @@ pure safety-critical core. Start with:
   nothing. P3-T06 ✅ served spec 07 §7.4: sites, zones, members,
   profiles, history, the six commands and the OpenAPI document, with
   §7.4's roles. The shared wire shapes moved to `crates/wire`
-  (DEC-025 amended). P3-T07 ✅ closed the loop: `crates/command` signs
-  and verifies, `canopy-workers` publishes to `down/cmd` through EMQX's
-  HTTP API, and a `CommandOutcome` on `up/event` closes the row out.
-  **Next: P3-T08**, Pollen — the hub side, which is the first time a
-  real hub talks to Canopy.
+  (DEC-025 amended). P3-T07 🔄 did the cloud half: `crates/command`
+  signs and verifies, `canopy-workers` publishes to `down/cmd` through
+  EMQX's HTTP API, and a `CommandOutcome` on `up/event` closes the row
+  out. **The `Verifier` is written and tested but nothing calls it** —
+  there is no hub receiving commands yet, so HUB-053 is not satisfied.
+  **Next: P3-T08**, Pollen — the hub side, which finishes P3-T07's
+  first Done-when box and is the first time a real hub talks to Canopy.
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

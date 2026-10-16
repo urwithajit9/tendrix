@@ -174,9 +174,17 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - 32 new tests; `make canopy-check` is 61 checks and drives site
     creation, a zone, a water command and the audit trail through Caddy.
 
-### P3-T07 — Signed commands and downlink ✅
+### P3-T07 — Signed commands and downlink 🔄 (cloud half done; the hub half is P3-T08)
 - **Spec:** CLD-003, SEC-005, HUB-053 · **Depends on:** P3-T06 · **Size:** M · 🤖
-- **Done when:** [x] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
+- **Done when:** [ ] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
+- **The first box is not ticked, and was briefly ticked in error.**
+  `tendrix-command`'s `Verifier` implements exactly what the hub must do
+  and is tested against all four refusals with five mutation checks — but
+  **nothing calls it.** There is no Pollen crate, so no hub receives a
+  command, and HUB-053's other half (forwarding to `hub/cambium/cmd` or
+  `hub/cmd`) is not started. "The logic a later task will call is tested"
+  is a different claim from "the hub rejects them", and only the second
+  one is what this box says. P3-T08 ticks it.
 - **Notes:**
   - `crates/command` is the one definition of what a signature covers, used
     by both sides. `no_std + alloc` and built for `riscv32imac` in CI,
@@ -206,6 +214,10 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
 ### P3-T08 — Pollen (hub side) ⬜
+- **Also, carried from P3-T07:** HUB-053's hub half — call
+  `tendrix_command::Verifier` on everything arriving on `down/cmd`, and
+  forward what survives to `hub/cambium/cmd` or `hub/cmd`. P3-T07's first
+  Done-when box belongs to this task.
 - **Also:** deduplicating commands by id within the sixty-second window.
   `tendrix-command` deliberately does not — that is hub state — and it
   returns the id so this task can.
