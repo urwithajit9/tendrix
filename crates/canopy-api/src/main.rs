@@ -43,7 +43,14 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some(CA_INIT) {
         tendrix_canopy_common::telemetry::init("canopy-api");
         let config = ApiConfig::from_env()?;
-        let material = castore::init(&config.ca_dir, &config.public_url, &config.mqtt_hosts)?;
+        let api_user = std::env::var("EMQX_API_USER").unwrap_or_default();
+        let api_secret = std::env::var("EMQX_API_SECRET").unwrap_or_default();
+        let material = castore::init(
+            &config.ca_dir,
+            &config.public_url,
+            &config.mqtt_hosts,
+            (&api_user, &api_secret),
+        )?;
         let _ = material;
         let root_key = config.ca_dir.join("root.key");
         tracing::warn!(

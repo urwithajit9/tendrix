@@ -184,6 +184,50 @@ pub async fn probe(addr: SocketAddr, timeout: Duration) -> Result<(), ProbeError
     }
 }
 
+/// One HTTP/1.0 POST of a JSON body, returning the status and the body.
+///
+/// Here rather than in an HTTP client crate for the same reason as
+/// [`http_get`]: the only things Canopy speaks plain HTTP to are on its own
+/// Compose network — the broker's management API and its own healthcheck —
+/// and a client crate for that would bring a TLS stack for connections
+/// that never leave the host.
+///
+/// `authorization` is the whole header value, so the caller decides the
+/// scheme; this function never sees a credential it has to understand.
+///
+/// # Errors
+/// If the connection fails, times out, or the response is not HTTP.
+pub async fn http_post_json(
+    host: &str,
+    path: &str,
+    authorization: Option<&str>,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<(u16, String), ProbeError> {
+    let auth = authorization.map_or_else(String::new, |a| format!("Authorization: {a}\r\n"));
+    let head = format!(
+        "POST {path} HTTP/1.0\r\nHost: {host}\r\n{auth}\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+
+    let exchange = async {
+        let mut stream = TcpStream::connect(host).await?;
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(body).await?;
+        stream.flush().await?;
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await?;
+        Ok::<_, std::io::Error>(response)
+    };
+
+    let response = tokio::time::timeout(timeout, exchange)
+        .await
+        .map_err(|_| ProbeError::TimedOut(timeout))??;
+    parse(&String::from_utf8_lossy(&response))
+}
+
 /// One HTTP/1.0 GET, returning the status and the body.
 ///
 /// HTTP/1.0 with `Connection: close` so the server closes when it is done and
@@ -211,17 +255,18 @@ pub async fn http_get(
     let response = tokio::time::timeout(timeout, exchange)
         .await
         .map_err(|_| ProbeError::TimedOut(timeout))??;
-    let response = String::from_utf8_lossy(&response).into_owned();
+    parse(&String::from_utf8_lossy(&response))
+}
 
+fn parse(response: &str) -> Result<(u16, String), ProbeError> {
     let (head, body) = response
         .split_once("\r\n\r\n")
-        .map_or((response.as_str(), ""), |(h, b)| (h, b));
+        .map_or((response, ""), |(h, b)| (h, b));
     let status_line = head.lines().next().unwrap_or_default();
     let status = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|code| code.parse::<u16>().ok())
         .ok_or_else(|| ProbeError::NotHttp(status_line.to_owned()))?;
-
     Ok((status, body.to_owned()))
 }

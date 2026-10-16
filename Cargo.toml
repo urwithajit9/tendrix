@@ -4,6 +4,7 @@ members = [
     "crates/seed",
     "crates/heartwood",
     "crates/cambium",
+    "crates/command",
     "crates/canopy-api",
     "crates/canopy-common",
     "crates/canopy-db",

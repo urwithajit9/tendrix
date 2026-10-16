@@ -174,11 +174,41 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - 32 new tests; `make canopy-check` is 61 checks and drives site
     creation, a zone, a water command and the audit trail through Caddy.
 
-### P3-T07 — Signed commands and downlink ⬜
+### P3-T07 — Signed commands and downlink ✅
 - **Spec:** CLD-003, SEC-005, HUB-053 · **Depends on:** P3-T06 · **Size:** M · 🤖
-- **Done when:** [ ] hub rejects unsigned, tampered and expired commands (tests); [ ] command results linked back to `command` rows
+- **Done when:** [x] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
+- **Notes:**
+  - `crates/command` is the one definition of what a signature covers, used
+    by both sides. `no_std + alloc` and built for `riscv32imac` in CI,
+    because a Solo Stem verifies these itself — there is no hub on a
+    Sprout site.
+  - **It refuses a fourth thing the Done-when does not ask for**: a
+    correctly signed command whose window is longer than SEC-005's sixty
+    seconds. The hub applies the rule to what it is handed rather than
+    reading the deadline out of the message it is validating; otherwise a
+    Canopy that has been taken over can mint commands that never expire.
+  - Published through **EMQX's HTTP API**, not as an MQTT client — the same
+    reasoning as CLD-009, and it reuses the minimal HTTP client
+    `canopy-common` already had rather than adding one.
+  - Commands are **not retained**. A retained command would be delivered to
+    a hub reconnecting next week, long past its deadline — refused, but
+    also the first thing it saw on every restart for ever.
+  - `CommandOutcome` on `up/event` closes the row out, scoped to the site
+    it arrived from so a device cannot close somebody else's command by
+    guessing an id. An outcome for no open command is counted.
+  - **Replay inside the sixty seconds is not refused**, deliberately:
+    making it once-only needs state that belongs to the hub, and the
+    verifier returns the id so P3-T08 can.
+  - `make canopy-check` is 64 checks and now drives the whole loop — REST
+    request, signed envelope decoded off the wire, outcome published back,
+    the API reporting `done`.
+  - **Still needed before a hub can use this: a new `core-vX.Y.Z` tag**
+    (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
 ### P3-T08 — Pollen (hub side) ⬜
+- **Also:** deduplicating commands by id within the sixty-second window.
+  `tendrix-command` deliberately does not — that is hub state — and it
+  returns the id so this task can.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
 - **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [ ] Pollen cannot publish to `dev/+/cmd` (ACL test)
 

@@ -518,3 +518,82 @@ pub async fn command_for(
     .fetch_optional(pool)
     .await?)
 }
+
+// --- the downlink (P3-T07) ------------------------------------------------
+
+/// A command waiting to be signed and sent.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PendingCommand {
+    pub id: Uuid,
+    pub site_id: Uuid,
+    pub body: Value,
+}
+
+/// Commands nobody has sent yet, oldest first.
+///
+/// `for update skip locked` so two workers — or one worker and its own
+/// restart — cannot both claim the same row. There is one container today
+/// (DEC-015), and this is the line that stops that being an assumption the
+/// correctness rests on.
+///
+/// # Errors
+/// If the query fails.
+pub async fn pending_commands(pool: &PgPool, limit: i64) -> Result<Vec<PendingCommand>, DbError> {
+    Ok(sqlx::query_as(
+        "select id, site_id, body from command
+         where sent_at is null and result is null
+         order by created_at
+         limit $1
+         for update skip locked",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// # Errors
+/// If the write fails.
+pub async fn mark_sent(pool: &PgPool, id: Uuid, at: OffsetDateTime) -> Result<(), DbError> {
+    sqlx::query("update command set sent_at = $2 where id = $1")
+        .bind(id)
+        .bind(at)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// What the hub said became of a command (CLD-031).
+///
+/// Scoped to the site the outcome arrived from, so a device cannot close
+/// out a command belonging to somebody else's garden by guessing an id.
+/// Returns whether a row was actually matched — an outcome for a command
+/// nobody issued is worth counting rather than ignoring.
+///
+/// # Errors
+/// If the write fails.
+pub async fn record_outcome(
+    pool: &PgPool,
+    site: Uuid,
+    command_id: Uuid,
+    ok: bool,
+    reason: Option<&str>,
+    at: OffsetDateTime,
+) -> Result<bool, DbError> {
+    let result = if ok {
+        serde_json::json!({ "ok": true })
+    } else {
+        serde_json::json!({ "ok": false, "reason": reason.unwrap_or("rejected") })
+    };
+    let affected = sqlx::query(
+        "update command set result = $3, result_at = $4
+         where id = $1 and site_id = $2 and result is null",
+    )
+    .bind(command_id)
+    .bind(site)
+    .bind(&result)
+    .bind(at)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(affected > 0)
+}

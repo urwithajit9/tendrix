@@ -519,6 +519,133 @@ PYEOF
         note "readings went ${landed:-?} -> ${rows_after:-?}"
     fi
 
+    # --- P3-T07: does a command reach the device, signed? ---------------
+    #
+    # The whole loop, which no unit test can stand in for: REST request →
+    # command row → signed by Canopy → EMQX → a real mTLS subscriber →
+    # outcome published back → ingest → the REST API says "done".
+    SUB_LOG="$DEV/downcmd.bin"
+    timeout 25 mosquitto_sub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -t "canopy/${SITE_ID}/down/cmd" -C 1 -q 1 -N > "$SUB_LOG" 2>/dev/null &
+    SUB_PID=$!
+    sleep 2
+
+    code="$(curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+        -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        -H "Authorization: Bearer ${OWNER_ACCESS}" -d '{"duration_s":45}' \
+        "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/zones/1/water")"
+    DOWN_CMD="$(sed -n 's/.*"command_id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+
+    wait "$SUB_PID" 2>/dev/null || true
+    if [ -s "$SUB_LOG" ]; then
+        ok "a signed command reached the device on down/cmd"
+    else
+        no "a signed command reached the device on down/cmd"
+        note "HTTP $code; workers: $("${COMPOSE[@]}" logs canopy-workers --tail 3 2>&1 | tail -2)"
+    fi
+
+    # The envelope must carry the id, a deadline and a signature. Checked
+    # by decoding it rather than by trusting that something arrived.
+    python3 - "$SUB_LOG" "$DOWN_CMD" > "$DEV/verdict.txt" 2>&1 <<'PYEOF'
+import sys, pathlib
+raw = pathlib.Path(sys.argv[1]).read_bytes()
+want_id = sys.argv[2]
+
+def fields(buf):
+    i, out = 0, {}
+    while i < len(buf):
+        key = 0; shift = 0
+        while True:
+            b = buf[i]; i += 1
+            key |= (b & 0x7F) << shift; shift += 7
+            if not b & 0x80: break
+        num, wire = key >> 3, key & 7
+        if wire == 2:
+            ln = 0; shift = 0
+            while True:
+                b = buf[i]; i += 1
+                ln |= (b & 0x7F) << shift; shift += 7
+                if not b & 0x80: break
+            out[num] = buf[i:i+ln]; i += ln
+        elif wire == 0:
+            v = 0; shift = 0
+            while True:
+                b = buf[i]; i += 1
+                v |= (b & 0x7F) << shift; shift += 7
+                if not b & 0x80: break
+            out[num] = v
+        else:
+            break
+    return out
+
+# Tolerant on purpose: a truncated or trailing-newline-padded buffer
+# should report a short message, not a traceback that hides which field
+# was missing.
+try:
+    f = fields(raw)
+except Exception as e:
+    print(f"could not parse {len(raw)} bytes: {e}")
+    raise SystemExit(0)
+cmd_id = f.get(1, b"").decode(errors="replace")
+command = f.get(2, b"")
+not_after = f.get(3, 0)
+sig = f.get(4, b"")
+import time
+now = int(time.time())
+problems = []
+if cmd_id != want_id: problems.append(f"command_id {cmd_id!r} != {want_id!r}")
+if not command: problems.append("no command payload")
+if len(sig) != 64: problems.append(f"signature is {len(sig)} bytes, not 64")
+if not (now < not_after <= now + 90): problems.append(f"not_after {not_after} is not ~60s out from {now}")
+print("OK" if not problems else "; ".join(problems))
+PYEOF
+    verdict="$(cat "$DEV/verdict.txt")"
+    if [ "$verdict" = "OK" ]; then
+        ok "the envelope carries the id, a 64-byte signature and a 60 s deadline"
+    else
+        no "the envelope carries the id, a 64-byte signature and a 60 s deadline"
+        note "$verdict"
+    fi
+
+    # The hub reports what it did, and the REST API says so (CLD-031).
+    python3 - "$DEV" "$DOWN_CMD" <<'PYEOF'
+import sys, pathlib, time
+def varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F; n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n: return bytes(out)
+def tag(f, w): return varint((f << 3) | w)
+def ld(f, p): return tag(f, 2) + varint(len(p)) + p
+cid = sys.argv[2].encode()
+# CommandOutcome { command_id = 1, at = 2, ok = 3 }
+outcome = ld(1, cid) + tag(2, 0) + varint(int(time.time())) + tag(3, 0) + varint(1)
+# CloudEvent { command_outcome = 4 }
+pathlib.Path(sys.argv[1], "outcome.bin").write_bytes(ld(4, outcome))
+PYEOF
+    timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -q 1 -t "canopy/${SITE_ID}/up/event" \
+        -f "$DEV/outcome.bin" >/dev/null 2>&1
+
+    status=""
+    for _ in $(seq 1 30); do
+        curl -sS --max-time 10 -o /tmp/canopy-smoke-body \
+            -H "Host: ${SITE_HOST}" -H "Authorization: Bearer ${OWNER_ACCESS}" \
+            "http://127.0.0.1:${HTTP_PORT}/v1/commands/${DOWN_CMD}" >/dev/null 2>&1
+        status="$(sed -n 's/.*"status":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+        [ "$status" = "done" ] && break
+        sleep 1
+    done
+    if [ "$status" = "done" ]; then
+        ok "the hub's outcome closed the command out (CLD-031)"
+    else
+        no "the hub's outcome closed the command out (CLD-031)"
+        note "the API still says '${status:-nothing}'"
+    fi
+
     # No certificate at all. `fail_if_no_peer_cert` is what stops this, and
     # it is one line in emqx.conf that nothing else would notice losing.
     if timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \

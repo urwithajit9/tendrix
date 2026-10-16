@@ -70,6 +70,58 @@ Two indoor-specific consequences worth stating up front:
 
 Roots, Leafs and Guards are battery nodes. Stems and the hub are mains-powered.
 
+### What that costs
+
+Parts prices from `docs/PROTOTYPE_HARDWARE.md` (Seoul, 2026-09-27,
+₩1,360 = US$1). **These are prototype parts in quantity one or two** — dev
+boards and breakouts, no PCB, no case, no assembly. See
+`docs/MARKET_AND_COST.md` for what the same thing would cost built properly
+and how it compares to what else is on the market.
+
+| Group | Qty | Comfortable | Lean |
+|---|---|---|---|
+| Grove Hub — Pi 5 8 GB, NVMe HAT + SSD, microSD, PSU, cooler, case, RTC | 1 | ₩384,000 | ₩262,000 |
+| Grove radio — ESP32-C6 + cable | 1 | ₩18,500 | ₩18,500 |
+| Stem — ESP32-C6, 2× driver, current sense, watchdog, 12 V PSU, case | 2 | ₩122,600 | ₩107,000 |
+| Root — ESP32-C6, probe, cells, potting | 2 | ₩86,700 | ₩86,700 |
+| Leaf — ESP32-C6, SHT45, VEML7700, cells | 1 | ₩73,500 | ₩59,000 |
+| Guard — ESP32-C6, 1 m leak rope, cells | 2 | ₩74,000 | ₩74,000 |
+| Water — pump, 10 L tank, level sensor, NC valve, float switch | 2 rooms | ₩152,000 | ₩112,000 |
+| Plumbing — 20 m microtube, 20 emitters, stakes, barbs, filter | — | ₩55,000 | ₩55,000 |
+| Consumables — epoxy, coating, headers, wire | — | ₩35,000 | ₩25,000 |
+| **Total** | | **₩1,001,000 (~$736)** | **₩799,000 (~$588)** |
+
+Running costs: hub ~5 W ≈ ₩430/month · AA lithium cells once a year
+≈ ₩27,000 · Canopy on a VPS ≈ ₩10,000/month, **or nothing if he runs
+hub-only**.
+
+Three things that only become obvious once the numbers are written down:
+
+* **No pressure regulator or mains filter.** The ₩40,000 line in the
+  prototype list is for mains-pressure outdoor runs. A 12 V diaphragm pump
+  at ~1 bar feeding eleven emitters needs a ₩5,000 inline filter and
+  nothing else. The largest single indoor saving.
+* **He gets no flow checks, and the spec expects that.** Eleven pots at
+  1–2 L/h is about 0.2–0.37 L/min. `PROTOTYPE_HARDWARE.md` §5 concludes
+  nothing under roughly ₩50,000 resolves that, and HW-053 already says
+  zones below the meter's minimum run without flow checks. The meter that
+  *would* work is ₩180,000 **per room**.
+* **So buy the level sensor, not the float switch.** With no flow meter,
+  the reservoir level *is* the flow measurement: the pump runs, the level
+  drops, and if it does not, something is wrong. A float switch only says
+  "empty", which is too late to catch a stuck valve. This is the one line
+  where the lean column is the wrong answer.
+
+### Is this the right tier for him after all?
+
+Honest answer: **possibly not, and it is worth saying so.** Two Solo Stems
+— one per room, no hub — would cost roughly ₩560,000 in prototype parts and
+perhaps $260–320 at retail, against $730–830 for this build. What he would
+lose is one site in the app, the local REST API, and a shared Leaf.
+
+`docs/MARKET_AND_COST.md` §2 sets that out. It is an open product question,
+not something this document should pretend to have settled.
+
 ---
 
 ## 4. The shape of the thing
@@ -120,6 +172,8 @@ Roots, Leafs and Guards are battery nodes. Stems and the hub are mains-powered.
 internet.** Everything that decides whether a valve opens lives above it.
 Canopy is for history, remote access and notifications; pull the router out
 of the wall and Mr YJJ's plants are still watered (PRD-021).
+
+![Mr YJJ's two rooms](images/yjj-two-rooms.svg)
 
 ---
 

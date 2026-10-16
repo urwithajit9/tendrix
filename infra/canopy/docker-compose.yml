@@ -36,6 +36,9 @@ x-canopy-service: &canopy-service
     CANOPY_CA_DIR: /canopy-ca
     CANOPY_MQTT_HOSTS: ${CANOPY_MQTT_HOSTS}
     CANOPY_INGEST_ADDR: ${CANOPY_INGEST_ADDR}
+    CANOPY_EMQX_API: ${CANOPY_EMQX_API}
+    EMQX_API_USER: ${EMQX_API_USER}
+    EMQX_API_SECRET: ${EMQX_API_SECRET:?set EMQX_API_SECRET in .env}
     RUST_LOG: ${CANOPY_LOG}
 
 services:

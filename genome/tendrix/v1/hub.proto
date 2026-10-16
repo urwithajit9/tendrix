@@ -84,6 +84,45 @@ message CloudEvent {
     Action action = 1;
     Notification notification = 2;
     SafetyState safety = 3;
+    CommandOutcome command_outcome = 4;
+  }
+}
+
+// What became of a command Canopy sent (CLD-031). `command_id` is the one
+// Canopy minted and signed, so a result can be put back against the row
+// that asked for it — without it the cloud knows a valve opened but not
+// whether it was the opening somebody requested.
+message CommandOutcome {
+  string command_id = 1;
+  uint64 at = 2;
+  bool ok = 3;
+  optional string reason = 4;
+}
+
+// ---- cloud link: Canopy -> hub (MQTT topic: canopy/<site>/down/cmd) ------
+//
+// Spec 06 §6.7, HUB-053, SEC-005, CLD-003.
+//
+// The hub pinned Canopy's Ed25519 public key at enrolment and will act on
+// nothing else. `not_after` is sixty seconds out, and the hub enforces that
+// window itself rather than trusting the value it was handed — a Canopy
+// that has been taken over must not be able to mint a command that is
+// valid for a year.
+message SignedCommand {
+  string command_id = 1;
+  // An encoded CambiumCommand, or a Command when `target` is Heartwood.
+  bytes command = 2;
+  // Unix seconds.
+  uint64 not_after = 3;
+  // Ed25519 over a domain-separated encoding of the three fields above;
+  // `tendrix-command` is the only thing that should build or check it.
+  bytes sig = 4;
+  Target target = 5;
+
+  enum Target {
+    TARGET_UNSPECIFIED = 0;
+    TARGET_CAMBIUM = 1;
+    TARGET_HEARTWOOD = 2;
   }
 }
 

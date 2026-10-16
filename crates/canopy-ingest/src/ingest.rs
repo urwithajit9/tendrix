@@ -46,6 +46,8 @@ pub struct Counters {
     pub dropped_readings: tendrix_canopy_common::metrics::Counter,
     pub unknown_device: tendrix_canopy_common::metrics::Counter,
     pub site_mismatch: tendrix_canopy_common::metrics::Counter,
+    /// A hub reported an outcome for a command this site never issued.
+    pub orphan_outcome: tendrix_canopy_common::metrics::Counter,
 }
 
 impl Counters {
@@ -73,6 +75,10 @@ impl Counters {
             site_mismatch: metrics.counter(
                 "canopy_ingest_site_mismatch_total",
                 "Messages whose topic named a site the device does not belong to",
+            ),
+            orphan_outcome: metrics.counter(
+                "canopy_ingest_orphan_outcome_total",
+                "Command outcomes for a command this site never issued",
             ),
         }
     }
@@ -242,6 +248,31 @@ async fn write(
             .await
             .map_err(|e| transient(&e))?;
     }
+    for outcome in &decoded.outcomes {
+        let Ok(id) = outcome.command_id.parse() else {
+            state.counters.orphan_outcome.incr();
+            continue;
+        };
+        let matched = tendrix_canopy_db::api::record_outcome(
+            &state.pool,
+            site,
+            id,
+            outcome.ok,
+            outcome.reason.as_deref(),
+            outcome.at,
+        )
+        .await
+        .map_err(|e| transient(&e))?;
+        if !matched {
+            // Either an id nobody issued, one belonging to another site,
+            // or a second report of a command already closed out. None is
+            // worth failing the message over, and all three are worth
+            // knowing about.
+            tracing::warn!(%id, %site, "an outcome arrived for no open command");
+            state.counters.orphan_outcome.incr();
+        }
+    }
+
     if let Some(update) = decoded.device {
         tendrix_canopy_db::touch_device(
             &state.pool,

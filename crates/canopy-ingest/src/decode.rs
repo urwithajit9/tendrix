@@ -91,10 +91,20 @@ pub struct Event {
     pub body: Value,
 }
 
+/// What a hub says became of a command Canopy sent (P3-T07, CLD-031).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub command_id: String,
+    pub at: OffsetDateTime,
+    pub ok: bool,
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Decoded {
     pub readings: Vec<Reading>,
     pub events: Vec<Event>,
+    pub outcomes: Vec<Outcome>,
     pub device: Option<DeviceUpdate>,
     /// Items dropped individually, for the counter. Always 0 from
     /// [`decode`], which refuses the whole message instead.
@@ -294,6 +304,31 @@ fn event(payload: &[u8]) -> Result<Decoded, DecodeError> {
         pb::cloud_event::Event::Notification(n) => {
             let (kind, zone) = notification_body(n.kind.as_ref())?;
             (n.at, kind, json!({ "zone": zone }))
+        }
+        pb::cloud_event::Event::CommandOutcome(o) => {
+            // Recorded against the `command` row rather than only as an
+            // event: CLD-031 promises the app a result for the thing it
+            // asked for, and an event stream it has to search is not that.
+            let at = OffsetDateTime::from_unix_timestamp(i64::try_from(o.at).unwrap_or(0))
+                .map_err(|_| DecodeError::Timestamp)?;
+            return Ok(Decoded {
+                events: vec![Event {
+                    at,
+                    kind: "command_outcome".to_owned(),
+                    body: json!({
+                        "command_id": o.command_id,
+                        "ok": o.ok,
+                        "reason": o.reason,
+                    }),
+                }],
+                outcomes: vec![Outcome {
+                    command_id: o.command_id,
+                    at,
+                    ok: o.ok,
+                    reason: o.reason,
+                }],
+                ..Decoded::default()
+            });
         }
         pb::cloud_event::Event::Safety(s) => (
             s.at,

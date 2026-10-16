@@ -54,7 +54,12 @@ pub fn exists(dir: &Path) -> bool {
 ///
 /// # Errors
 /// If anything cannot be written, or one already exists.
-pub fn init(dir: &Path, name: &str, mqtt_hosts: &[String]) -> Result<CaMaterial, StoreError> {
+pub fn init(
+    dir: &Path,
+    name: &str,
+    mqtt_hosts: &[String],
+    broker_api: (&str, &str),
+) -> Result<CaMaterial, StoreError> {
     if exists(dir) {
         return Err(StoreError::Io {
             path: dir.join("intermediate.key"),
@@ -113,6 +118,34 @@ pub fn init(dir: &Path, name: &str, mqtt_hosts: &[String]) -> Result<CaMaterial,
     // the key authenticates one listener, and replacing it is one
     // `ca-init` away.
     write(dir, "emqx.key", &server.key_pair.serialize_pem(), 0o644)?;
+
+    // EMQX's management API key (P3-T07). It lives here because this is
+    // the one directory both canopy-api and the broker can see, and it is
+    // 0644 for the same reason emqx.key is: EMQX runs as another user.
+    // What it guards is a publish endpoint on a private network, not the
+    // CA.
+    //
+    // Passed in rather than read from the environment: a library function
+    // that reaches into `std::env` is one the tests cannot call without
+    // arranging a process-wide variable, and two of them stopped being
+    // callable the moment this was added.
+    let (api_key, api_secret) = broker_api;
+    if api_secret.is_empty() {
+        return Err(StoreError::Io {
+            path: dir.join("emqx-api.key"),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "EMQX_API_SECRET is not set, so the downlink would have no way \
+                 to publish a command",
+            ),
+        });
+    }
+    write(
+        dir,
+        "emqx-api.key",
+        &format!("{api_key}:{api_secret}\n"),
+        0o644,
+    )?;
 
     Ok(material)
 }

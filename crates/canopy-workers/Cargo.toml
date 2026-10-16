@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "tendrix_canopy_workers"
+path = "src/lib.rs"
+
 [[bin]]
 name = "canopy-workers"
 path = "src/main.rs"
@@ -14,7 +18,19 @@ path = "src/main.rs"
 [dependencies]
 tendrix-canopy-common = { path = "../canopy-common" }
 tendrix-canopy-db = { path = "../canopy-db" }
+tendrix-command = { path = "../command" }
+tendrix-genome = { path = "../genome" }
 anyhow = "1.0"
+base64 = "0.22"
+prost = "0.13"
+serde_json = "1.0"
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio",
+  "postgres",
+] }
+thiserror = "2.0"
+time = "0.3"
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 tracing = "0.1"
 

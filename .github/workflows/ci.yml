@@ -246,3 +246,10 @@ jobs:
         run: >
           cargo build --release --target riscv32imac-unknown-none-elf
           -p tendrix-seed -p tendrix-heartwood -p tendrix-cambium --no-default-features
+      - name: Build the command verifier for riscv32imac (P3-T07)
+        # A Solo Stem verifies Canopy's signed commands itself — there is
+        # no hub on a Sprout site — so `tendrix-command` has to compile for
+        # the device, not just claim to in a doc comment.
+        run: >
+          cargo build --release --target riscv32imac-unknown-none-elf
+          -p tendrix-command

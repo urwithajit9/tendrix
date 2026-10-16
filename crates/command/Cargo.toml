@@ -1,0 +1,20 @@
+[package]
+name = "tendrix-command"
+description = "Signing and checking the commands Canopy sends a hub (CLD-003, SEC-005, HUB-053)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# `no_std` because the Solo Stem verifies these on an ESP32-C6. No `rand`:
+# signing is deterministic Ed25519 and verification needs no randomness, so
+# the crate needs no entropy source on a device that has little.
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+
+[lints]
+workspace = true

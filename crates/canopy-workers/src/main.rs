@@ -1,13 +1,23 @@
 //! Canopy's background workers (spec 07 §7.1).
 //!
-//! Weather (P3-T09), push notifications (P3-T10), daily summaries and the
-//! retention jobs (CLD-020). At P3-T02 it waits for the schema and serves
-//! `/healthz` and `/metrics`.
+//! Today: the downlink (P3-T07). Weather is P3-T09, push notifications
+//! P3-T10, daily summaries and the retention sweep later.
 
-use std::error::Error;
+use std::time::Duration;
 
 use tendrix_canopy_common::service;
 use tendrix_canopy_db as db;
+use tendrix_canopy_workers::downlink::{self, Broker};
+use tendrix_command::Signer;
+use time::OffsetDateTime;
+
+/// How often to look for commands to send.
+///
+/// A second, because somebody is standing in their kitchen with a phone
+/// waiting for water, and CLD-031 promises a result in five seconds when
+/// the hub is online. Polling a mostly-empty table once a second costs
+/// one indexed query.
+const EVERY: Duration = Duration::from_secs(1);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -16,20 +26,50 @@ async fn main() -> anyhow::Result<()> {
         env!("CARGO_PKG_VERSION"),
         |config, _metrics, readiness| async move {
             let pool = db::connect(config.database_url.expose(), 8).await?;
-            db::wait_for_schema(&pool, std::time::Duration::from_secs(120)).await?;
+            db::wait_for_schema(&pool, Duration::from_secs(120)).await?;
 
-            // The container's healthcheck asks this. A service holding a
-            // pool that no longer connects is not healthy, however well its
-            // own event loop is turning.
-            readiness.set(move || {
+            readiness.set({
                 let pool = pool.clone();
-                async move { db::ping(&pool).await.map_err(|e| e.to_string()) }
+                move || {
+                    let pool = pool.clone();
+                    async move { db::ping(&pool).await.map_err(|e| e.to_string()) }
+                }
             });
 
-            // Nothing to do yet; staying up and healthy is the honest
-            // version. The task that gives this service a job replaces this.
-            std::future::pending::<()>().await;
-            Ok::<(), Box<dyn Error + Send + Sync>>(())
+            let ca_dir = std::env::var("CANOPY_CA_DIR").map_err(|_| "CANOPY_CA_DIR is not set")?;
+            // The same key `canopy-api` handed every hub at enrolment
+            // (CLD-003). Read from the shared CA volume rather than passed
+            // through the environment, so there is one copy of it.
+            let seed = std::fs::read_to_string(std::path::Path::new(&ca_dir).join("command.key"))?;
+            let signer = Signer::from_hex(seed.trim())
+                .map_err(|_| "command.key is not a 32-byte hexadecimal seed")?;
+            tracing::info!(
+                public_key = %signer.public_key_hex(),
+                "signing commands with the key hubs pinned at enrolment"
+            );
+
+            let broker = Broker::new(
+                std::env::var("CANOPY_EMQX_API").map_err(|_| "CANOPY_EMQX_API is not set")?,
+                &std::env::var("EMQX_API_USER").map_err(|_| "EMQX_API_USER is not set")?,
+                &std::env::var("EMQX_API_SECRET").map_err(|_| "EMQX_API_SECRET is not set")?,
+            );
+
+            let mut tick = tokio::time::interval(EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                match downlink::send_pending(&pool, &broker, &signer, OffsetDateTime::now_utc())
+                    .await
+                {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(n, "commands sent"),
+                    // A pass that fails is logged and retried on the next
+                    // tick. Ending the service would stop every other job
+                    // this process will eventually run, for a database
+                    // blip that resolves itself.
+                    Err(e) => tracing::error!(error = %e, "the downlink pass failed"),
+                }
+            }
         },
     )
     .await?;

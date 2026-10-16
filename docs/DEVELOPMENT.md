@@ -1186,6 +1186,61 @@ nobody knows:
   honest than inventing a protobuf Canopy does not have, but the two sides
   need to agree on one encoding — a decision, not a patch.
 
+### P3-T07 (done)
+
+Canopy signs a command, EMQX carries it, the hub will check it. The loop
+from a tap in an app to a row marked `done` is closed.
+
+**The refusal that is not in the Done-when is the one that matters.** The
+task asks for unsigned, tampered and expired to be rejected. All three are,
+and all three are the obvious cases. The fourth is a command that is
+*correctly signed* and valid for a year: nothing about the signature is
+wrong, Canopy really did sign it. A hub that reads `not_after` out of the
+message and trusts it because the signature covers it has enforced nothing
+— SEC-005's sixty seconds is a rule about the system, not a field — and a
+Canopy that has been taken over could mint commands that never expire. The
+hub knows the rule and applies it to what it is handed.
+
+**A test that derives its expected value from the code under test cannot
+fail, and it took three attempts to notice.** The domain-separator test
+builds a signature over "the same fields without the prefix" and asserts it
+is refused. Version one also dropped the length prefixes, so it was testing
+those instead and deleting the domain separator broke nothing. Version two
+sliced the prefix off whatever `signing_input` returned — which moves in
+lockstep with the mutation, so it still could not fail. Only version three,
+which writes the encoding out independently, catches it. Worth remembering:
+if a test computes its expectation by calling the thing it is checking,
+it is checking that the function equals itself.
+
+**Published through EMQX's HTTP API, not an MQTT client**, for the reason
+CLD-009 already records — and it reuses the forty lines of HTTP client
+`canopy-common` had for its healthcheck rather than adding a client crate
+for plaintext traffic that never leaves the host.
+
+**Commands are not retained.** A retained command is delivered to a hub
+that reconnects next week, long past its deadline. It would be refused —
+but it would also be the first thing that hub saw on every restart, for
+ever.
+
+Two faults found by running it, neither visible to any unit test:
+
+* **Mounting `emqx.conf` replaces the image's defaults, and one of them was
+  the dashboard listener.** The management API simply was not there. EMQX
+  logged no error — it did not start a listener nobody had asked it to —
+  and the only symptom was "connection refused" in a *different*
+  container's log. This is the second default lost the same way; the first
+  was `node.data_dir` in P3-T05.
+* **A library function reaching into `std::env`.** `castore::init` grew a
+  read of `EMQX_API_SECRET`, and two CA tests stopped being callable
+  without arranging a process-wide variable. The codebase has a pattern for
+  exactly this — `from_vars` takes a lookup — and the fix was to pass the
+  pair in. The tests caught it immediately, which is the system working.
+
+Deliberately not done: **deduplicating a replayed command inside its
+sixty-second window.** The bound the spec chose is the window; narrowing it
+to once-only needs somewhere to remember which ids have been seen, which is
+hub state. `Verifier::verify` takes the id so P3-T08 can.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

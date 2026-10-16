@@ -309,8 +309,13 @@ fn the_signing_keys_are_not_readable_by_the_broker() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().expect("tempdir");
-    tendrix_canopy_api::castore::init(dir.path(), "canopy.test", &["localhost".to_owned()])
-        .expect("init");
+    tendrix_canopy_api::castore::init(
+        dir.path(),
+        "canopy.test",
+        &["localhost".to_owned()],
+        ("tendrix-downlink", "a-secret"),
+    )
+    .expect("init");
 
     for (name, mode) in [
         ("root.key", 0o600),
@@ -344,8 +349,9 @@ fn the_signing_keys_are_not_readable_by_the_broker() {
 fn ca_init_refuses_to_overwrite_an_authority() {
     let dir = tempfile::tempdir().expect("tempdir");
     let hosts = ["localhost".to_owned()];
-    tendrix_canopy_api::castore::init(dir.path(), "canopy.test", &hosts).expect("first");
+    let api = ("tendrix-downlink", "a-secret");
+    tendrix_canopy_api::castore::init(dir.path(), "canopy.test", &hosts, api).expect("first");
 
-    let again = tendrix_canopy_api::castore::init(dir.path(), "canopy.test", &hosts);
+    let again = tendrix_canopy_api::castore::init(dir.path(), "canopy.test", &hosts, api);
     assert!(again.is_err(), "a second ca-init replaced the authority");
 }
