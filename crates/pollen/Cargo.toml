@@ -1,0 +1,19 @@
+[package]
+name = "tendrix-pollen"
+description = "The hub's link to Canopy: uploads, signed commands, weather (HUB-050…055)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-command = { path = "../command" }
+tendrix-genome = { path = "../genome" }
+prost = "0.13"
+
+[dev-dependencies]
+tendrix-command = { path = "../command" }
+
+[lints]
+workspace = true

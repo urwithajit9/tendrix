@@ -3378,6 +3378,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrix-pollen"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "tendrix-command",
+ "tendrix-genome",
+]
+
+[[package]]
 name = "tendrix-rings"
 version = "0.1.0"
 dependencies = [

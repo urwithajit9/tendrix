@@ -177,14 +177,15 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 ### P3-T07 — Signed commands and downlink 🔄 (cloud half done; the hub half is P3-T08)
 - **Spec:** CLD-003, SEC-005, HUB-053 · **Depends on:** P3-T06 · **Size:** M · 🤖
 - **Done when:** [ ] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
-- **The first box is not ticked, and was briefly ticked in error.**
-  `tendrix-command`'s `Verifier` implements exactly what the hub must do
-  and is tested against all four refusals with five mutation checks — but
-  **nothing calls it.** There is no Pollen crate, so no hub receives a
-  command, and HUB-053's other half (forwarding to `hub/cambium/cmd` or
-  `hub/cmd`) is not started. "The logic a later task will call is tested"
-  is a different claim from "the hub rejects them", and only the second
-  one is what this box says. P3-T08 ticks it.
+- **The first box is still not ticked, and is closer than it was.**
+  P3-T08 added `tendrix-pollen::downlink`, which is hub code: it calls the
+  verifier, refuses replays, decides between `hub/cambium/cmd` and
+  `hub/cmd`, and has sixteen tests behind five mutation checks. What is
+  still missing is the transport — nothing yet *delivers* a command to it,
+  because Pollen's MQTT session is not written. A box that says "the hub
+  rejects" is ticked when a running hub rejects something, not when the
+  function that would is tested. It was ticked prematurely once; it stays
+  clear until Pollen connects.
 - **Notes:**
   - `crates/command` is the one definition of what a signature covers, used
     by both sides. `no_std + alloc` and built for `riscv32imac` in CI,
@@ -213,14 +214,29 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - **Still needed before a hub can use this: a new `core-vX.Y.Z` tag**
     (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
-### P3-T08 — Pollen (hub side) ⬜
+### P3-T08 — Pollen (hub side) 🔄 (downlink decision done; the session is next)
 - **Also, carried from P3-T07:** HUB-053's hub half — call
   `tendrix_command::Verifier` on everything arriving on `down/cmd`, and
   forward what survives to `hub/cambium/cmd` or `hub/cmd`. P3-T07's first
   Done-when box belongs to this task.
 - **Also:** deduplicating commands by id within the sixty-second window.
   `tendrix-command` deliberately does not — that is hub state — and it
-  returns the id so this task can.
+  returns the id so this task can. **Done**, with a memory that forgets an
+  id only once its deadline is past, so forgetting cannot reopen the
+  window.
+- **Done so far:** `crates/pollen` with `downlink` — verify, refuse
+  replays, route to Cambium or Heartwood, and build the `CommandOutcome`
+  to report back. Pure, 16 tests, 5 mutation checks.
+- **Still to do:** the MQTT session over `mqtt-protocol-core` + rustls
+  (connect, mTLS with the hub's device certificate, subscribe, keepalive,
+  reconnect); uplink batching (HUB-051, ≤ 60 s or 200 readings); replay
+  from Rings oldest-first at 50 msg/s (HUB-052); the hourly weather fetch
+  (HUB-054); and the two Done-when tests.
+- **Transport settled (DEC-027):** `mqtt-protocol-core` (sans-I/O) over
+  the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26. `rumqttc` 0.24
+  and 0.25 were both checked and both fail `cargo deny` on five
+  advisories. Reconnect, keepalive and session state are ours to write —
+  and, being sans-I/O, testable against a fake transport.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
 - **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [ ] Pollen cannot publish to `dev/+/cmd` (ACL test)
 

@@ -31,6 +31,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-024 | 2026-10-14 | **P1-T10's hub-vs-simulator criterion is plant health and a water ceiling**, not a ±10 % match on water volume. The volume match assumed an equivalence between an in-process simulator and a hub behind a message bus that does not hold | Accepted (owner) |
 | DEC-025 | 2026-10-14 | **The REST wire types are defined once, in `tendrix-wire`, and both the hub and Canopy depend on them rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out. *(Amended 2026-10-16, P3-T06: the types were in `tendrix-hub-api::dto` and moved to a crate of their own; `hub-api` re-exports them as `dto`.)* | Accepted |
 | DEC-026 | 2026-10-16 | **Tendrix competes on capability and local-first operation, not on price against timer kits.** A $25 programmable drip timer waters on a clock with no sensing, no feedback and no safety; Tendrix cannot beat it on price and should not try. The honest position is a grow-room controller's capability (TrolMaster, Growlink, $300–4,600) at a consumer price, with offline operation nobody in that bracket offers. For somebody who genuinely wants pots watered and no data, the right recommendation is Blumat at $93 — saying so is cheaper than a refund | Accepted |
+| DEC-027 | 2026-10-16 | **Every Tendrix TLS client is built on the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26, never on an MQTT crate's bundled stack.** `rumqttc` 0.24 and 0.25 both pin a `rustls` old enough to carry five open advisories, two of them a TLS downgrade and a CRL-validation failure, and `cargo deny` refuses them. Pollen therefore uses `mqtt-protocol-core`, a sans-I/O codec, over the TLS stack the hub API already uses | Accepted |
 
 ## Interactive session record — 2026-09-26
 
@@ -168,6 +169,44 @@ criterion treats it as a pass and the floor catches a collapse.
 deliberately, with the measurement recorded, and the test still fails on a
 regression in any direction that matters: a drier zone, a wetter one, more water,
 more waste, a lockout, or a collapse in watering.
+
+### DEC-027 — one TLS stack, chosen by us
+
+Three times now a component has needed to speak TLS to something, and
+three times the obvious crate wanted to bring its own stack.
+
+`canopy-ingest` needed to subscribe to EMQX; `rumqttc`'s `use-rustls`
+feature pulls `rustls-webpki` 0.102.8 and `rustls-pemfile`, which between
+them carry five open advisories — RUSTSEC-2026-0346 and -0349 (a `Debug`
+impl exposing session secrets, and an unauthenticated ServerHello able to
+downgrade later connections to classical key exchange), RUSTSEC-2026-0049
+and a sibling in webpki's CRL and name-constraint handling, and
+RUSTSEC-2025-0134 for the unmaintained PEM parser. That became CLD-009:
+the broker forwards over HTTP instead. `canopy-workers` needed to publish,
+and used the broker's HTTP API for the same reason.
+
+**Pollen cannot dodge it.** HUB-050 is explicit — MQTT over TLS 1.3 to
+Canopy's EMQX with the hub's client certificate — and there is no HTTP
+alternative for a device that has to hold a subscription. `rumqttc` 0.25
+was checked and is no better than 0.24.
+
+So the rule, rather than a third ad-hoc dodge: **the protocol crate
+supplies the protocol and we supply the transport.**
+`mqtt-protocol-core` is sans-I/O — it encodes and decodes packets and
+performs no network calls — and it runs over `tokio-rustls` 0.26 and
+`rustls` 0.23, which `tendrix-hub-api` already uses for its own listener
+and which `cargo deny` passes.
+
+The cost is that reconnection, keepalive and the session state machine
+are ours to write and test rather than inherited. That is a real cost and
+the right side of the trade: a hub holding a long-lived TLS session to
+the internet is exactly the thing that should not be running a
+key-exchange downgrade vulnerability, and "we did not choose the stack"
+is not an answer.
+
+Sans-I/O also makes the awkward parts testable. A reconnect storm, a
+half-open socket, a server that stops reading — all of those are a few
+lines of a fake transport rather than a container and a packet filter.
 
 ### DEC-026 — compete on capability, not on price
 

@@ -1241,6 +1241,61 @@ sixty-second window.** The bound the spec chose is the window; narrowing it
 to once-only needs somewhere to remember which ids have been seen, which is
 hub state. `Verifier::verify` takes the id so P3-T08 can.
 
+### P3-T08 (in progress — the downlink decision, and a transport settled)
+
+**The third time an MQTT crate wanted to bring its own TLS, it became a
+rule.** `canopy-ingest` dodged it with the broker's rule engine (CLD-009)
+and `canopy-workers` with the broker's HTTP API, but Pollen cannot dodge
+it: HUB-050 is explicit about MQTT over TLS 1.3 with a client certificate,
+and a hub has to hold a subscription. `rumqttc` 0.25 was checked and is no
+better than 0.24 — both pin a `rustls` carrying five open advisories.
+
+DEC-027 is the general form: **the protocol crate supplies the protocol
+and we supply the transport.** `mqtt-protocol-core` is sans-I/O, runs over
+the `rustls` 0.23 the hub API already uses, and passes `cargo deny`. The
+cost is that reconnection, keepalive and session state are ours to write.
+The compensation is that they become testable against a fake transport
+rather than a container and a packet filter — which, for the code holding
+a hub's long-lived connection to the internet, is the better side of the
+trade.
+
+**The replay memory had to be bounded without reopening the window.** The
+hub remembers command ids so a captured command cannot be replayed inside
+its sixty seconds. A device that runs for years cannot remember all of
+them, and the naive fix — a cap, or an LRU — is wrong: dropping an id
+whose deadline has not passed makes that command replayable again. So
+entries are dropped by *deadline*, never by count. Once `not_after` is
+past, a replay is refused by the expiry check and there is nothing left to
+remember. Two thousand commands leave fewer than a hundred ids in memory,
+and the test that says so is paired with one that sends five hundred other
+commands and checks the first is still remembered.
+
+**The order of the replay check matters as much as the check.** Ids are
+recorded *after* the signature is verified. The other way round, anybody
+who could reach the hub's downlink would block a genuine command by
+sending its id first — the real, correctly signed one would then arrive
+and be refused as a replay of a forgery. I wrote that in a comment and
+only noticed there was no test for it while listing the mutations.
+
+**Unoptimised cryptography made the test suite 280× slower than it needed
+to be.** One honest test — two thousand signed commands, to show the
+replay memory stays bounded — took 73 seconds, because debug-build
+Ed25519 is roughly thirty times slower than optimised. `[profile.dev.
+package."*"] opt-level = 2` optimises dependencies and leaves our own
+crates alone: the same test now takes 0.26 s, and every argon2 and CA test
+in the workspace got faster too. A test suite slow enough to avoid running
+is a test suite that stops being run.
+
+**The test database container had 608 databases in it.** Every test makes
+its own and none drops it, which is right — the container is disposable
+and per-test cleanup would be ceremony. What that missed is that the
+container is *not* disposed of between runs: after a few days PostgreSQL
+was holding 1.6 GB and the test suite started getting itself OOM-killed.
+`scripts/canopy-test-db.sh` now sweeps databases nothing is connected to,
+on every invocation. Swept there rather than in each harness's `Drop`,
+because dropping a database needs a connection and `Drop` cannot await
+one — and because three harnesses would have needed three copies.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

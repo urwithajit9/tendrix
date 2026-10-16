@@ -17,6 +17,7 @@ members = [
     "crates/cambium-svc",
     "crates/devsim",
     "crates/heartwood-svc",
+    "crates/pollen",
     "crates/rings",
     "crates/vein",
     "crates/terrarium",
@@ -41,6 +42,18 @@ unwrap_used = "warn"
 expect_used = "warn"
 panic = "warn"
 indexing_slicing = "warn"
+
+# Dependencies are compiled with optimisation even in a debug build; our
+# own crates are not. Cryptography is the reason: unoptimised Ed25519 and
+# argon2 are roughly thirty times slower, which turned one honest test —
+# two thousand signed commands, to show the replay memory stays bounded —
+# into seventy-three seconds. A test suite slow enough to avoid running is
+# a test suite that stops being run.
+#
+# Costs one slower first build of the dependency tree, which is cached.
+# Own-crate compile time and debuggability are unaffected.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 lto = "thin"
