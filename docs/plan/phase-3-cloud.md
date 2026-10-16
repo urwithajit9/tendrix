@@ -214,7 +214,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - **Still needed before a hub can use this: a new `core-vX.Y.Z` tag**
     (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
-### P3-T08 — Pollen (hub side) 🔄 (downlink decision done; the session is next)
+### P3-T08 — Pollen (hub side) 🔄 (both decision halves done; the MQTT session is next)
 - **Also, carried from P3-T07:** HUB-053's hub half — call
   `tendrix_command::Verifier` on everything arriving on `down/cmd`, and
   forward what survives to `hub/cambium/cmd` or `hub/cmd`. P3-T07's first
@@ -224,14 +224,34 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   returns the id so this task can. **Done**, with a memory that forgets an
   id only once its deadline is past, so forgetting cannot reopen the
   window.
-- **Done so far:** `crates/pollen` with `downlink` — verify, refuse
-  replays, route to Cambium or Heartwood, and build the `CommandOutcome`
-  to report back. Pure, 16 tests, 5 mutation checks.
-- **Still to do:** the MQTT session over `mqtt-protocol-core` + rustls
-  (connect, mTLS with the hub's device certificate, subscribe, keepalive,
-  reconnect); uplink batching (HUB-051, ≤ 60 s or 200 readings); replay
-  from Rings oldest-first at 50 msg/s (HUB-052); the hourly weather fetch
-  (HUB-054); and the two Done-when tests.
+- **Done so far:** `crates/pollen` with two pure decision modules, 35
+  tests and 18 mutation checks between them.
+  - `downlink` — verify, refuse replays, route to Cambium or Heartwood,
+    and build the `CommandOutcome` to report back. 16 tests, 5 mutations.
+  - `uplink` — HUB-051's batching (200 readings or sixty seconds,
+    whichever first; events never wait, and never queue behind a
+    backlog) and HUB-052's pacing. 19 tests, 13 mutations, including a
+    twenty-four-hour replay of 17,280 readings that runs in milliseconds
+    because nothing in it owns a clock.
+  - **The pacer is a fixed 20 ms gap, not a token bucket.** The bucket
+    was written first and the replay test refused it: a full bucket
+    bursts fifty, and fifty at the end of one second plus the steady
+    fifty of the next is eighty-seven inside a sliding second. Nothing
+    is lost by the gap — an idle hub still sends its first alarm at
+    once.
+- **Still to do:**
+  - The MQTT session over `mqtt-protocol-core` + rustls (connect, mTLS
+    with the hub's device certificate, subscribe, keepalive, reconnect).
+  - **Reading replay needs a cursor Rings does not have.** HUB-043 gave
+    `event` an `INTEGER PRIMARY KEY` and an `upload_cursor`; `reading` is
+    `WITHOUT ROWID` on `(sensor, kind, ts)`, so there is no global
+    oldest-first position to resume from and a cross-sensor scan by `ts`
+    is a sort, not an index walk. Either add a `(ts, sensor, kind)` index
+    and make the cursor that triple, or give `reading` a monotonic id.
+    Decide before wiring `uplink` to Rings — until then the replay test
+    proves the pacing and the ordering, not the fetch.
+  - The hourly weather fetch (HUB-054).
+  - Both Done-when tests.
 - **Transport settled (DEC-027):** `mqtt-protocol-core` (sans-I/O) over
   the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26. `rumqttc` 0.24
   and 0.25 were both checked and both fail `cargo deny` on five
@@ -239,6 +259,10 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   and, being sans-I/O, testable against a fake transport.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
 - **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [ ] Pollen cannot publish to `dev/+/cmd` (ACL test)
+  - The first box stays open deliberately. `a_day_offline_replays_in_order_without_duplicates`
+    passes, but it feeds the uplink from a fixture. HUB-052 says "replay
+    *from Rings*", and nothing yet reads Rings — the same shape as
+    P3-T07's verifier that nobody called.
 
 ### P3-T09 — Weather worker ⬜
 - **Spec:** CLD-004, HUB-027 · **Depends on:** P3-T06 · **Size:** S · 🤖
