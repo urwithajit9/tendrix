@@ -18,7 +18,7 @@ use std::sync::Arc;
 use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -27,12 +27,15 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::ca::Ca;
+use crate::commands;
 use crate::config::ApiConfig;
 use crate::enrol;
+use crate::history;
 use crate::mail::{self, Mailer};
 use crate::password;
 use crate::problem::Problem;
 use crate::ratelimit::RateLimiter;
+use crate::sites;
 
 /// How long a verification link lasts. Long enough to survive a night.
 const VERIFY_LIFETIME: Duration = Duration::hours(24);
@@ -104,6 +107,37 @@ pub fn router(state: AppState) -> Router {
         // CLD-002's enrolment (spec 06 §6.5).
         .route("/v1/sites/{id}/claim-tokens", post(enrol::claim_token))
         .route("/v1/devices/enroll", post(enrol::enroll))
+        // Spec 07 §7.4's table, in its order.
+        .route("/v1/sites", get(sites::list).post(sites::create))
+        .route("/v1/sites/{id}", get(sites::get))
+        .route(
+            "/v1/sites/{id}/zones",
+            get(sites::zones).post(sites::create_zone),
+        )
+        .route(
+            "/v1/sites/{id}/zones/{zid}",
+            patch(sites::patch_zone).delete(sites::delete_zone),
+        )
+        .route("/v1/sites/{id}/zones/{zid}/water", post(commands::water))
+        .route(
+            "/v1/sites/{id}/zones/{zid}/approve",
+            post(commands::approve),
+        )
+        .route("/v1/sites/{id}/zones/{zid}/mode", put(commands::set_mode))
+        .route(
+            "/v1/sites/{id}/hold",
+            post(commands::hold).delete(commands::resume),
+        )
+        .route("/v1/sites/{id}/safety/reset", post(commands::safety_reset))
+        .route("/v1/sites/{id}/readings", get(history::readings))
+        .route("/v1/sites/{id}/events", get(history::events))
+        .route("/v1/sites/{id}/profiles", post(sites::upsert_profile))
+        .route("/v1/sites/{id}/members", post(sites::invite))
+        .route("/v1/almanac", get(sites::almanac))
+        .route("/v1/commands/{id}", get(commands::result))
+        // CLD-030. Unauthenticated on purpose: a client that cannot read
+        // the document cannot discover how to authenticate.
+        .route("/v1/openapi.json", get(crate::openapi::document))
         // What EMQX asks, on its own network and deliberately outside
         // `/v1` — Caddy proxies `/v1/*` and nothing else, so these are not
         // reachable from the internet (spec 06 §6.7).

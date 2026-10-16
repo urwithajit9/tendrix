@@ -1,0 +1,520 @@
+//! The queries behind `/v1` (spec 07 §7.4).
+//!
+//! Row types rather than the wire types: `tendrix-wire` is what the API
+//! serves and this is what PostgreSQL holds, and keeping them apart is why
+//! a column rename is not an API change.
+//!
+//! Two rules run through the signatures. Everything that reads or writes a
+//! site takes the site as a parameter and filters on it, even when the
+//! caller has already checked the membership — a query that trusts its
+//! caller to have scoped it is one `?` away from reading another garden.
+//! And every list is bounded: there is no query here that can return
+//! everything Canopy holds.
+
+use serde_json::Value;
+use sqlx::PgPool;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::DbError;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SiteRow {
+    pub id: Uuid,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub tz: String,
+    pub topology: String,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ZoneRow {
+    pub hub_zone_id: i32,
+    pub name: String,
+    pub profile_key: String,
+    pub valve_output: i32,
+    pub mode: String,
+    pub outdoor: bool,
+    pub windows: Value,
+    pub pulse_s: i32,
+    pub soak_s: i32,
+    pub max_daily_s: i32,
+    pub expected_lpm: Option<f64>,
+    pub stale_after_s: i32,
+    pub rain_skip_mm: f64,
+    pub heat_boost_at_c: f64,
+    pub heat_boost_pct: f64,
+    pub fallback: bool,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct DeviceRow {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub fw_version: Option<String>,
+    pub last_seen: Option<OffsetDateTime>,
+    pub battery_mv: Option<i32>,
+    pub rssi: Option<i16>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct EventRow {
+    pub time: OffsetDateTime,
+    pub kind: String,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Copy, sqlx::FromRow)]
+pub struct PointRow {
+    pub at: OffsetDateTime,
+    pub value: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProfileRow {
+    pub key: String,
+    pub name: String,
+    pub moisture_low: f64,
+    pub moisture_high: f64,
+    pub temp_min_c: Option<f64>,
+    pub temp_max_c: Option<f64>,
+    pub humidity_min: Option<f64>,
+    pub humidity_max: Option<f64>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CommandRow {
+    pub id: Uuid,
+    pub created_at: OffsetDateTime,
+    pub body: Value,
+    pub result: Option<Value>,
+    pub result_at: Option<OffsetDateTime>,
+}
+
+// --- sites ----------------------------------------------------------------
+
+/// Every site this account is a member of. An expired membership is not one.
+///
+/// # Errors
+/// If the query fails.
+pub async fn sites_for(
+    pool: &PgPool,
+    account: Uuid,
+    now: OffsetDateTime,
+) -> Result<Vec<SiteRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select s.id, s.name, s.lat, s.lon, s.tz, s.topology
+         from site s join site_member m on m.site_id = s.id
+         where m.account_id = $1 and (m.expires_at is null or m.expires_at > $2)
+         order by s.created_at",
+    )
+    .bind(account)
+    .bind(now)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn site(pool: &PgPool, site: Uuid) -> Result<Option<SiteRow>, DbError> {
+    Ok(
+        sqlx::query_as("select id, name, lat, lon, tz, topology from site where id = $1")
+            .bind(site)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// Create a site and make `owner` its owner, in one transaction — a site
+/// with no owner is one nobody can administer or delete.
+///
+/// # Errors
+/// If a write fails.
+pub async fn create_site(
+    pool: &PgPool,
+    owner: Uuid,
+    name: &str,
+    lat: f64,
+    lon: f64,
+    tz: &str,
+    topology: &str,
+) -> Result<Uuid, DbError> {
+    let mut tx = pool.begin().await?;
+    let id: Uuid = sqlx::query_scalar(
+        "insert into site (name, lat, lon, tz, topology) values ($1,$2,$3,$4,$5) returning id",
+    )
+    .bind(name)
+    .bind(lat)
+    .bind(lon)
+    .bind(tz)
+    .bind(topology)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("insert into site_member (site_id, account_id, role) values ($1,$2,'owner')")
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn add_member(
+    pool: &PgPool,
+    site: Uuid,
+    account: Uuid,
+    role: &str,
+    expires_at: Option<OffsetDateTime>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "insert into site_member (site_id, account_id, role, expires_at)
+         values ($1,$2,$3,$4)
+         on conflict (site_id, account_id) do update
+           set role = excluded.role, expires_at = excluded.expires_at",
+    )
+    .bind(site)
+    .bind(account)
+    .bind(role)
+    .bind(expires_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// --- zones ----------------------------------------------------------------
+
+/// # Errors
+/// If the query fails.
+pub async fn zones(pool: &PgPool, site: Uuid) -> Result<Vec<ZoneRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select hub_zone_id, name, profile_key, valve_output, mode, outdoor, windows,
+                pulse_s, soak_s, max_daily_s, expected_lpm, stale_after_s,
+                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback
+         from zone where site_id = $1 order by hub_zone_id",
+    )
+    .bind(site)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn zone(pool: &PgPool, site: Uuid, hub_zone_id: i32) -> Result<Option<ZoneRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select hub_zone_id, name, profile_key, valve_output, mode, outdoor, windows,
+                pulse_s, soak_s, max_daily_s, expected_lpm, stale_after_s,
+                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback
+         from zone where site_id = $1 and hub_zone_id = $2",
+    )
+    .bind(site)
+    .bind(hub_zone_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Change the fields a `PATCH` names and leave the rest alone.
+///
+/// `coalesce` rather than a built-up statement: a partial update written by
+/// string concatenation is where an injection or a dropped column comes
+/// from, and there are only five fields.
+///
+/// # Errors
+/// If the write fails.
+#[allow(clippy::too_many_arguments)]
+pub async fn update_zone(
+    pool: &PgPool,
+    site: Uuid,
+    hub_zone_id: i32,
+    name: Option<&str>,
+    profile_key: Option<&str>,
+    mode: Option<&str>,
+    pulse_s: Option<i32>,
+    soak_s: Option<i32>,
+    max_daily_s: Option<i32>,
+) -> Result<bool, DbError> {
+    let affected = sqlx::query(
+        "update zone set name = coalesce($3, name),
+                         profile_key = coalesce($4, profile_key),
+                         mode = coalesce($5, mode),
+                         pulse_s = coalesce($6, pulse_s),
+                         soak_s = coalesce($7, soak_s),
+                         max_daily_s = coalesce($8, max_daily_s),
+                         updated_at = now()
+         where site_id = $1 and hub_zone_id = $2",
+    )
+    .bind(site)
+    .bind(hub_zone_id)
+    .bind(name)
+    .bind(profile_key)
+    .bind(mode)
+    .bind(pulse_s)
+    .bind(soak_s)
+    .bind(max_daily_s)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(affected > 0)
+}
+
+/// # Errors
+/// If the write fails.
+pub async fn create_zone(
+    pool: &PgPool,
+    site: Uuid,
+    hub_zone_id: i32,
+    name: &str,
+    profile_key: &str,
+    valve_output: i32,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "insert into zone (site_id, hub_zone_id, name, profile_key, valve_output, mode,
+                           pulse_s, soak_s, max_daily_s)
+         values ($1,$2,$3,$4,$5,'watch',60,600,1800)",
+    )
+    .bind(site)
+    .bind(hub_zone_id)
+    .bind(name)
+    .bind(profile_key)
+    .bind(valve_output)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// # Errors
+/// If the write fails.
+pub async fn delete_zone(pool: &PgPool, site: Uuid, hub_zone_id: i32) -> Result<bool, DbError> {
+    let affected = sqlx::query("delete from zone where site_id = $1 and hub_zone_id = $2")
+        .bind(site)
+        .bind(hub_zone_id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    Ok(affected > 0)
+}
+
+// --- devices --------------------------------------------------------------
+
+/// # Errors
+/// If the query fails.
+pub async fn devices(pool: &PgPool, site: Uuid) -> Result<Vec<DeviceRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select id, name, kind, fw_version, last_seen, battery_mv, rssi
+         from device where site_id = $1 order by kind, name",
+    )
+    .bind(site)
+    .fetch_all(pool)
+    .await?)
+}
+
+// --- history --------------------------------------------------------------
+
+/// Raw readings for one series, newest last, bounded by `limit`.
+///
+/// # Errors
+/// If the query fails.
+pub async fn readings_raw(
+    pool: &PgPool,
+    site: Uuid,
+    sensor_id: i32,
+    kind: i16,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<PointRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select time as at, value, null::float8 as min, null::float8 as max, 1::int8 as count
+         from reading
+         where site_id = $1 and sensor_id = $2 and kind = $3 and time >= $4 and time < $5
+         order by time limit $6",
+    )
+    .bind(site)
+    .bind(sensor_id)
+    .bind(kind)
+    .bind(from)
+    .bind(to)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The hourly continuous aggregate (P3-T02).
+///
+/// # Errors
+/// If the query fails.
+pub async fn readings_hourly(
+    pool: &PgPool,
+    site: Uuid,
+    sensor_id: i32,
+    kind: i16,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<PointRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select bucket as at, avg_value as value, min_value as min, max_value as max, n as count
+         from reading_hourly
+         where site_id = $1 and sensor_id = $2 and kind = $3 and bucket >= $4 and bucket < $5
+         order by bucket limit $6",
+    )
+    .bind(site)
+    .bind(sensor_id)
+    .bind(kind)
+    .bind(from)
+    .bind(to)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn events(
+    pool: &PgPool,
+    site: Uuid,
+    kind: Option<&str>,
+    from: OffsetDateTime,
+    to: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<EventRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select time, kind, body from event
+         where site_id = $1 and time >= $2 and time < $3
+           and ($4::text is null or kind = $4)
+         order by time desc limit $5",
+    )
+    .bind(site)
+    .bind(from)
+    .bind(to)
+    .bind(kind)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Record a write against the account that made it (CLD-033).
+///
+/// # Errors
+/// If the write fails.
+pub async fn audit(
+    pool: &PgPool,
+    site: Uuid,
+    account: Uuid,
+    at: OffsetDateTime,
+    kind: &str,
+    body: &Value,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "insert into event (time, site_id, kind, account_id, body) values ($1,$2,$3,$4,$5)",
+    )
+    .bind(at)
+    .bind(site)
+    .bind(kind)
+    .bind(account)
+    .bind(body)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// --- profiles -------------------------------------------------------------
+
+/// The Almanac: built-in profiles, plus this site's own where it has
+/// overridden one.
+///
+/// # Errors
+/// If the query fails.
+pub async fn profiles(pool: &PgPool, site: Option<Uuid>) -> Result<Vec<ProfileRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select distinct on (key)
+                key, name, moisture_low, moisture_high, temp_min_c, temp_max_c,
+                humidity_min, humidity_max
+         from plant_profile
+         where site_id is null or site_id = $1
+         -- a site's own profile wins over the built-in of the same key
+         order by key, (site_id is null)",
+    )
+    .bind(site)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// # Errors
+/// If the write fails.
+pub async fn upsert_profile(
+    pool: &PgPool,
+    site: Uuid,
+    key: &str,
+    name: &str,
+    moisture_low: f64,
+    moisture_high: f64,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "insert into plant_profile (key, site_id, name, moisture_low, moisture_high)
+         values ($1,$2,$3,$4,$5)
+         on conflict (site_id, key) where site_id is not null
+         do update set name = excluded.name,
+                       moisture_low = excluded.moisture_low,
+                       moisture_high = excluded.moisture_high",
+    )
+    .bind(key)
+    .bind(site)
+    .bind(name)
+    .bind(moisture_low)
+    .bind(moisture_high)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+// --- commands -------------------------------------------------------------
+
+/// Record a command for the hub to collect (CLD-031). P3-T07 is what
+/// signs and sends it.
+///
+/// # Errors
+/// If the write fails.
+pub async fn create_command(
+    pool: &PgPool,
+    site: Uuid,
+    account: Uuid,
+    body: &Value,
+) -> Result<Uuid, DbError> {
+    Ok(sqlx::query_scalar(
+        "insert into command (site_id, account_id, body) values ($1,$2,$3) returning id",
+    )
+    .bind(site)
+    .bind(account)
+    .bind(body)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// A command, visible only to the account that issued it (spec 07 §7.4).
+///
+/// The account is part of the lookup rather than checked afterwards, so
+/// there is no path that reads somebody else's row at all.
+///
+/// # Errors
+/// If the query fails.
+pub async fn command_for(
+    pool: &PgPool,
+    id: Uuid,
+    account: Uuid,
+) -> Result<Option<CommandRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select id, created_at, body, result, result_at
+         from command where id = $1 and account_id = $2",
+    )
+    .bind(id)
+    .bind(account)
+    .fetch_optional(pool)
+    .await?)
+}

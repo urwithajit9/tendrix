@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **568 tests**.
+  `crates/terrarium`. The workspace is at **594 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -56,7 +56,14 @@ pure safety-critical core. Start with:
   `canopy/+/up/#` message to `canopy-ingest`, which decodes the protobuf
   and writes to TimescaleDB (CLD-009 — an MQTT client of its own would
   need a TLS stack `cargo deny` refuses). `canopy-workers` still does
-  nothing. **Next: P3-T06**, the REST API.
+  nothing. P3-T06 ✅ served spec 07 §7.4: sites, zones, members,
+  profiles, history, the six commands and the OpenAPI document, with
+  §7.4's roles. The shared wire shapes moved to `crates/wire`
+  (DEC-025 amended). **Next: P3-T07**, signed commands and the
+  downlink — which is what makes a command do anything.
+* **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
+  protobuf in it, Canopy puts base64 of JSON. A client cannot decode
+  both the same way. It needs a decision, not a patch.
 * **Two things are waiting on you, not on code.** Genome gained
   `TelemetryBatch` and `CloudEvent` in P3-T05, so a new `core-vX.Y.Z`
   tag is needed before the firmware or Pollen can use them (DEC-021).
@@ -214,6 +221,6 @@ around these (scripts, checklists, test code) so the owner's part is short.
 
 See `docs/spec/02-architecture.md` §2.6 for the layout of this repository.
 ✅ exists today: `crates/{seed,heartwood,cambium,genome,hub-common,vein,rings,heartwood-svc,cambium-svc,hub-api,trowel,hub-package,devsim,terrarium}`,
-`crates/{canopy-common,canopy-db,canopy-api,canopy-ingest,canopy-workers}`,
+`crates/{wire,canopy-common,canopy-db,canopy-api,canopy-ingest,canopy-workers}`,
 `Makefile`, `packaging/{systemd,config,maintainer}`, `infra/canopy/`, `scripts/`,
 `genome/tendrix/v1/hub.proto` + `buf.yaml`, `deny.toml`, `docs/`, CI workflow.

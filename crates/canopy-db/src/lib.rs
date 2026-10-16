@@ -9,6 +9,7 @@
 //! `canopy-api` carries the schema it expects and applies it on start
 //! (CLD-007). There is no separate migration step for an owner to forget.
 
+pub mod api;
 pub mod auth;
 pub mod seed;
 

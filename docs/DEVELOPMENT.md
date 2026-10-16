@@ -1108,6 +1108,64 @@ and only its own log says which. Two cycles, each several minutes, for one
 line of configuration — the cost of a component whose configuration is only
 validated at runtime.
 
+### P3-T06 (done)
+
+Spec 07 §7.4's table, served. Sites, zones, members, profiles, history,
+the six commands, and the OpenAPI document.
+
+**The shared shapes moved to a crate of their own** (`tendrix-wire`,
+DEC-025 amended). `canopy-api` would otherwise have depended on the whole
+hub API to reach four hundred lines of structs, dragging mDNS and a TLS
+listener into a cloud container. `hub-api` re-exports it as `dto`, so
+nothing on the hub side changed and its contract tests still guard the same
+file.
+
+**A site the caller has no part in is 404, not 403.** Site identifiers turn
+up in links people share, and 403 confirms one exists. Inside a site, where
+the caller already knows it exists, insufficient role *is* 403 — there is
+nothing left to conceal.
+
+**Commands answer 202 and never "done".** Canopy does not open valves. It
+records what somebody asked for, and a hub that may be asleep, offline or
+holding a safety lockout decides what happens. Answering 200 would be
+Canopy claiming an authority it does not have, and the only thing worse
+than water not arriving is an app that says it did. Nothing here goes near
+Heartwood's limits: the daily budget, the lockout and the lease are on the
+other side of the link, where no cloud outage can weaken them.
+
+**The OpenAPI document is checked against the router, both ways.** `utoipa`
+derives the schemas from the structs the handlers return, so those cannot
+drift. The *paths* are a list, and a list rots — so a test reads
+`routes.rs` and compares. It found `GET /v1/auth/verify` missing from the
+document on its first run, which is exactly the failure a hand-written
+document has and exactly what CLD-030 is for.
+
+**Two tests of mine could not fail, and one of them I only found by
+mutation.** `a_history_query_is_capped` asserted `len <= MAX_POINTS`
+against a fixture of twenty-four readings: true however broken the cap was.
+It now inserts more than a page. And three role tests were failing for the
+wrong reason — the rate limiter, because a fixture that sets up four people
+from one address is a test lying about the scenario, not a limit being too
+strict. Four people are four clients, and the harness gives each its own.
+
+Three things are deliberately unfinished and will look like bugs if
+nobody knows:
+
+* `Site.utc_offset_s` is `0`. The hub knows its own offset; Canopy stores
+  an IANA zone and would have to resolve it per request. P3-T09 brings a
+  timezone database in for the weather worker.
+* `Safety` and `ZoneStateView` are the "nothing known" defaults until a hub
+  has sent state over `up/state` (P3-T08). `ZoneStateView::default()` has
+  `moisture_stale: true`, not false — a zone Canopy has never had a reading
+  for is exactly as unsafe to water on as one whose sensor went quiet two
+  hours ago, and `#[derive(Default)]` would have said the opposite.
+* **`wire::Event.body_b64` is a real gap in HUB-063.** The hub puts
+  protobuf in it; Canopy puts base64 of JSON, because that is what its
+  `event` table holds. A client cannot decode both the same way, which is
+  precisely what HUB-063 says must not happen. Carrying the JSON is more
+  honest than inventing a protobuf Canopy does not have, but the two sides
+  need to agree on one encoding — a decision, not a patch.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).

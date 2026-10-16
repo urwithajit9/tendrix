@@ -155,6 +155,27 @@ pub struct ZoneStateView {
     pub last_watering_end: Option<u64>,
 }
 
+/// Nothing known yet.
+///
+/// `moisture_stale` is **true**, not false. A zone Canopy has never had a
+/// reading for is exactly as unsafe to water on as one whose sensor went
+/// quiet two hours ago, and `#[derive(Default)]` would have said the
+/// opposite — which is the sort of wrong a client acts on.
+impl Default for ZoneStateView {
+    fn default() -> Self {
+        Self {
+            moisture_pct: None,
+            moisture_at: None,
+            moisture_stale: true,
+            watering_now: false,
+            in_cycle: false,
+            approved: false,
+            watered_today_s: 0,
+            last_watering_end: None,
+        }
+    }
+}
+
 impl ZoneStateView {
     #[must_use]
     pub fn new(state: &ZoneState, stale_after_s: u64, now: u64) -> Self {

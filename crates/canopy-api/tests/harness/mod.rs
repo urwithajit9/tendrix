@@ -201,9 +201,10 @@ impl Api {
     /// Register, verify and log in, returning the session.
     pub async fn account(&self, email: &str, pw: &str) -> Value {
         let (status, _, _) = self
-            .post(
+            .post_from(
                 "/v1/auth/register",
                 serde_json::json!({ "email": email, "password": pw }),
+                &client_of(email),
             )
             .await;
         assert_eq!(status, StatusCode::ACCEPTED);
@@ -219,9 +220,10 @@ impl Api {
 
     pub async fn login(&self, email: &str, pw: &str) -> Value {
         let (status, body, _) = self
-            .post(
+            .post_from(
                 "/v1/auth/login",
                 serde_json::json!({ "email": email, "password": pw }),
+                &client_of(email),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "login failed: {body}");
@@ -249,6 +251,160 @@ impl Api {
             .body(Body::from(body.to_string()))
             .expect("request");
         self.send(request).await
+    }
+
+    /// GET as an authenticated caller.
+    pub async fn get_as(&self, path: &str, session: &Value) -> (StatusCode, Value, String) {
+        self.call_as("GET", path, Value::Null, session).await
+    }
+
+    pub async fn patch_as(
+        &self,
+        path: &str,
+        body: Value,
+        session: &Value,
+    ) -> (StatusCode, Value, String) {
+        self.call_as("PATCH", path, body, session).await
+    }
+
+    pub async fn delete_as(&self, path: &str, session: &Value) -> (StatusCode, Value, String) {
+        self.call_as("DELETE", path, Value::Null, session).await
+    }
+
+    /// Any method, as an authenticated caller.
+    pub async fn call_as(
+        &self,
+        method: &str,
+        path: &str,
+        body: Value,
+        session: &Value,
+    ) -> (StatusCode, Value, String) {
+        let token = session["access_token"].as_str().unwrap_or_default();
+        let body = if body.is_null() {
+            Body::empty()
+        } else {
+            Body::from(body.to_string())
+        };
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", "198.51.100.1")
+            .header("authorization", format!("Bearer {token}"))
+            .body(body)
+            .expect("request");
+        self.send(request).await
+    }
+
+    /// Log in as an account the harness already created. Takes the session
+    /// value `account()` returned, so a test can keep using one name.
+    pub async fn login_value(&self, session: &Value) -> Value {
+        let email = self.email_of(session).await;
+        self.login(&email, "a long enough password").await
+    }
+
+    async fn email_of(&self, session: &Value) -> String {
+        let token = session["access_token"].as_str().unwrap_or_default();
+        let sub = token
+            .split('.')
+            .nth(1)
+            .and_then(|p| {
+                use base64::Engine as _;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(p)
+                    .ok()
+            })
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|c| c["sub"].as_str().map(str::to_owned))
+            .expect("a subject in the token");
+        sqlx::query_scalar("select email from account where id = $1::uuid")
+            .bind(Uuid::parse_str(&sub).expect("a uuid"))
+            .fetch_one(&self.pool)
+            .await
+            .expect("the account")
+    }
+
+    pub async fn account_id(&self, email: &str) -> Uuid {
+        sqlx::query_scalar("select id from account where email = $1")
+            .bind(email.to_lowercase())
+            .fetch_one(&self.pool)
+            .await
+            .expect("the account")
+    }
+
+    /// A zone at a site, returning the hub zone id the API addresses it by.
+    pub async fn a_zone(&self, site: Uuid, hub_zone_id: i32, name: &str) -> i32 {
+        tendrix_canopy_db::api::create_zone(
+            &self.pool,
+            site,
+            hub_zone_id,
+            name,
+            "tomato",
+            hub_zone_id,
+        )
+        .await
+        .expect("a zone");
+        hub_zone_id
+    }
+
+    /// Two hours of readings on one sensor, and the hourly rollup of them.
+    pub async fn some_readings(&self, site: Uuid, sensor: i32) {
+        let base = OffsetDateTime::now_utc() - time::Duration::hours(3);
+        for n in 0..24_i64 {
+            let at = base + time::Duration::minutes(n * 5);
+            tendrix_canopy_db::insert_reading(
+                &self.pool,
+                site,
+                sensor,
+                1,
+                at,
+                40.0 + n as f64 / 10.0,
+            )
+            .await
+            .expect("a reading");
+        }
+        tendrix_canopy_db::refresh_hourly(
+            &self.pool,
+            base - time::Duration::hours(1),
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("refresh");
+    }
+
+    /// More readings than one response may return, so that a test of the
+    /// cap can actually fail. With a fixture of two dozen the assertion
+    /// `len <= MAX_POINTS` is true however broken the cap is, which is how
+    /// the first version of that test passed against no cap at all.
+    pub async fn more_readings_than_a_page(&self, site: Uuid, sensor: i32, n: usize) {
+        let base = OffsetDateTime::now_utc() - time::Duration::days(20);
+        let mut at = Vec::with_capacity(n);
+        let mut sensors = Vec::with_capacity(n);
+        let mut kinds = Vec::with_capacity(n);
+        let mut values = Vec::with_capacity(n);
+        for i in 0..n {
+            at.push(base + time::Duration::seconds(i as i64 * 10));
+            sensors.push(sensor);
+            kinds.push(1_i16);
+            values.push(40.0 + (i % 20) as f64 / 10.0);
+        }
+        tendrix_canopy_db::insert_readings(&self.pool, site, &at, &sensors, &kinds, &values)
+            .await
+            .expect("a page of readings");
+    }
+
+    pub async fn some_events(&self, site: Uuid) {
+        for (kind, ago) in [("watered", 2_i64), ("tank_low", 1)] {
+            tendrix_canopy_db::insert_event(
+                &self.pool,
+                site,
+                OffsetDateTime::now_utc() - time::Duration::hours(ago),
+                kind,
+                &serde_json::json!({ "note": kind }),
+            )
+            .await
+            .expect("an event");
+        }
     }
 
     /// An account that owns a new site, and the site's id.
@@ -364,4 +520,16 @@ pub struct EnrolledDevice {
     pub id: Uuid,
     pub certificate_pem: String,
     pub key_pem: String,
+}
+
+/// A client address of this account's own.
+///
+/// CLD-013's limit is ten attempts a minute per address, and a test that
+/// sets up four people would otherwise spend the budget of one. Four people
+/// are four clients; giving them one address was the test lying about the
+/// scenario, not the limit being wrong. `tests/auth_api.rs` still pins the
+/// limiter with addresses it chooses deliberately.
+fn client_of(email: &str) -> String {
+    let n: u32 = email.bytes().map(u32::from).sum();
+    format!("198.51.100.{}", n % 200 + 1)
 }

@@ -3120,11 +3120,13 @@ dependencies = [
  "tempfile",
  "tendrix-canopy-common",
  "tendrix-canopy-db",
+ "tendrix-wire",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "tower",
  "tracing",
+ "utoipa",
  "uuid",
  "x509-parser",
 ]

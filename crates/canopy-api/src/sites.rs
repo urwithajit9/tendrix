@@ -1,0 +1,490 @@
+//! Sites, zones, members and profiles (spec 07 §7.4).
+//!
+//! The shapes come from `tendrix-wire`, which the hub serves too (DEC-025),
+//! so these handlers fill in the same structs from PostgreSQL that the hub
+//! fills in from its own state. A field that exists on one side and not the
+//! other is a client that can tell them apart, which HUB-063 says it must
+//! not be able to do.
+//!
+//! Roles follow spec 07 §7.4's table exactly: writing configuration is the
+//! owner's, changing how a zone decides to water is "member+", and reading
+//! is anybody with a part in the site.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::json;
+use tendrix_canopy_db::{api, auth};
+use tendrix_wire as wire;
+use uuid::Uuid;
+
+use crate::caller::{Caller, SiteRole};
+use crate::problem::Problem;
+use crate::routes::AppState;
+
+#[derive(Debug, Deserialize)]
+pub struct NewSite {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub tz: String,
+    /// `hub` or `solo`.
+    pub topology: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ZonePatch {
+    pub name: Option<String>,
+    pub profile_key: Option<String>,
+    pub mode: Option<wire::ZoneMode>,
+    pub pulse_s: Option<i32>,
+    pub soak_s: Option<i32>,
+    pub max_daily_s: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewZone {
+    pub id: i32,
+    pub name: String,
+    pub profile_key: String,
+    pub valve: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewMember {
+    pub email: String,
+    /// `owner`, `member` or `guest`.
+    pub role: String,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewProfile {
+    pub key: String,
+    pub name: String,
+    pub moisture_low: f64,
+    pub moisture_high: f64,
+}
+
+// --- sites ----------------------------------------------------------------
+
+/// `GET /v1/sites` — the sites this account belongs to, and no others.
+pub async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+) -> Result<Json<Vec<wire::Site>>, Problem> {
+    let rows = api::sites_for(&state.pool, caller.account, state.now())
+        .await
+        .map_err(|e| failed("cannot list sites", &e))?;
+
+    // The summary form: no zones, devices or safety state, because a list
+    // of twenty gardens should not be twenty joins.
+    Ok(Json(rows.iter().map(summary).collect()))
+}
+
+/// `POST /v1/sites`
+pub async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(body): Json<NewSite>,
+) -> Result<(StatusCode, Json<wire::Site>), Problem> {
+    if !matches!(body.topology.as_str(), "hub" | "solo") {
+        return Err(Problem::bad_request("topology is `hub` or `solo`"));
+    }
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 100 {
+        return Err(Problem::bad_request("a site needs a name"));
+    }
+    if !(-90.0..=90.0).contains(&body.lat) || !(-180.0..=180.0).contains(&body.lon) {
+        return Err(Problem::bad_request("that is not a place on Earth"));
+    }
+
+    let id = api::create_site(
+        &state.pool,
+        caller.account,
+        name,
+        body.lat,
+        body.lon,
+        &body.tz,
+        &body.topology,
+    )
+    .await
+    .map_err(|e| failed("cannot create a site", &e))?;
+
+    let row = api::site(&state.pool, id)
+        .await
+        .map_err(|e| failed("cannot read back the site", &e))?
+        .ok_or_else(Problem::internal)?;
+
+    audit(
+        &state,
+        id,
+        caller.account,
+        "site_created",
+        &json!({ "name": name }),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(summary(&row))))
+}
+
+/// `GET /v1/sites/{id}` — the whole thing: zones, devices, safety state.
+pub async fn get(
+    State(state): State<AppState>,
+    site: SiteRole,
+) -> Result<Json<wire::Site>, Problem> {
+    let row = api::site(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read a site", &e))?
+        .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "no-such-site", "No such site"))?;
+
+    let zones = api::zones(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read zones", &e))?;
+    let devices = api::devices(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read devices", &e))?;
+
+    let now = state.now().unix_timestamp().unsigned_abs();
+    let mut out = summary(&row);
+    out.zones = zones.iter().map(zone_view).collect();
+    out.devices = devices.iter().map(|d| device_view(d, now)).collect();
+    // Safety state belongs to the hub and reaches Canopy over `up/event`
+    // (P3-T05). Until a hub has sent one, the honest answer is the default:
+    // nothing open, nothing wet, nothing locked out, and `at: null` saying
+    // when that was last true — which is never.
+    out.safety = wire::Safety::default();
+    Ok(Json(out))
+}
+
+fn summary(r: &api::SiteRow) -> wire::Site {
+    wire::Site {
+        id: r.id.to_string(),
+        name: r.name.clone(),
+        lat: r.lat,
+        lon: r.lon,
+        // The hub knows its own offset; Canopy stores an IANA zone and
+        // would have to resolve it per request. P3-T09 brings a timezone
+        // database in for the weather worker, and this becomes real then.
+        utc_offset_s: 0,
+        hold_until: None,
+        away: false,
+        zones: Vec::new(),
+        devices: Vec::new(),
+        safety: wire::Safety::default(),
+    }
+}
+
+fn zone_view(z: &api::ZoneRow) -> wire::Zone {
+    let windows = z
+        .windows
+        .as_array()
+        .map(|ws| {
+            ws.iter()
+                .filter_map(|w| {
+                    Some(wire::Window {
+                        start_hour: u8::try_from(w.get("start_hour")?.as_u64()?).ok()?,
+                        end_hour: u8::try_from(w.get("end_hour")?.as_u64()?).ok()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    wire::Zone {
+        id: u16::try_from(z.hub_zone_id).unwrap_or(0),
+        name: z.name.clone(),
+        profile_key: z.profile_key.clone(),
+        valve: u16::try_from(z.valve_output).unwrap_or(0),
+        mode: match z.mode.as_str() {
+            "auto" => wire::ZoneMode::Auto,
+            "ask" => wire::ZoneMode::Ask,
+            _ => wire::ZoneMode::Watch,
+        },
+        outdoor: z.outdoor,
+        windows,
+        pulse_s: z.pulse_s.unsigned_abs().into(),
+        soak_s: z.soak_s.unsigned_abs().into(),
+        max_daily_s: z.max_daily_s.unsigned_abs().into(),
+        stale_after_s: z.stale_after_s.unsigned_abs().into(),
+        rain_skip_mm: z.rain_skip_mm as f32,
+        heat_boost_at_c: z.heat_boost_at_c as f32,
+        heat_boost_pct: z.heat_boost_pct as f32,
+        fallback: z.fallback,
+        // Runtime state is the hub's and arrives over `up/state`. An empty
+        // view says "nothing known" rather than a plausible zero.
+        state: wire::ZoneStateView::default(),
+    }
+}
+
+fn device_view(d: &api::DeviceRow, now: u64) -> wire::Device {
+    let last_seen = d.last_seen.map(|t| t.unix_timestamp().unsigned_abs());
+    wire::Device {
+        id: d.id.to_string(),
+        name: d.name.clone(),
+        kind: d.kind.clone(),
+        fw_version: d.fw_version.clone().unwrap_or_default(),
+        last_seen,
+        battery_mv: d.battery_mv.map(|v| v.unsigned_abs()),
+        rssi_dbm: d.rssi.map(i32::from),
+        online: last_seen.is_some_and(|t| now.saturating_sub(t) < wire::DEVICE_OFFLINE_S),
+    }
+}
+
+// --- zones ----------------------------------------------------------------
+
+/// `GET /v1/sites/{id}/zones` — guest+.
+pub async fn zones(
+    State(state): State<AppState>,
+    site: SiteRole,
+) -> Result<Json<Vec<wire::Zone>>, Problem> {
+    let rows = api::zones(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read zones", &e))?;
+    Ok(Json(rows.iter().map(zone_view).collect()))
+}
+
+/// `POST /v1/sites/{id}/zones` — owner.
+pub async fn create_zone(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Json(body): Json<NewZone>,
+) -> Result<(StatusCode, Json<wire::Zone>), Problem> {
+    let site = site.require_owner()?;
+    if body.name.trim().is_empty() {
+        return Err(Problem::bad_request("a zone needs a name"));
+    }
+
+    api::create_zone(
+        &state.pool,
+        site.site,
+        body.id,
+        body.name.trim(),
+        &body.profile_key,
+        body.valve,
+    )
+    .await
+    .map_err(|e| failed("cannot create a zone", &e))?;
+
+    audit(
+        &state,
+        site.site,
+        site.caller.account,
+        "zone_created",
+        &json!({ "zone": body.id, "name": body.name }),
+    )
+    .await;
+
+    let row = api::zone(&state.pool, site.site, body.id)
+        .await
+        .map_err(|e| failed("cannot read back the zone", &e))?
+        .ok_or_else(Problem::internal)?;
+    Ok((StatusCode::CREATED, Json(zone_view(&row))))
+}
+
+/// `PATCH /v1/sites/{id}/zones/{zid}` — owner.
+pub async fn patch_zone(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Path((_, zid)): Path<(Uuid, i32)>,
+    Json(body): Json<ZonePatch>,
+) -> Result<Json<wire::Zone>, Problem> {
+    let site = site.require_owner()?;
+    let mode = body.mode.map(mode_name);
+
+    let changed = api::update_zone(
+        &state.pool,
+        site.site,
+        zid,
+        body.name.as_deref(),
+        body.profile_key.as_deref(),
+        mode,
+        body.pulse_s,
+        body.soak_s,
+        body.max_daily_s,
+    )
+    .await
+    .map_err(|e| failed("cannot update a zone", &e))?;
+
+    if !changed {
+        return Err(no_such_zone());
+    }
+    audit(
+        &state,
+        site.site,
+        site.caller.account,
+        "zone_changed",
+        &json!({ "zone": zid }),
+    )
+    .await;
+
+    let row = api::zone(&state.pool, site.site, zid)
+        .await
+        .map_err(|e| failed("cannot read back the zone", &e))?
+        .ok_or_else(no_such_zone)?;
+    Ok(Json(zone_view(&row)))
+}
+
+/// `DELETE /v1/sites/{id}/zones/{zid}` — owner.
+pub async fn delete_zone(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Path((_, zid)): Path<(Uuid, i32)>,
+) -> Result<StatusCode, Problem> {
+    let site = site.require_owner()?;
+    let gone = api::delete_zone(&state.pool, site.site, zid)
+        .await
+        .map_err(|e| failed("cannot delete a zone", &e))?;
+    if !gone {
+        return Err(no_such_zone());
+    }
+    audit(
+        &state,
+        site.site,
+        site.caller.account,
+        "zone_deleted",
+        &json!({ "zone": zid }),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[must_use]
+pub fn mode_name(mode: wire::ZoneMode) -> &'static str {
+    match mode {
+        wire::ZoneMode::Watch => "watch",
+        wire::ZoneMode::Ask => "ask",
+        wire::ZoneMode::Auto => "auto",
+    }
+}
+
+fn no_such_zone() -> Problem {
+    Problem::new(StatusCode::NOT_FOUND, "no-such-zone", "No such zone")
+}
+
+// --- members and profiles -------------------------------------------------
+
+/// `POST /v1/sites/{id}/members` — owner.
+pub async fn invite(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Json(body): Json<NewMember>,
+) -> Result<StatusCode, Problem> {
+    let site = site.require_owner()?;
+    if !matches!(body.role.as_str(), "owner" | "member" | "guest") {
+        return Err(Problem::bad_request("role is `owner`, `member` or `guest`"));
+    }
+
+    let account = auth::account_by_email(&state.pool, &body.email)
+        .await
+        .map_err(|e| failed("cannot look up an account", &e))?;
+    // An address with no account is not told apart from one that has
+    // declined — the reasoning of CLD-015 applied to invitations.
+    let Some(account) = account else {
+        return Ok(StatusCode::CREATED);
+    };
+
+    let expires_at = match body.expires_at {
+        Some(t) => Some(
+            time::OffsetDateTime::from_unix_timestamp(t)
+                .map_err(|_| Problem::bad_request("`expires_at` is not a time"))?,
+        ),
+        None => None,
+    };
+
+    api::add_member(&state.pool, site.site, account.id, &body.role, expires_at)
+        .await
+        .map_err(|e| failed("cannot add a member", &e))?;
+    audit(
+        &state,
+        site.site,
+        site.caller.account,
+        "member_invited",
+        &json!({ "account": account.id, "role": body.role }),
+    )
+    .await;
+    Ok(StatusCode::CREATED)
+}
+
+/// `GET /v1/almanac` — anybody signed in.
+pub async fn almanac(
+    State(state): State<AppState>,
+    _caller: Caller,
+) -> Result<Json<Vec<wire::Profile>>, Problem> {
+    let rows = api::profiles(&state.pool, None)
+        .await
+        .map_err(|e| failed("cannot read the almanac", &e))?;
+    Ok(Json(rows.iter().map(profile_view).collect()))
+}
+
+/// `POST /v1/sites/{id}/profiles` — owner.
+pub async fn upsert_profile(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Json(body): Json<NewProfile>,
+) -> Result<StatusCode, Problem> {
+    let site = site.require_owner()?;
+    if body.moisture_low >= body.moisture_high {
+        return Err(Problem::bad_request(
+            "moisture_low is not below moisture_high",
+        ));
+    }
+    api::upsert_profile(
+        &state.pool,
+        site.site,
+        &body.key,
+        &body.name,
+        body.moisture_low,
+        body.moisture_high,
+    )
+    .await
+    .map_err(|e| failed("cannot save a profile", &e))?;
+    audit(
+        &state,
+        site.site,
+        site.caller.account,
+        "profile_saved",
+        &json!({ "key": body.key }),
+    )
+    .await;
+    Ok(StatusCode::CREATED)
+}
+
+fn profile_view(p: &api::ProfileRow) -> wire::Profile {
+    wire::Profile {
+        key: p.key.clone(),
+        name: p.name.clone(),
+        moisture_low: p.moisture_low as f32,
+        moisture_high: p.moisture_high as f32,
+        temp_min_c: p.temp_min_c.unwrap_or(0.0) as f32,
+        temp_max_c: p.temp_max_c.unwrap_or(0.0) as f32,
+        humidity_min: p.humidity_min.unwrap_or(0.0) as f32,
+        humidity_max: p.humidity_max.unwrap_or(0.0) as f32,
+    }
+}
+
+// --- shared ---------------------------------------------------------------
+
+/// CLD-033: every write that changes a site is recorded with the account
+/// that made it.
+///
+/// Deliberately not fallible from the caller's point of view. A write that
+/// succeeded and an audit row that did not is worth a loud log line, but
+/// failing the request would mean telling somebody their zone was not
+/// renamed when it was.
+pub async fn audit(
+    state: &AppState,
+    site: Uuid,
+    account: Uuid,
+    kind: &str,
+    body: &serde_json::Value,
+) {
+    if let Err(e) = api::audit(&state.pool, site, account, state.now(), kind, body).await {
+        tracing::error!(error = %e, kind, %site, "a change was made but not recorded");
+    }
+}
+
+fn failed(context: &str, e: &impl std::fmt::Display) -> Problem {
+    tracing::error!(error = %e, "{context}");
+    Problem::internal()
+}

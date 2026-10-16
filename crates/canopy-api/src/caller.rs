@@ -10,6 +10,8 @@
 //! reveals who has an account, and the same reasoning applies to who has a
 //! garden.
 
+use std::collections::HashMap;
+
 use axum::extract::{FromRef, FromRequestParts, Path};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
@@ -95,17 +97,34 @@ pub struct SiteRole {
 
 impl SiteRole {
     /// # Errors
-    /// 404 unless the caller is the owner — the same answer a site they
-    /// cannot see would give, so the two are indistinguishable.
+    /// 403 unless the caller is the owner. A site they cannot see at all
+    /// is already a 404 by the time this runs, so there is nothing left to
+    /// conceal: the caller knows the site exists because they are in it.
     pub fn require_owner(self) -> Result<Self, Problem> {
-        if self.role == Role::Owner {
+        self.require(
+            Role::Owner == self.role,
+            "Only the owner of this site may do that",
+        )
+    }
+
+    /// Member or owner. Spec 07 §7.4's "member+": the things a neighbour
+    /// with a key should not do — changing how a zone decides to water,
+    /// clearing a safety lockout.
+    ///
+    /// # Errors
+    /// 403 for a guest.
+    pub fn require_member(self) -> Result<Self, Problem> {
+        self.require(
+            matches!(self.role, Role::Owner | Role::Member),
+            "A guest may not do that",
+        )
+    }
+
+    fn require(self, ok: bool, why: &str) -> Result<Self, Problem> {
+        if ok {
             Ok(self)
         } else {
-            Err(Problem::new(
-                StatusCode::FORBIDDEN,
-                "not-allowed",
-                "Only the owner of this site may do that",
-            ))
+            Err(Problem::new(StatusCode::FORBIDDEN, "not-allowed", why))
         }
     }
 }
@@ -121,9 +140,17 @@ where
         let caller = Caller::from_request_parts(parts, state).await?;
         let app = AppState::from_ref(state);
 
-        let Path(site) = Path::<Uuid>::from_request_parts(parts, state)
+        // By name, not by position: half these routes are
+        // `/sites/{id}/zones/{zid}` and extracting a bare `Path<Uuid>`
+        // from a two-parameter path fails with a 400 that looks like a
+        // malformed request rather than a bug here.
+        let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(|_| Problem::bad_request("that is not a site identifier"))?;
+        let site: Uuid = params
+            .get("id")
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| Problem::bad_request("that is not a site identifier"))?;
 
         let role = auth::role_at_site(&app.pool, caller.account, site, app.now())
             .await

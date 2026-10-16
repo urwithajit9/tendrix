@@ -142,9 +142,37 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     checks the value survived, and checks a malformed message is counted and
     writes nothing.
 
-### P3-T06 — REST API 🔄
+### P3-T06 — REST API ✅
 - **Spec:** 07 §7.4, CLD-030…033 · **Depends on:** P3-T03 · **Size:** XL · 🤖
-- **Done when:** [ ] every endpoint in 07 §7.4 with role checks and tests; [ ] OpenAPI published; [ ] audit events written
+- **Done when:** [x] every endpoint in 07 §7.4 with role checks and tests; [x] OpenAPI published; [x] audit events written
+- **Notes:**
+  - **DEC-025 amended**: the shared shapes moved from `hub-api::dto` to
+    `crates/wire`, re-exported as `dto` so the hub side is unchanged.
+    Otherwise `canopy-api` would have depended on the whole hub API — mDNS,
+    a TLS listener, the hub's MQTT client — to reach four hundred lines of
+    structs.
+  - Roles follow §7.4's table exactly. `require_owner` / `require_member`,
+    and a site the caller has no part in is **404, not 403** — site ids
+    appear in shared links, and the reasoning of CLD-015 applies.
+  - **Commands answer 202 and nothing else.** Canopy does not open valves;
+    it records what was asked and a hub that may be asleep decides. P3-T07
+    signs and sends them, P3-T05's `up/event` brings the result back, and
+    until then a command is `pending`, which is true.
+  - The OpenAPI document's path list is checked against `routes.rs` by a
+    test, in both directions. It found a route missing from the document on
+    its first run.
+  - **Five columns added to `zone`** (migration 0005): the rest of
+    `seed::ZoneConfig`. HUB-063 says a client cannot tell the hub and
+    Canopy apart, and without them Canopy could only have served invented
+    constants. Spec 07 §7.3 updated.
+  - **Left for later, deliberately**: `Site.utc_offset_s` is 0 until P3-T09
+    brings a timezone database in; `Safety` and `ZoneStateView` are the
+    "nothing known" defaults until a hub has sent state (P3-T08); and
+    `wire::Event.body_b64` carries base64 of **JSON** from Canopy where the
+    hub puts protobuf — a real gap in HUB-063, recorded in
+    DEVELOPMENT.md and needing a decision.
+  - 32 new tests; `make canopy-check` is 61 checks and drives site
+    creation, a zone, a water command and the audit trail through Caddy.
 
 ### P3-T07 — Signed commands and downlink ⬜
 - **Spec:** CLD-003, SEC-005, HUB-053 · **Depends on:** P3-T06 · **Size:** M · 🤖

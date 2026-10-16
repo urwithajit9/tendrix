@@ -63,7 +63,8 @@ site_member(site_id, account_id, role['owner'|'member'|'guest'], expires_at?)
 device(id, site_id, kind['hub'|'stem'|'root'|'leaf'|'guard'|'radio'],
        name, fw_version, cert_fingerprint?, last_seen, battery_mv?, rssi?)
 zone(id, site_id, hub_zone_id, name, profile_key, valve_output, sensor_ids[], mode,
-     outdoor, windows jsonb, pulse_s, soak_s, max_daily_s, expected_lpm, updated_at)
+     outdoor, windows jsonb, pulse_s, soak_s, max_daily_s, expected_lpm,
+     stale_after_s, rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, updated_at)
 plant_profile(id, key, site_id?, name, moisture_low, moisture_high, temp_min_c,
               temp_max_c, humidity_min, humidity_max)  -- site_id NULL = built-in Almanac
 reading_kind(code, name)                             -- the hub's codes, written down
@@ -90,6 +91,11 @@ elsewhere in this specification that needs somewhere to live.
 * `plant_profile.id` — a surrogate key, because `key` is unique per site and
   separately unique among the built-ins, which no single primary key
   expresses.
+* `zone.stale_after_s`, `rain_skip_mm`, `heat_boost_at_c`, `heat_boost_pct`
+  and `fallback` (P3-T06) — the rest of `seed::ZoneConfig`. HUB-063 says a
+  client cannot tell the hub and Canopy apart, and the shape they both serve
+  is `tendrix_wire::Zone`; without these Canopy could only have served
+  invented constants. The column defaults are `ZoneConfig`'s own.
 * `reading_kind` — the hub stores a reading's kind as a small integer
   (`tendrix-rings`) and the two stores have to mean the same thing by it. The
   table is that agreement written down, and a test reads both.

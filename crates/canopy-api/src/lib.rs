@@ -10,13 +10,17 @@
 pub mod ca;
 pub mod caller;
 pub mod castore;
+pub mod commands;
 pub mod config;
 pub mod enrol;
+pub mod history;
 pub mod mail;
+pub mod openapi;
 pub mod password;
 pub mod problem;
 pub mod ratelimit;
 pub mod routes;
+pub mod sites;
 pub mod token;
 
 pub use config::ApiConfig;

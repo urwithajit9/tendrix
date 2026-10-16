@@ -525,6 +525,77 @@ PYEOF
     fi
 fi
 
+phase "The REST API through Caddy (spec 07 §7.4, CLD-030…033)"
+# In-process contract tests cover the shapes; this covers the path — Caddy
+# proxying /v1 to a container, with a real bearer token.
+api_as() { # api_as <method> <path> <json>
+    curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+        -X "$1" -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+        -H "Authorization: Bearer ${ACCESS}" \
+        ${3:+-d "$3"} "http://127.0.0.1:${HTTP_PORT}$2"
+}
+
+if [ -n "${ACCESS:-}" ]; then
+    code="$(api_as POST /v1/sites '{"name":"Smoke garden","lat":37.5,"lon":127.0,"tz":"Asia/Seoul","topology":"hub"}')"
+    NEW_SITE="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+    if [ "$code" = "201" ] && [ -n "$NEW_SITE" ]; then
+        ok "a site can be created through the API"
+    else
+        no "a site can be created through the API"
+        note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    fi
+
+    code="$(api_as POST "/v1/sites/${NEW_SITE}/zones" '{"id":1,"name":"Tomatoes","profile_key":"tomato","valve":1}')"
+    [ "$code" = "201" ] && ok "a zone can be created" || { no "a zone can be created"; note "HTTP $code"; }
+
+    code="$(api_as GET "/v1/sites/${NEW_SITE}" '')"
+    if [ "$code" = "200" ] && grep -q '"zones"' /tmp/canopy-smoke-body && grep -q 'Tomatoes' /tmp/canopy-smoke-body; then
+        ok "the site comes back with its zones"
+    else
+        no "the site comes back with its zones"
+        note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    fi
+
+    code="$(api_as POST "/v1/sites/${NEW_SITE}/zones/1/water" '{"duration_s":60}')"
+    CMD="$(sed -n 's/.*"command_id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+    if [ "$code" = "202" ] && [ -n "$CMD" ]; then
+        ok "watering is accepted with a command to follow (CLD-031)"
+    else
+        no "watering is accepted with a command to follow (CLD-031)"
+        note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    fi
+
+    code="$(api_as GET "/v1/commands/${CMD}" '')"
+    if [ "$code" = "200" ] && grep -q '"pending"' /tmp/canopy-smoke-body; then
+        ok "the command is pending until a hub acts on it"
+    else
+        no "the command is pending until a hub acts on it"
+        note "HTTP $code: $(head -c 200 /tmp/canopy-smoke-body)"
+    fi
+
+    # CLD-033: the writes above are in the audit trail, named.
+    audited="$(psql_q "select count(*) from event where site_id = '${NEW_SITE}' and account_id is not null" | tr -d '\r')"
+    if [ "${audited:-0}" -ge 3 ]; then
+        ok "every write is in the audit trail with an account (CLD-033)"
+    else
+        no "every write is in the audit trail with an account (CLD-033)"
+        note "only ${audited:-0} audited rows"
+    fi
+else
+    no "the REST API could not be tested"
+    note "there was no access token from the auth phase"
+fi
+
+# CLD-030, unauthenticated: a client has to be able to discover the API.
+code="$(curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
+    -H "Host: ${SITE_HOST}" "http://127.0.0.1:${HTTP_PORT}/v1/openapi.json")"
+if [ "$code" = "200" ] && grep -q '"3.1' /tmp/canopy-smoke-body; then
+    ok "the OpenAPI document is published (CLD-030)"
+else
+    no "the OpenAPI document is published (CLD-030)"
+    note "HTTP $code: $(head -c 120 /tmp/canopy-smoke-body)"
+fi
+
 phase "Rate limiting (CLD-013)"
 # Last, deliberately: everything in this script reaches canopy-api through
 # Caddy from the same host, so it is all one client as far as the limiter is

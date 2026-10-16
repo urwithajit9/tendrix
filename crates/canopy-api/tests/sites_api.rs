@@ -1,0 +1,618 @@
+//! `/v1/sites/...` (P3-T06, spec 07 §7.4, CLD-030…033).
+//!
+//! Spec 07 §7.4 is a table of endpoints with a role beside each one, and
+//! most of this file is that table turned into assertions. The roles are
+//! the part worth testing hardest: a guest is somebody's neighbour with a
+//! key to the watering, and the difference between guest and owner is the
+//! difference between watering a zone and deleting it.
+//!
+//! The shapes come from `tendrix-wire`, which the hub serves too (DEC-025),
+//! so a field renamed here breaks `tendrix-hub-api`'s contract tests as
+//! well. That is the point of the crate.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+mod harness;
+
+use axum::http::StatusCode;
+use harness::Api;
+use serde_json::json;
+use uuid::Uuid;
+
+const PW: &str = "a long enough password";
+
+/// A site with an owner, a member and a guest, plus two zones.
+struct Garden {
+    site: Uuid,
+    owner: serde_json::Value,
+    member: serde_json::Value,
+    guest: serde_json::Value,
+    stranger: serde_json::Value,
+}
+
+async fn garden(api: &Api) -> Garden {
+    let site = api.a_site("owner@example.com").await;
+    let member = api.account("member@example.com", PW).await;
+    api.add_member(site, "member@example.com", "member").await;
+    let guest = api.account("guest@example.com", PW).await;
+    api.add_member(site, "guest@example.com", "guest").await;
+    let stranger = api.account("stranger@example.com", PW).await;
+
+    Garden {
+        site,
+        owner: api.login("owner@example.com", PW).await,
+        member,
+        guest,
+        stranger,
+    }
+}
+
+// --- sites ----------------------------------------------------------------
+
+#[tokio::test]
+async fn an_account_sees_only_the_sites_it_belongs_to() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+
+    let (status, body, _) = api.get_as("/v1/sites", &g.owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sites = body.as_array().expect("a list");
+    assert_eq!(sites.len(), 1);
+    assert_eq!(sites[0]["id"], json!(g.site.to_string()));
+
+    let (status, body, _) = api.get_as("/v1/sites", &g.stranger).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.as_array().map(Vec::len),
+        Some(0),
+        "a stranger was shown somebody else's garden"
+    );
+}
+
+#[tokio::test]
+async fn creating_a_site_makes_the_caller_its_owner() {
+    let api = Api::new().await;
+    let me = api.account("new@example.com", PW).await;
+
+    let (status, body, _) = api
+        .post_as(
+            "/v1/sites",
+            json!({ "name": "Balcony", "lat": 37.5665, "lon": 126.978, "tz": "Asia/Seoul",
+                    "topology": "hub" }),
+            &me,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let site = body["id"].as_str().expect("an id");
+
+    let (_, listed, _) = api.get_as("/v1/sites", &me).await;
+    assert_eq!(listed.as_array().map(Vec::len), Some(1));
+
+    // Owner, which is what lets them issue a claim token (P3-T04).
+    let (status, _, _) = api
+        .post_as(&format!("/v1/sites/{site}/claim-tokens"), json!({}), &me)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+/// A site identifier appears in links people share, so "no such site" and
+/// "not yours" have to be the same answer (the reasoning of CLD-015).
+#[tokio::test]
+async fn a_site_somebody_else_owns_is_not_found_rather_than_forbidden() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+
+    let (status, _, _) = api
+        .get_as(&format!("/v1/sites/{}", g.site), &g.stranger)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = api
+        .get_as(&format!("/v1/sites/{}", Uuid::new_v4()), &g.owner)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an invented site answered differently"
+    );
+}
+
+#[tokio::test]
+async fn a_site_comes_with_its_zones_devices_and_safety_state() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 1, "Tomatoes").await;
+    api.enrol(g.site, "hub", "Grove Hub").await;
+
+    let (status, body, _) = api.get_as(&format!("/v1/sites/{}", g.site), &g.owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    assert_eq!(body["name"], json!("Balcony"));
+    assert_eq!(body["zones"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["zones"][0]["name"], json!("Tomatoes"));
+    assert_eq!(body["devices"].as_array().map(Vec::len), Some(1));
+    assert!(body["safety"].is_object(), "no safety state: {body}");
+}
+
+// --- zones ----------------------------------------------------------------
+
+#[tokio::test]
+async fn only_the_owner_may_change_a_zone() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+
+    for (who, role) in [(&g.member, "member"), (&g.guest, "guest")] {
+        let session = api.login_value(who).await;
+        let (status, _, _) = api
+            .patch_as(&path, json!({ "name": "Renamed" }), &session)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a {role} renamed a zone");
+
+        let (status, _, _) = api.delete_as(&path, &session).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a {role} deleted a zone");
+    }
+
+    let (status, body, _) = api
+        .patch_as(&path, json!({ "name": "Renamed" }), &g.owner)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], json!("Renamed"));
+}
+
+#[tokio::test]
+async fn a_guest_may_read_the_zones() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 1, "Tomatoes").await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, body, _) = api
+        .get_as(&format!("/v1/sites/{}/zones", g.site), &guest)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn deleting_a_zone_removes_it() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+
+    let (status, _, _) = api
+        .delete_as(&format!("/v1/sites/{}/zones/{zone}", g.site), &g.owner)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, body, _) = api
+        .get_as(&format!("/v1/sites/{}/zones", g.site), &g.owner)
+        .await;
+    assert_eq!(body.as_array().map(Vec::len), Some(0));
+}
+
+/// A zone belongs to a site. Naming one from another garden in the path
+/// must not reach it, however the caller found the identifier.
+#[tokio::test]
+async fn a_zone_at_another_site_is_not_reachable_through_this_one() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let theirs = api.a_site("neighbour@example.com").await;
+    let their_zone = api.a_zone(theirs, 1, "Theirs").await;
+
+    let (status, _, _) = api
+        .patch_as(
+            &format!("/v1/sites/{}/zones/{their_zone}", g.site),
+            json!({ "name": "Mine now" }),
+            &g.owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// --- commands (CLD-031) ---------------------------------------------------
+
+/// Commands are accepted, not executed: the hub does that, and it may be
+/// offline. 202 with an identifier is the only honest answer.
+#[tokio::test]
+async fn watering_is_accepted_with_a_command_to_follow() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, body, _) = api
+        .post_as(
+            &format!("/v1/sites/{}/zones/{zone}/water", g.site),
+            json!({ "duration_s": 120 }),
+            &guest,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["command_id"].as_str().expect("a command id");
+
+    let (status, result, _) = api.get_as(&format!("/v1/commands/{id}"), &guest).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(
+        result["status"],
+        json!("pending"),
+        "a command nothing has sent yet is not finished"
+    );
+}
+
+#[tokio::test]
+async fn every_command_endpoint_answers_202_and_records_a_row() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let site = g.site;
+    let member = api.login_value(&g.member).await;
+
+    let calls: Vec<(&str, String, serde_json::Value)> = vec![
+        (
+            "POST",
+            format!("/v1/sites/{site}/zones/{zone}/water"),
+            json!({"duration_s": 60}),
+        ),
+        (
+            "POST",
+            format!("/v1/sites/{site}/zones/{zone}/approve"),
+            json!({}),
+        ),
+        (
+            "PUT",
+            format!("/v1/sites/{site}/zones/{zone}/mode"),
+            json!({"mode": "auto"}),
+        ),
+        ("POST", format!("/v1/sites/{site}/hold"), json!({})),
+        ("DELETE", format!("/v1/sites/{site}/hold"), json!({})),
+        (
+            "POST",
+            format!("/v1/sites/{site}/safety/reset"),
+            json!({"checklist_confirmed": true}),
+        ),
+    ];
+
+    for (method, path, body) in calls {
+        let (status, answer, _) = api.call_as(method, &path, body, &member).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{method} {path} → {answer}");
+        assert!(
+            answer["command_id"].as_str().is_some(),
+            "{method} {path} returned no command id: {answer}"
+        );
+    }
+
+    let commands: i64 = sqlx::query_scalar("select count(*) from command where site_id = $1")
+        .bind(site)
+        .fetch_one(&api.pool)
+        .await
+        .expect("count");
+    assert_eq!(commands, 6);
+}
+
+/// A safety reset without the checklist is the one command that must be
+/// refused outright. SAF-020 makes a person confirm they have looked.
+#[tokio::test]
+async fn a_safety_reset_without_the_checklist_is_refused() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let member = api.login_value(&g.member).await;
+
+    for body in [json!({}), json!({ "checklist_confirmed": false })] {
+        let (status, _, _) = api
+            .post_as(&format!("/v1/sites/{}/safety/reset", g.site), body, &member)
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "a lockout was cleared without anybody confirming they had looked"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_guest_may_water_but_not_change_the_mode() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, _, _) = api
+        .post_as(
+            &format!("/v1/sites/{}/zones/{zone}/water", g.site),
+            json!({ "duration_s": 60 }),
+            &guest,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    let (status, _, _) = api
+        .call_as(
+            "PUT",
+            &format!("/v1/sites/{}/zones/{zone}/mode", g.site),
+            json!({ "mode": "auto" }),
+            &guest,
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a guest changed a zone's mode"
+    );
+}
+
+/// A command belongs to whoever issued it (spec 07 §7.4).
+#[tokio::test]
+async fn a_command_is_only_visible_to_the_account_that_issued_it() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+
+    let (_, body, _) = api
+        .post_as(
+            &format!("/v1/sites/{}/zones/{zone}/water", g.site),
+            json!({ "duration_s": 60 }),
+            &g.owner,
+        )
+        .await;
+    let id = body["command_id"].as_str().expect("an id");
+
+    let guest = api.login_value(&g.guest).await;
+    let (status, _, _) = api.get_as(&format!("/v1/commands/{id}"), &guest).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a guest read somebody else's command"
+    );
+}
+
+// --- history --------------------------------------------------------------
+
+#[tokio::test]
+async fn readings_come_back_raw_or_hourly() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.some_readings(g.site, 7).await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, raw, _) = api
+        .get_as(
+            &format!("/v1/sites/{}/readings?sensor=7&kind=1&res=raw", g.site),
+            &guest,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let raw = raw.as_array().expect("points");
+    assert!(!raw.is_empty(), "no raw points");
+    assert!(
+        raw[0]["at"].is_number() && raw[0]["value"].is_number(),
+        "{:?}",
+        raw[0]
+    );
+
+    let (status, hourly, _) = api
+        .get_as(
+            &format!("/v1/sites/{}/readings?sensor=7&kind=1&res=hour", g.site),
+            &guest,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let hourly = hourly.as_array().expect("points");
+    assert!(!hourly.is_empty(), "no hourly points");
+    assert!(
+        hourly[0]["min"].is_number() && hourly[0]["max"].is_number(),
+        "hourly points have no bounds: {:?}",
+        hourly[0]
+    );
+    assert!(
+        hourly.len() < raw.len(),
+        "the hourly series is not an aggregate of the raw one"
+    );
+}
+
+#[tokio::test]
+async fn events_can_be_filtered_by_kind_and_time() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.some_events(g.site).await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, all, _) = api
+        .get_as(&format!("/v1/sites/{}/events", g.site), &guest)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert!(all.as_array().map(Vec::len).unwrap_or(0) >= 2);
+
+    let (_, watered, _) = api
+        .get_as(&format!("/v1/sites/{}/events?kind=watered", g.site), &guest)
+        .await;
+    let watered = watered.as_array().expect("events");
+    assert!(!watered.is_empty());
+    assert!(
+        watered.iter().all(|e| e["kind"] == json!("watered")),
+        "the kind filter let something else through"
+    );
+}
+
+/// An unbounded history query is a way to ask Canopy for every row it has.
+///
+/// The fixture is deliberately larger than a page. With two dozen readings
+/// the assertion below is true whatever the cap does, which is how the
+/// first version of this test passed against a `cap` that ignored its
+/// limit entirely.
+#[tokio::test]
+async fn a_history_query_is_capped() {
+    const PAGE: usize = tendrix_canopy_api::history::MAX_POINTS;
+
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.more_readings_than_a_page(g.site, 7, PAGE + 500).await;
+    let guest = api.login_value(&g.guest).await;
+
+    let (status, body, _) = api
+        .get_as(
+            &format!(
+                "/v1/sites/{}/readings?sensor=7&kind=1&res=raw&limit=100000&from=0&to=99999999999",
+                g.site
+            ),
+            &guest,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.as_array().map(Vec::len),
+        Some(PAGE),
+        "a client asked for a hundred thousand points and was not held to a page"
+    );
+}
+
+// --- the Almanac and members ---------------------------------------------
+
+#[tokio::test]
+async fn the_almanac_is_readable_by_anybody_signed_in() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    tendrix_canopy_db::seed::demo(&api.pool)
+        .await
+        .expect("seed");
+
+    let (status, body, _) = api.get_as("/v1/almanac", &g.stranger).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.as_array().map(Vec::len).unwrap_or(0) >= 3,
+        "the built-in profiles are missing: {body}"
+    );
+}
+
+#[tokio::test]
+async fn only_the_owner_may_invite_somebody() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.account("invitee@example.com", PW).await;
+    let member = api.login_value(&g.member).await;
+
+    let path = format!("/v1/sites/{}/members", g.site);
+    let body = json!({ "email": "invitee@example.com", "role": "guest" });
+
+    let (status, _, _) = api.post_as(&path, body.clone(), &member).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member invited somebody");
+
+    let (status, answer, _) = api.post_as(&path, body, &g.owner).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+}
+
+// --- CLD-033: the audit trail --------------------------------------------
+
+/// "Every write that changes a site is recorded in `event` with the account
+/// ID." The account is the part that matters: an audit trail that cannot
+/// name anybody is not one.
+#[tokio::test]
+async fn every_write_is_recorded_against_the_account_that_made_it() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let owner_id = api.account_id("owner@example.com").await;
+
+    api.patch_as(
+        &format!("/v1/sites/{}/zones/{zone}", g.site),
+        json!({ "name": "Renamed" }),
+        &g.owner,
+    )
+    .await;
+    api.post_as(
+        &format!("/v1/sites/{}/zones/{zone}/water", g.site),
+        json!({ "duration_s": 60 }),
+        &g.owner,
+    )
+    .await;
+
+    let rows: Vec<(String, Option<Uuid>)> =
+        sqlx::query_as("select kind, account_id from event where site_id = $1 order by time")
+            .bind(g.site)
+            .fetch_all(&api.pool)
+            .await
+            .expect("events");
+
+    assert!(rows.len() >= 2, "only {} audit rows: {rows:?}", rows.len());
+    for (kind, account) in &rows {
+        assert_eq!(
+            *account,
+            Some(owner_id),
+            "`{kind}` was recorded without the account that caused it"
+        );
+    }
+}
+
+/// Reads are not writes. An audit trail that records every chart somebody
+/// looked at is one nobody will read.
+#[tokio::test]
+async fn reading_the_api_records_nothing() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 1, "Tomatoes").await;
+
+    api.get_as(&format!("/v1/sites/{}", g.site), &g.owner).await;
+    api.get_as(&format!("/v1/sites/{}/zones", g.site), &g.owner)
+        .await;
+    api.get_as(&format!("/v1/sites/{}/events", g.site), &g.owner)
+        .await;
+
+    let rows: i64 = sqlx::query_scalar("select count(*) from event where site_id = $1")
+        .bind(g.site)
+        .fetch_one(&api.pool)
+        .await
+        .expect("count");
+    assert_eq!(rows, 0, "reading the API wrote {rows} audit rows");
+}
+
+// --- CLD-030: the OpenAPI document ---------------------------------------
+
+#[tokio::test]
+async fn the_openapi_document_describes_what_is_actually_routed() {
+    let api = Api::new().await;
+    let (status, doc, kind) = api.get("/v1/openapi.json").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(kind.starts_with("application/json"), "{kind}");
+    assert!(
+        doc["openapi"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("3.1"),
+        "CLD-030 says OpenAPI 3.1, the document says {:?}",
+        doc["openapi"]
+    );
+
+    let paths = doc["paths"].as_object().expect("paths");
+    for want in [
+        "/v1/auth/login",
+        "/v1/sites",
+        "/v1/sites/{id}",
+        "/v1/sites/{id}/zones",
+        "/v1/sites/{id}/zones/{zid}/water",
+        "/v1/sites/{id}/readings",
+        "/v1/sites/{id}/events",
+        "/v1/commands/{id}",
+        "/v1/almanac",
+    ] {
+        assert!(paths.contains_key(want), "`{want}` is not in the document");
+    }
+
+    // The internal endpoints EMQX uses are not part of the public API.
+    for hidden in ["/internal/emqx/authn", "/internal/emqx/authz"] {
+        assert!(!paths.contains_key(hidden), "`{hidden}` is published");
+    }
+}
+
+/// Generated from the handlers, so it cannot describe a route that does not
+/// exist — which is the failure a hand-written document has.
+#[tokio::test]
+async fn the_document_is_served_without_authentication() {
+    let api = Api::new().await;
+    let (status, _, _) = api.get("/v1/openapi.json").await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a client cannot discover the API without already knowing how to log in"
+    );
+}
