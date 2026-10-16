@@ -43,27 +43,43 @@ expect_used = "warn"
 panic = "warn"
 indexing_slicing = "warn"
 
-# Dependencies are compiled with optimisation even in a debug build; our
-# own crates are not. Cryptography is the reason: unoptimised Ed25519 and
-# argon2 are roughly thirty times slower, which turned one honest test —
-# two thousand signed commands, to show the replay memory stays bounded —
-# into seventy-three seconds. A test suite slow enough to avoid running is
-# a test suite that stops being run.
-#
-# Costs one slower first build of the dependency tree, which is cached.
-# Own-crate compile time and debuggability are unaffected.
 [profile.dev]
 # `line-tables-only` rather than full debug info. Panics, backtraces and
 # `cargo test` failures still name the file and the line; what goes is the
 # per-variable information a step debugger uses, which is the single
-# largest thing in `target/`. Switch back to `debug = "line-tables-only"` for a session
+# largest thing in `target/`. Switch back to `debug = true` for a session
 # with gdb or rust-lldb.
 debug = "line-tables-only"
 
-[profile.dev.package."*"]
+# The cryptography, optimised even in a debug build.
+#
+# Unoptimised Ed25519 and argon2 are roughly thirty times slower, which
+# turned one honest test — two thousand signed commands, to show the
+# replay memory stays bounded — into seventy-three seconds. With these it
+# takes 0.26 s, and a test suite slow enough to avoid running is a test
+# suite that stops being run.
+#
+# Named crates rather than `"*"`. The first attempt optimised every
+# dependency, which meant compiling three hundred of them at opt-level 2:
+# gigabytes of extra peak memory, and a CI runner that fell over partway
+# through `cargo test`. All of the speed came from these six.
+[profile.dev.package.curve25519-dalek]
 opt-level = 2
+[profile.dev.package.ed25519-dalek]
+opt-level = 2
+[profile.dev.package.argon2]
+opt-level = 2
+[profile.dev.package.blake2]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2
+[profile.dev.package.ring]
+opt-level = 2
+
 # Nobody steps into rustls or tokio. Dependency debug info is most of the
-# bulk of a debug build and none of its value.
+# bulk of a debug build and none of its value — and unlike `opt-level`,
+# leaving it out costs nothing at compile time or in memory.
+[profile.dev.package."*"]
 debug = false
 
 [profile.release]
