@@ -3567,8 +3567,11 @@ dependencies = [
 name = "tendrix-pollen"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "mqtt-protocol-core",
  "prost",
+ "rcgen",
+ "rustls",
  "tempfile",
  "tendrix-command",
  "tendrix-genome",
@@ -3576,6 +3579,8 @@ dependencies = [
  "tendrix-seed",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
