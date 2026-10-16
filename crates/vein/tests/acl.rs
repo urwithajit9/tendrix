@@ -263,6 +263,31 @@ fn pollen_and_hub_api_may_ask_but_not_actuate() {
     }
 }
 
+/// HUB-055 names the wildcard, not a device id: **Pollen has no ACL
+/// permission to publish to `dev/+/cmd`**.
+///
+/// Worth its own test because it is a different question from the one
+/// above. Denying `dev/stem-7c21/cmd` shows a literal rule does not match
+/// a literal topic; this shows Pollen cannot widen its reach by asking
+/// for every device at once. A matcher that treated the request's `+` as
+/// an ordinary character would pass the first and fail this.
+#[test]
+fn pollen_cannot_publish_to_every_device_at_once() {
+    let t = topics();
+    let any_device_cmd = format!("{}/dev/+/cmd", t.prefix());
+    denied(&service(Service::Pollen), &any_device_cmd, Access::Write);
+    denied(&service(Service::Pollen), &any_device_cmd, Access::Read);
+
+    // Nor by the other two spellings of "everything".
+    for reach in ["#", &format!("{}/dev/#", t.prefix())] {
+        denied(&service(Service::Pollen), reach, Access::Write);
+    }
+
+    // And the gate: Pollen *can* publish somewhere, so the refusals above
+    // are about the topic and not about Pollen being locked out entirely.
+    allowed(&service(Service::Pollen), &t.hub_cmd(), Access::Write);
+}
+
 #[test]
 fn the_services_that_may_ask_heartwood_are_exactly_those_in_the_spec() {
     let t = topics();

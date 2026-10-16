@@ -1241,7 +1241,7 @@ sixty-second window.** The bound the spec chose is the window; narrowing it
 to once-only needs somewhere to remember which ids have been seen, which is
 hub state. `Verifier::verify` takes the id so P3-T08 can.
 
-### P3-T08 (in progress — the downlink decision, and a transport settled)
+### P3-T08 (in progress — both decision halves, and a transport settled)
 
 **The third time an MQTT crate wanted to bring its own TLS, it became a
 rule.** `canopy-ingest` dodged it with the broker's rule engine (CLD-009)
@@ -1280,11 +1280,48 @@ only noticed there was no test for it while listing the mutations.
 **Unoptimised cryptography made the test suite 280× slower than it needed
 to be.** One honest test — two thousand signed commands, to show the
 replay memory stays bounded — took 73 seconds, because debug-build
-Ed25519 is roughly thirty times slower than optimised. `[profile.dev.
-package."*"] opt-level = 2` optimises dependencies and leaves our own
-crates alone: the same test now takes 0.26 s, and every argon2 and CA test
-in the workspace got faster too. A test suite slow enough to avoid running
-is a test suite that stops being run.
+Ed25519 is roughly thirty times slower than optimised. Optimising the six crypto crates
+in the dev profile and leaving our own alone brought it to 0.26 s, and
+every argon2 and CA test in the workspace got faster too. A test suite
+slow enough to avoid running is a test suite that stops being run.
+
+The first version of that change read `[profile.dev.package."*"]`, which
+optimises *every* dependency — three hundred of them — and a CI runner
+with less memory than this machine was killed partway through
+`cargo test`. All of the speed came from the six. `debug = false` still
+applies to `"*"`, because unlike `opt-level`, leaving debug info out
+costs nothing at compile time or in memory.
+
+**A token bucket is not a rate limit, if the requirement means what it
+says.** HUB-052 caps replay at fifty messages a second, and the obvious
+implementation is a bucket of fifty refilling at fifty a second. The
+twenty-four-hour replay test refused it: a full bucket releases fifty at
+once, so fifty at the end of one second and the steady fifty of the next
+put **eighty-seven** inside a sliding second. There is no reading of
+"fifty a second" under which eighty-seven is fifty. A fixed 20 ms gap
+cannot burst, and it costs nothing in the case the bucket was meant to
+help — an idle hub has no recent send, so its first alarm still goes at
+once. The test was written from the requirement and the implementation
+lost, which is the order DEC-022 asks for.
+
+**No conformant MQTT library will encode the packet HUB-055 is about.**
+The requirement is that Pollen has no permission to publish to
+`dev/+/cmd`. MQTT 5 §3.3.2.1 forbids a wildcard in a PUBLISH topic, so
+`rumqttc` refuses to queue one and `mqtt-protocol-core`'s builder returns
+`MalformedPacket`. Both are right, and both make the wrong instrument:
+the question is what the *broker* does when a client sends one anyway,
+and a compromised Pollen is not using a library that checks. The probe
+therefore writes CONNECT and PUBLISH by hand over a plain socket.
+
+That carries its own trap, and it sprang on the first run. Malformed
+bytes get the socket closed, which the probe cannot tell apart from a
+refusal — so a broken encoder reads as a pass, and every assertion in the
+test would have been vacuous. The control that publishes to a topic
+Pollen *is* allowed, through the same encoder, caught it immediately: a
+QoS 1 PUBLISH with nobody subscribed returns PUBACK reason 16,
+`NoMatchingSubscribers`, and the first draft read any non-zero reason as
+a refusal. Without the control the test would have passed, proved
+nothing, and ticked a Done-when box.
 
 **The test database container had 608 databases in it.** Every test makes
 its own and none drops it, which is right — the container is disposable

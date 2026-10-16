@@ -194,6 +194,48 @@ async fn the_model_agrees_with_the_broker_on_every_case() {
     assert!(checked >= 80, "the matrix only covered {checked} cases");
 }
 
+/// HUB-055, against the real broker: **Pollen has no ACL permission to
+/// publish to `dev/+/cmd`.**
+///
+/// The matrix above already shows Pollen cannot reach one named device.
+/// This is the other half — it cannot reach every device at once either.
+/// Both go over a hand-rolled socket because no conformant MQTT library
+/// will put a wildcard in a PUBLISH topic (MQTT 5 §3.3.2.1), and the
+/// question is what the broker does when something does it anyway.
+///
+/// The first assertion is the control and is not optional. A malformed
+/// packet gets the socket closed, which this probe cannot tell apart
+/// from a refusal — so without a legal publish succeeding through the
+/// same encoder, every assertion below would pass against bytes the
+/// broker never understood.
+#[tokio::test(flavor = "multi_thread")]
+async fn pollen_cannot_publish_to_a_device_however_it_is_addressed() {
+    let broker = Broker::start(SITE).await;
+    let acl = acl();
+    let t = acl.topics();
+    let pollen = Service::Pollen;
+
+    assert_eq!(
+        broker.try_publish_raw(pollen, &t.hub_cmd()),
+        Outcome::Allowed,
+        "control: the hand-rolled encoder must reach a topic Pollen is \
+         allowed, or the refusals below prove nothing about the ACL"
+    );
+
+    for topic in [
+        t.device_cmd("stem-7c21"),
+        format!("{}/dev/+/cmd", t.prefix()),
+        format!("{}/dev/#", t.prefix()),
+        "#".to_owned(),
+    ] {
+        assert_eq!(
+            broker.try_publish_raw(pollen, &topic),
+            Outcome::Refused,
+            "Pollen published to {topic}; SAF-001 says only Heartwood opens a valve"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // HUB-032 — capacity. Shortened by default; the full run is opt-in.
 // ---------------------------------------------------------------------------

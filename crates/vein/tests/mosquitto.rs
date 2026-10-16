@@ -389,6 +389,123 @@ impl Broker {
         o
     }
 
+    /// Publishes as `service` to a topic no conformant client will encode,
+    /// by writing the MQTT packets ourselves.
+    ///
+    /// HUB-055 names `dev/+/cmd`. MQTT 5 §3.3.2.1 forbids a wildcard in a
+    /// PUBLISH topic, so `rumqttc` refuses to queue one and
+    /// `mqtt-protocol-core`'s builder returns `MalformedPacket` — both
+    /// correct, and both the wrong instrument for the question. What
+    /// HUB-055 asks is what the *broker* does when a client sends one
+    /// anyway, and a compromised Pollen is not using a library that
+    /// checks.
+    ///
+    /// Hand-encoding carries its own trap: malformed bytes get the socket
+    /// closed, which is indistinguishable from a refusal, so a broken
+    /// encoder would read as a pass. `publishing_a_wildcard_is_refused`
+    /// therefore sends the *same* encoder at a topic Pollen is allowed and
+    /// requires it to succeed first.
+    pub fn try_publish_raw(&self, service: Service, topic: &str) -> Outcome {
+        use std::io::{Read as _, Write as _};
+
+        /// MQTT's variable-length integer.
+        fn varint(mut n: usize, out: &mut Vec<u8>) {
+            loop {
+                let mut byte = u8::try_from(n % 128).unwrap_or(0);
+                n /= 128;
+                if n > 0 {
+                    byte |= 0x80;
+                }
+                out.push(byte);
+                if n == 0 {
+                    break;
+                }
+            }
+        }
+
+        /// A UTF-8 string, length-prefixed as MQTT writes them.
+        fn mqtt_str(s: &str, out: &mut Vec<u8>) {
+            let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
+
+        fn frame(first_byte: u8, body: &[u8]) -> Vec<u8> {
+            let mut packet = vec![first_byte];
+            varint(body.len(), &mut packet);
+            packet.extend_from_slice(body);
+            packet
+        }
+
+        let user = service.username();
+        let pass = self.token(service);
+
+        // CONNECT, v5: clean start, username and password, no properties.
+        let mut body = Vec::new();
+        mqtt_str("MQTT", &mut body);
+        body.push(5);
+        body.push(0b1100_0010);
+        body.extend_from_slice(&60u16.to_be_bytes());
+        body.push(0);
+        mqtt_str(&format!("raw-{user}-{}", free_port()), &mut body);
+        mqtt_str(user, &mut body);
+        let pass_len = u16::try_from(pass.len()).unwrap_or(u16::MAX);
+        body.extend_from_slice(&pass_len.to_be_bytes());
+        body.extend_from_slice(pass.as_bytes());
+        let connect = frame(0x10, &body);
+
+        // PUBLISH, QoS 1, packet id 1, no properties. The topic goes on
+        // verbatim — that is the entire point of doing this by hand.
+        let mut body = Vec::new();
+        mqtt_str(topic, &mut body);
+        body.extend_from_slice(&1u16.to_be_bytes());
+        body.push(0);
+        body.extend_from_slice(b"probe");
+        let publish = frame(0x32, &body);
+
+        let addr = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, self.listeners.service_port));
+        let Ok(mut sock) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        else {
+            return Outcome::Refused;
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
+
+        if sock.write_all(&connect).is_err() {
+            return Outcome::Refused;
+        }
+        let mut buf = [0u8; 64];
+        match sock.read(&mut buf) {
+            // CONNACK is 0x20; its reason code is the fourth byte.
+            Ok(n) if n >= 4 && buf.first() == Some(&0x20) && buf.get(3) == Some(&0) => {}
+            _ => panic!("the broker would not accept a hand-rolled CONNECT as {user}"),
+        }
+
+        if sock.write_all(&publish).is_err() {
+            return Outcome::Refused;
+        }
+        let mut buf = [0u8; 64];
+        match sock.read(&mut buf) {
+            // PUBACK is 0x40. With a remaining length of 2 the reason is
+            // absent and means success; otherwise it is the fourth byte.
+            //
+            // 0 is Success and 16 is NoMatchingSubscribers, which is the
+            // usual answer here — the ACL let it through and nobody was
+            // listening. Reading 16 as a refusal is what the control
+            // caught on the first run. 135 is NotAuthorized, the one the
+            // test is looking for.
+            Ok(n) if n >= 4 && buf.first() == Some(&0x40) => match buf.get(1) {
+                Some(2) => Outcome::Allowed,
+                _ => match buf.get(4) {
+                    Some(0 | 16) | None => Outcome::Allowed,
+                    Some(_) => Outcome::Refused,
+                },
+            },
+            // A DISCONNECT (0xE0), or the socket closed under us: the
+            // broker rejected the packet outright.
+            _ => Outcome::Refused,
+        }
+    }
+
     /// Publishes as `who` and reports whether the broker accepted it.
     ///
     /// Service principals go over the loopback listener with MQTT 5, so the

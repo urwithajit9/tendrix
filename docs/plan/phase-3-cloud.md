@@ -257,12 +257,24 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   and 0.25 were both checked and both fail `cargo deny` on five
   advisories. Reconnect, keepalive and session state are ours to write —
   and, being sans-I/O, testable against a fake transport.
+  **Checked, not assumed:** `mqtt-protocol-core` 0.7.9 was added to the
+  tree and `cargo deny check` passed — advisories, bans, licences and
+  sources. It pulls no TLS stack of its own, which is the whole point.
+  Backed out again until the session code needs it, so the workspace
+  does not carry a dependency nothing imports.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
-- **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [ ] Pollen cannot publish to `dev/+/cmd` (ACL test)
+- **Done when:** [ ] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [x] Pollen cannot publish to `dev/+/cmd` (ACL test)
   - The first box stays open deliberately. `a_day_offline_replays_in_order_without_duplicates`
     passes, but it feeds the uplink from a fixture. HUB-052 says "replay
     *from Rings*", and nothing yet reads Rings — the same shape as
     P3-T07's verifier that nobody called.
+  - The second is ticked on two tests, not one: `pollen_cannot_publish_to_every_device_at_once`
+    against the model, and `pollen_cannot_publish_to_a_device_however_it_is_addressed`
+    against a real Mosquitto. The broker one hand-rolls its packets,
+    because no conformant client will put a `+` in a PUBLISH topic, and
+    it opens with a control publish that must succeed — without it a
+    malformed packet would read as a refusal and the whole test would be
+    vacuous. Granting Pollen `dev/+/cmd` fails both.
 
 ### P3-T09 — Weather worker ⬜
 - **Spec:** CLD-004, HUB-027 · **Depends on:** P3-T06 · **Size:** S · 🤖
