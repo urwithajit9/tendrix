@@ -236,6 +236,12 @@ else
 fi
 
 code="$(curl_api login "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}")"
+# Captured here, where a login already happens, rather than in a later
+# phase. The REST checks used to read a token the mTLS phase set, so a
+# runner without mosquitto-clients skipped that phase and took the REST
+# checks down with it — two failures for one missing package, and the
+# second one looked unrelated.
+ACCESS="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
 if [ "$code" = "200" ] && grep -q '"access_token"' /tmp/canopy-smoke-body; then
     ok "login returns a session"
     REFRESH="$(sed -n 's/.*"refresh_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
@@ -290,7 +296,7 @@ else
     OWNER_EMAIL="device-owner-$(date +%s)@example.test"
     curl_api register "{\"email\":\"${OWNER_EMAIL}\",\"password\":\"${PASSWORD}\"}" >/dev/null
     curl_api login "{\"email\":\"${OWNER_EMAIL}\",\"password\":\"${PASSWORD}\"}" >/dev/null
-    ACCESS="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+    OWNER_ACCESS="$(sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
     ACCOUNT_ID="$(psql_q "select id from account where email = '${OWNER_EMAIL}'" | tr -d '\r')"
     SITE_ID="$(psql_q "insert into site (name, lat, lon, tz, topology) values ('Smoke', 0, 0, 'UTC', 'hub') returning id" | tr -d '\r')"
     psql_q "insert into site_member (site_id, account_id, role) values ('${SITE_ID}', '${ACCOUNT_ID}', 'owner')" >/dev/null
@@ -298,7 +304,7 @@ else
 
     code="$(curl -sS --max-time 15 -o /tmp/canopy-smoke-body -w '%{http_code}' \
         -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
-        -H "Authorization: Bearer ${ACCESS}" -d '{}' \
+        -H "Authorization: Bearer ${OWNER_ACCESS}" -d '{}' \
         "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/claim-tokens")"
     CLAIM="$(sed -n 's/.*"claim_token":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
     if [ "$code" = "201" ] && [ -n "$CLAIM" ]; then

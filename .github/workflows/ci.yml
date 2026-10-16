@@ -157,6 +157,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install mosquitto-clients
+        # The site-boundary checks speak mTLS to EMQX with a real device
+        # certificate, which needs a real MQTT client. Without it the
+        # script says so and fails rather than skipping — a refusal nobody
+        # tested is not evidence of a boundary.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto-clients
       - name: make canopy-check
         run: ./scripts/canopy-smoke-test.sh --down
 

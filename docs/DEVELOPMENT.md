@@ -625,6 +625,26 @@ choices:
     test that pins the behaviour, and here that instinct would have
     cemented a bug.
 
+53. **One missing package, two failures, and the second one looked
+    unrelated.** (P3-T06, found by CI on the first push.) The `canopy` job
+    had no `mosquitto-clients`, so the site-boundary phase could not run —
+    which it reported correctly. What it also did was take the REST API
+    checks down with it, because those read a bearer token the *boundary*
+    phase happened to have set. Two red lines, one cause, and the second
+    one sent me looking at the API.
+
+    Phases in a smoke test are read as independent, so they have to be
+    independent. The token is captured where the login already happens, and
+    the device phase keeps one under its own name. The job installs
+    `mosquitto-clients` the way `check` and `e2e` already did — and the
+    local reproduction was a `PATH` with the mosquitto binaries symlinked
+    out of it, because "it passes here" was exactly the problem.
+
+    The part that worked: the script refused to claim a pass it had not
+    earned, in both places. "The REST API could not be tested" is a failure,
+    not a skip, and so is a missing client — a refusal nobody tested is not
+    evidence of a boundary (findings 44 and 47).
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
