@@ -39,6 +39,21 @@
 - **Spec:** SEC-007, SEC-009 · **Size:** S · 🤖
 - **Done when:** [ ] SBOMs generated per release; `SECURITY.md` published
 
+### P6-T09 — Per-tenant device CA and command key ⬜
+- **Spec:** CLD-002, CLD-003 · **Depends on:** P3-T04 · **Size:** M · 🤖
+- **Why now and not later:** one intermediate signs every device Canopy has
+  ever enrolled, and one Ed25519 key signs every command. Self-hosted that
+  is fine — the fleet is one garden. Hosted (see `docs/MARKET_AND_COST.md`
+  §3) it is a single key whose compromise reaches every customer, and the
+  command key is **pinned by each hub at enrolment**, so rotating it means
+  visiting every hub in the field. Doing this before there is a fleet costs
+  a migration; after, it costs a recall.
+- **Do:** issue a per-tenant intermediate and a per-tenant command key at
+  site creation; hand the right command key to each device at enrolment;
+  write the rotation procedure down.
+- **Done when:** [ ] two sites cannot verify each other's commands (test);
+  [ ] a documented, tested rotation that does not require touching a hub
+
 ### P6-T08 — User documentation ⬜
 - **Size:** M · 🤖
 - **Done when:** [ ] setup guides (Sprout, Garden), troubleshooting, safety notes (backflow, trays, leak sensors)

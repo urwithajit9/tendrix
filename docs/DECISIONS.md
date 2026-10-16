@@ -30,6 +30,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-023 | 2026-09-28 | **Vein is Eclipse Mosquitto**, configured and supervised by `tendrix-vein`, not an embedded `rumqttd`. Exercises the fallback DEC-008 already allowed for: rumqttd has no publish/subscribe authorization hook, so it cannot enforce PRO-030…032, and SAF-001 depends on that enforcement | Accepted |
 | DEC-024 | 2026-10-14 | **P1-T10's hub-vs-simulator criterion is plant health and a water ceiling**, not a ±10 % match on water volume. The volume match assumed an equivalence between an in-process simulator and a hub behind a message bus that does not hold | Accepted (owner) |
 | DEC-025 | 2026-10-14 | **The REST wire types are defined once, in `tendrix-wire`, and both the hub and Canopy depend on them rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out. *(Amended 2026-10-16, P3-T06: the types were in `tendrix-hub-api::dto` and moved to a crate of their own; `hub-api` re-exports them as `dto`.)* | Accepted |
+| DEC-026 | 2026-10-16 | **Tendrix competes on capability and local-first operation, not on price against timer kits.** A $25 programmable drip timer waters on a clock with no sensing, no feedback and no safety; Tendrix cannot beat it on price and should not try. The honest position is a grow-room controller's capability (TrolMaster, Growlink, $300–4,600) at a consumer price, with offline operation nobody in that bracket offers. For somebody who genuinely wants pots watered and no data, the right recommendation is Blumat at $93 — saying so is cheaper than a refund | Accepted |
 
 ## Interactive session record — 2026-09-26
 
@@ -167,6 +168,33 @@ criterion treats it as a pass and the floor catches a collapse.
 deliberately, with the measurement recorded, and the test still fails on a
 regression in any direction that matters: a drier zone, a wetter one, more water,
 more waste, a lockout, or a collapse in watering.
+
+### DEC-026 — compete on capability, not on price
+
+`docs/MARKET_AND_COST.md` §1 found four markets, not one, and Tendrix had
+been implicitly judged against the cheapest of them.
+
+A programmable drip timer is $13–35 and waters eleven pots. It has no soil
+sensing, no feedback, no leak shutoff and no history: it waters on a clock
+and keeps watering if a tube pops off. Tendrix cannot reach that price —
+the hub alone is $120 of BOM — and a version that did would have to drop
+the things that make it worth building.
+
+The functional peers are grow-room controllers: TrolMaster Aqua-X at
+$322–349 before sensors, Growlink's two-room kit at $4,586. Against those,
+a Tendrix build is competitive on price *and* has two things none of them
+has: it keeps deciding with the internet down, and its safety core is
+separable and auditable.
+
+Two consequences, which are the point of writing this down:
+
+* **No cheap SKU that drops the sensing.** The moment a Tendrix product
+  waters on a timer it is a worse timer, sold against companies that make
+  millions of them.
+* **Recommend the competitor when it is right.** For eleven indoor pots
+  with no data requirement, Blumat at $93 is better value than Tendrix will
+  ever be. Saying so in the documentation costs nothing and is cheaper than
+  the support load and the refund.
 
 ### DEC-025 — one definition of the REST shapes, not two
 

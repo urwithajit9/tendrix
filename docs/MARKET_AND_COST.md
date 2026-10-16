@@ -304,3 +304,153 @@ carry unreliable dates and should be re-checked.
 * [Hetzner Cloud review — Better Stack](https://betterstack.com/community/guides/web-servers/hetzner-cloud-review/)
 * [DigitalOcean managed PostgreSQL pricing 2026 — InfraTally](https://infratally.com/articles/digitalocean-managed-postgresql-pricing-2026-billing-model/)
 * Tendrix's own figures: `docs/PROTOTYPE_HARDWARE.md` (Seoul, 2026-09-27) and `docs/spec/07-cloud.md`
+
+---
+
+## 5. Tier D in detail
+
+Tendrix's functional peers, in enough depth to know what competing with
+them means. Written from public product documentation and retailer
+listings — **nobody has opened one of these on a bench**, so the hardware
+notes are inference from connectors, specifications and price, and are
+marked where that is the case. A teardown would settle most of it and is
+worth doing before the Phase 2 PCB work.
+
+### 5.1 How the category is built
+
+All three follow the same architecture, and it is not the one Tendrix
+chose.
+
+```
+   [ sensors ]──┐
+                ├── wired bus ──> [ controller ]── Wi-Fi ──> [ vendor cloud ]
+   [ valves  ]──┘                  (the brain)                    │
+                                                              [ phone app ]
+```
+
+**One wired bus, one controller, one cloud.** TrolMaster runs everything
+over an RJ12 bus — the same four-wire connector as an old telephone
+handset — with sensors, flow meters and output adapters daisy-chained onto
+it. Growlink's hub has eight ports. Spider Farmer's GGS controller takes up
+to six soil sensors.
+
+> **Bus** — one shared set of wires that several devices talk over, instead
+> of a separate cable per device. Cheap in parts, expensive in installation:
+> every sensor needs a physical run back to the controller.
+
+> **RJ12** — a connector, not a protocol. It says six contacts in a small
+> plastic clip, nothing about the signalling inside. TrolMaster's documents
+> do not say what runs over it; RS-485 would be the usual choice at that
+> price and cable length, but **that is a guess until somebody probes one**.
+
+Three consequences fall out of this shape:
+
+* **Wired means installed.** A grow room has a ceiling, a frame and a
+  tolerance for cable. A flat does not. Running RJ12 from a spare bedroom
+  to a study is the thing Mr YJJ will not do, and it is why Tendrix is
+  battery-and-radio rather than bus-and-cable.
+* **The controller is a box with a screen.** These are panel-mounted units
+  with buttons and an LCD. That is a real cost (enclosure, display, keypad,
+  mains supply) and a real benefit: the thing works when the Wi-Fi does,
+  because the UI is on the wall.
+* **The cloud is not optional.** Scheduling, logging and alerts route
+  through a vendor service. None of the three advertises full local
+  operation. This is the gap Tendrix is actually built into.
+
+### 5.2 Hardware, inferred
+
+| | TrolMaster Aqua-X | Growlink | Spider Farmer GGS |
+|---|---|---|---|
+| Controller | NFS-1, $322–349 | 8-port hub, $399 | $309.99 |
+| Zones | up to 30 | 8 per hub | up to 8 spaces |
+| Soil sensors | up to 8 | Terralink, $299 each | Sensor Pro, $66–90 |
+| Sensor measures | water content | VWC + EC | VWC + temp + EC |
+| Topology | RJ12 bus | ports on a hub | wireless to controller |
+| Two-room kit | ~$600–800 built up | **$4,586** | ~$450 |
+
+> **VWC** — volumetric water content, the fraction of a pot's volume that
+> is water. The honest way to measure soil moisture. A cheap capacitive
+> probe reports a number that *tracks* VWC without being calibrated to it,
+> which is why Tendrix's Almanac works in profile-relative terms rather
+> than absolute percentages.
+
+> **EC** — electrical conductivity, a proxy for dissolved nutrient. It
+> matters in hydroponics and coco, where you feed with every watering, and
+> barely at all in houseplant potting mix. Its presence in all three
+> products is the clearest sign of who they are built for.
+
+**The Growlink spread is the interesting number.** $299 for a sensor and
+$4,586 for two rooms is not a hardware cost — a VWC+EC probe is perhaps
+$25–40 to build. It is a commercial-horticulture price, set against the
+value of a cannabis crop rather than the cost of the parts. That tells you
+something useful: **the category has no price discipline at the top**,
+because its customers are businesses, and there is room underneath it.
+
+Spider Farmer at $310 for a controller and $66–90 for a sensor is the one
+to watch. That is consumer pricing with grow-room capability, and it is the
+nearest thing to a direct competitor if Tendrix ever ships.
+
+### 5.3 Software, from the outside
+
+Nothing public describes any of their internals, so this is what the
+product behaviour implies.
+
+* **Closed-loop on substrate moisture.** Aqua-X is described as triggering
+  irrigation from measured VWC and adjusting dosing from sensor feedback.
+  That is the same decision Tendrix's Cambium makes, so the horticultural
+  logic is not a differentiator — everyone in tier D does this.
+* **Vendor cloud for schedules, logs and alerts**, with a phone app. The
+  Growlink knowledge base documents an integration hub for TrolMaster
+  hardware, which implies ordinary REST or MQTT underneath rather than
+  anything exotic.
+* **No published safety model.** None of the three documents anything like
+  Heartwood: a separable supervisor, a valve lease that closes on silence,
+  a lockout that needs a person to clear. They have watchdogs and alarms —
+  everything in this category does — but the design property that a dead
+  controller leaves valves *closed* is not something any of them claims.
+* **No published offline guarantee.** The absence is conspicuous. For a
+  grow room with staff on site it hardly matters; for a flat somebody left
+  for a fortnight it is the whole question.
+
+**Where that leaves the comparison.** Tendrix does not win on sensing, on
+zone count or on polish — three funded companies have all of that and
+Tendrix has none of it shipping. It wins, if it wins, on two things they
+have chosen not to build: **the garden keeps running when the cloud does
+not**, and **the part that can open a valve is small enough to audit**.
+Everything in `docs/spec/09-safety-security.md` is in service of the
+second.
+
+### 5.4 What their BOM probably looks like
+
+Rough, for calibration against Tendrix's own numbers in §2. These are
+estimates from the function and the price, not from a teardown.
+
+| | Est. BOM | Sells for | Ratio |
+|---|---|---|---|
+| Soil sensor (VWC+EC, wired) | $25–40 | $66–299 | 2–8× |
+| Zone controller, 8 ports, LCD, mains | $60–90 | $310–399 | 4–5× |
+| Valve output adapter | $8–15 | $40–80 | 4–5× |
+
+The 4–5× at the consumer end is ordinary for hardware sold through
+distribution: it has to carry the channel, the warranty, the support and
+the tooling. The 8× on a Growlink sensor is not ordinary, and is the price
+of selling to businesses.
+
+Tendrix's own §2 estimate — $333 of BOM at 1,000 units, $730–830 retail at
+2.2–2.5× — is **below the ratio this category runs at**. That is either an
+opportunity or a sign the estimate is optimistic, and the honest answer is
+that it will not be known until P2-T13 produces a real board and a real
+quote. `docs/HARDWARE_MANUFACTURING.md` is how that number gets replaced
+with a measured one.
+
+### 5.5 Worth doing before Phase 2's PCBs
+
+1. **Buy one Spider Farmer GGS Soil Sensor Pro ($66–90) and open it.** It
+   is the cheapest thing in the category that does what a Root does, and
+   an afternoon with it answers more about achievable BOM than any amount
+   of this document.
+2. **Check what TrolMaster's RJ12 actually carries.** If it is RS-485,
+   that is a reference design worth knowing about for a future wired
+   variant of the Stem.
+3. **Look up the FCC filings.** Internal photographs and block diagrams are
+   public for anything with a radio in it, and they are free.
