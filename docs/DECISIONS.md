@@ -29,7 +29,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
 | DEC-023 | 2026-09-28 | **Vein is Eclipse Mosquitto**, configured and supervised by `tendrix-vein`, not an embedded `rumqttd`. Exercises the fallback DEC-008 already allowed for: rumqttd has no publish/subscribe authorization hook, so it cannot enforce PRO-030…032, and SAF-001 depends on that enforcement | Accepted |
 | DEC-024 | 2026-10-14 | **P1-T10's hub-vs-simulator criterion is plant health and a water ceiling**, not a ±10 % match on water volume. The volume match assumed an equivalence between an in-process simulator and a hub behind a message bus that does not hold | Accepted (owner) |
-| DEC-025 | 2026-10-14 | **The REST wire types live in `tendrix-hub-api::dto`, and Canopy depends on that module rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out | Accepted |
+| DEC-025 | 2026-10-14 | **The REST wire types are defined once, in `tendrix-wire`, and both the hub and Canopy depend on them rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out. *(Amended 2026-10-16, P3-T06: the types were in `tendrix-hub-api::dto` and moved to a crate of their own; `hub-api` re-exports them as `dto`.)* | Accepted |
 
 ## Interactive session record — 2026-09-26
 
@@ -169,6 +169,21 @@ regression in any direction that matters: a drier zone, a wetter one, more water
 more waste, a lockout, or a collapse in watering.
 
 ### DEC-025 — one definition of the REST shapes, not two
+
+**Amended 2026-10-16 (P3-T06).** The shapes now live in `crates/wire`
+(`tendrix-wire`) rather than in `crates/hub-api/src/dto.rs`, and
+`tendrix-hub-api` re-exports them as `dto` so nothing on the hub side
+changed. The decision is unchanged in substance — one definition, depended
+on by both — and only the file moved.
+
+What forced it: `canopy-api` would otherwise have had to depend on the whole
+hub API to reach four hundred lines of structs, dragging mDNS, a TLS
+listener and the hub's MQTT client into a cloud container with no use for
+any of them. The one conversion that *does* belong to the hub,
+`From<rings::Point>`, is behind a `rings` feature that only `hub-api`
+enables: Canopy reads its history out of PostgreSQL and has no business
+acquiring the hub's SQLite store.
+
 HUB-062 says the hub serves "the same resource model and JSON shapes as the
 Canopy REST API". A client — the app, the Home Assistant integration — is
 supposed to be unable to tell which it is talking to, and to switch between

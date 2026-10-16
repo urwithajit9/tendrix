@@ -9,10 +9,18 @@
 //! someone's pocket and the Home Assistant integration in their house.
 //!
 //! **Canopy serves the same shapes** (spec 07 §7.4) so the app and the HA
-//! integration cannot tell which they are talking to (HUB-063). When Canopy is
-//! built in Phase 3 it depends on this module rather than redefining it; the
-//! contract tests in `tests/api.rs` are what keeps the promise honest in the
-//! meantime.
+//! integration cannot tell which they are talking to (HUB-063). Canopy
+//! depends on this crate rather than redefining them, and
+//! `tendrix-hub-api`'s contract tests are what keep the promise honest.
+//!
+//! A crate of its own rather than a module inside `tendrix-hub-api`, which
+//! is where DEC-025 put it and where it lived until P3-T06. The decision
+//! said "defined once", and that still holds — only the file moved. What
+//! forced the move is that `canopy-api` would otherwise have had to depend
+//! on the whole hub API to reach four hundred lines of structs, dragging
+//! mDNS, a TLS listener and the hub's MQTT client into a cloud container
+//! that has no use for any of them. `hub-api` re-exports this as `dto`, so
+//! nothing on the hub side changed.
 //!
 //! Conventions, applied throughout: times are Unix seconds, durations end in
 //! `_s`, percentages end in `_pct`, and anything the hub does not know is
@@ -246,6 +254,11 @@ pub struct Point {
     pub count: u32,
 }
 
+/// Behind a feature so that Canopy, which reads its history out of
+/// PostgreSQL, does not acquire the hub's SQLite store to get at four
+/// struct fields. The conversion belongs next to the type rather than in
+/// `rings`, which has no business knowing what the API looks like.
+#[cfg(feature = "rings")]
 impl From<tendrix_rings::Point> for Point {
     fn from(p: tendrix_rings::Point) -> Self {
         Self {

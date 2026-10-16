@@ -19,6 +19,7 @@ members = [
     "crates/rings",
     "crates/vein",
     "crates/terrarium",
+    "crates/wire",
     "crates/trowel",
 ]
 

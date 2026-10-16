@@ -1,0 +1,22 @@
+[package]
+name = "tendrix-wire"
+description = "The JSON resource model the hub and Canopy both serve (spec 07 §7.4, DEC-025)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tendrix-seed = { path = "../seed", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+utoipa = { version = "6", features = ["axum_extras"] }
+
+tendrix-rings = { path = "../rings", optional = true }
+
+[features]
+# The hub serves history out of Rings; Canopy serves it out of PostgreSQL.
+rings = ["dep:tendrix-rings"]
+
+[lints]
+workspace = true

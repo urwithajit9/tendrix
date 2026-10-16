@@ -24,7 +24,12 @@
 //! so a mistake in this crate cannot reach a Stem.
 
 pub mod auth;
-pub mod dto;
+/// The JSON resource model, shared with Canopy (DEC-025).
+///
+/// It lives in `tendrix-wire` so that `canopy-api` can depend on the shapes
+/// without depending on the hub; re-exported here because this is the name
+/// every caller already uses and the contract tests live beside it.
+pub use tendrix_wire as dto;
 pub mod live;
 pub mod openapi;
 pub mod outbox;

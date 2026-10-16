@@ -3289,6 +3289,7 @@ dependencies = [
  "tendrix-hub-common",
  "tendrix-rings",
  "tendrix-seed",
+ "tendrix-wire",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -3398,6 +3399,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "tendrix-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tendrix-rings",
+ "tendrix-seed",
+ "utoipa",
 ]
 
 [[package]]

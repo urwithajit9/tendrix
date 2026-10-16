@@ -142,7 +142,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     checks the value survived, and checks a malformed message is counted and
     writes nothing.
 
-### P3-T06 — REST API ⬜
+### P3-T06 — REST API 🔄
 - **Spec:** 07 §7.4, CLD-030…033 · **Depends on:** P3-T03 · **Size:** XL · 🤖
 - **Done when:** [ ] every endpoint in 07 §7.4 with role checks and tests; [ ] OpenAPI published; [ ] audit events written
 
