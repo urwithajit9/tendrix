@@ -1292,6 +1292,44 @@ with less memory than this machine was killed partway through
 applies to `"*"`, because unlike `opt-level`, leaving debug info out
 costs nothing at compile time or in memory.
 
+**`cmd | grep -q` is unsound under `set -o pipefail`, and it was holding
+up two security checks.** One CI run failed `the verification link is
+written to the log`, passed everywhere else, and would not reproduce
+locally on a fresh stack. The link was in the log every time. `grep -q`
+exits the instant it matches; `docker compose logs` is then killed by
+SIGPIPE; `pipefail` makes the pipeline's status 141; and the `if` reads
+that as "not found". Whether it happens depends on whether the producer
+still has data to write when grep leaves — so a short log passes and a
+long one fails, which is exactly the difference between this machine and
+a loaded runner.
+
+For a positive check that is a false alarm. For a negative one it is the
+other way round, and both SEC-008 checks were negative:
+
+```sh
+if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -qF "$PASSWORD"; then
+    no "the password is not in canopy-api's log (SEC-008)"
+else
+    ok "the password is not in canopy-api's log (SEC-008)"
+```
+
+If the password *is* in the log and anything follows it, grep matches,
+exits, SIGPIPE, status 141, `else` — **"the password is not in the
+log", reported as a pass, because it was there.** The more output after
+the secret, the likelier. Demonstrated with a two-million-line fixture
+before it was fixed.
+
+The replacement captures the output and searches it with a here-string.
+A pipe will not do, even from `printf`: the first fix piped the captured
+text into `grep -q` and reproduced the bug exactly, because the shape
+was unchanged. Nothing upstream of a here-string can be killed, so the
+status is grep's alone.
+
+Both checks were also bare absence checks with no positive control — an
+empty log satisfied them. Each is now gated on something that must be
+present (the address just registered), so "nothing found" is reported as
+"could not be searched" rather than as a pass.
+
 **A cursor that can move backwards re-uploads the history.** Rings'
 reading cursor is `(ts, sensor, kind)`, and the obvious way to advance
 it is to the last row of each batch. That is correct until a batch comes

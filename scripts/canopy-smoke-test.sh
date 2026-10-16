@@ -16,6 +16,28 @@ COMPOSE=(docker compose -f infra/canopy/docker-compose.yml)
 DOWN=0
 [ "${1:-}" = "--down" ] && DOWN=1
 
+# Does `$2` appear in the output of running `$@` (from argument 3 on)?
+#
+# Not `cmd | grep -q`, which this script used everywhere and which is
+# unsound under `set -o pipefail`: `grep -q` exits the moment it matches,
+# the producer gets SIGPIPE, and the pipeline's status is 141. For a
+# positive check that reads as "not found"; for a *negative* one — "the
+# password is not in the log" — it reads as "absent" exactly when the
+# secret is present and early enough in the output to make grep exit
+# first. The output is captured whole instead, and grep reads a string.
+#
+# `-F` always: every caller here is looking for a literal.
+contains() { # contains <needle> <command...>
+    local needle="$1"; shift
+    local out
+    out="$("$@" 2>&1)" || true
+    # A here-string, not a pipe. Piping the captured output into grep
+    # reproduces the original bug exactly: grep still exits on the first
+    # match and `printf` still takes the SIGPIPE. Nothing upstream of a
+    # here-string can be killed, so the status is grep's alone.
+    grep -qF -- "$needle" <<<"$out"
+}
+
 pass=0; fail=0
 ok() { pass=$((pass+1)); printf '  PASS  %s\n' "$*"; }
 no() { fail=$((fail+1)); printf '  FAIL  %s\n' "$*"; }
@@ -88,7 +110,7 @@ for svc in canopy-api canopy-ingest canopy-workers; do
 
     # Scraped from another container, which is how a Prometheus would do it.
     body="$("${COMPOSE[@]}" exec -T caddy wget -qO- "http://$svc:9100/metrics" 2>/dev/null)"
-    if printf '%s' "$body" | grep -q "canopy_build_info{service=\"$svc\""; then
+    if grep -qF "canopy_build_info{service=\"$svc\"" <<<"$body"; then
         ok "$svc exposes Prometheus metrics naming itself"
     else
         no "$svc exposes Prometheus metrics naming itself"
@@ -104,7 +126,8 @@ MQTT_PORT="$(grep -E '^CANOPY_MQTT_PORT=' infra/canopy/.env | cut -d= -f2)"
 # CANOPY_SITE_ADDRESS and answers an empty 200 to anything else, which is
 # what we want on a VPS and a trap in a test.
 SITE_HOST="$(grep -E '^CANOPY_SITE_ADDRESS=' infra/canopy/.env | cut -d= -f2- | sed -e 's|^https\?://||' -e 's|/.*$||')"
-if curl -fsS --max-time 10 -H "Host: ${SITE_HOST}" "http://127.0.0.1:${HTTP_PORT}/" | grep -q 'Canopy is up'; then
+if contains 'Canopy is up' curl -fsS --max-time 10 -H "Host: ${SITE_HOST}" \
+    "http://127.0.0.1:${HTTP_PORT}/"; then
     ok "Caddy serves ${SITE_HOST} on :${HTTP_PORT}"
 else
     no "Caddy serves ${SITE_HOST} on :${HTTP_PORT}"
@@ -229,10 +252,33 @@ fi
 # The verification link goes to the log, because no SMTP server is
 # configured. That is the documented development behaviour, so check it is
 # actually what happens rather than assuming.
-if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -q "/v1/auth/verify?token="; then
+#
+# Retried, because the thing being waited for is not the application. The
+# 202 has already been received, and `send_verification` is awaited before
+# the handler returns — so by then the line has been written. What can
+# still be in flight is Docker's own log collection: the container writes
+# to a pipe, the daemon appends to the json file, and `compose logs` reads
+# the file. On a loaded shared runner that hop is not instant. Bounded at
+# fifteen seconds, so a line that never arrives still fails.
+link_in_log() { contains "/v1/auth/verify?token=" "${COMPOSE[@]}" logs canopy-api; }
+for _ in $(seq 1 15); do
+    link_in_log && break
+    sleep 1
+done
+if link_in_log; then
     ok "the verification link is written to the log (no SMTP yet)"
 else
     no "the verification link is written to the log (no SMTP yet)"
+    # Say why. This failed once on a CI runner, passed everywhere else,
+    # and a bare FAIL sends the next person guessing at which of "the
+    # mail was not sent", "the log was filtered" and "the log was not
+    # collected" it was. Each looks different below.
+    note "what canopy-api said about SMTP at startup:"
+    "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -i "smtp" | head -3 | sed 's/^/      /' || true
+    note "lines in canopy-api's log: $("${COMPOSE[@]}" logs canopy-api 2>&1 | wc -l)"
+    note "the last of it, tokens redacted:"
+    "${COMPOSE[@]}" logs --tail 20 canopy-api 2>&1 \
+        | sed -e 's/token=[A-Za-z0-9_-]*/token=REDACTED/g' -e 's/^/      /' || true
 fi
 
 code="$(curl_api login "{\"email\":\"${EMAIL}\",\"password\":\"${PASSWORD}\"}")"
@@ -275,7 +321,17 @@ else
 fi
 
 # The password is never in the log, however many times it is typed wrong.
-if "${COMPOSE[@]}" logs canopy-api 2>&1 | grep -qF "$PASSWORD"; then
+#
+# Gated on the log containing this account's address first. "The password
+# is absent" is true of an empty log, of a log this script cannot read and
+# of a container that never started — and it is a security requirement, so
+# the one place a check that cannot fail is least acceptable. The address
+# is there because `LogMailer` records who the mail went to, so finding it
+# proves the log is readable *and* that it covers this registration.
+if ! contains "$EMAIL" "${COMPOSE[@]}" logs canopy-api; then
+    no "canopy-api's log could not be searched for the password (SEC-008)"
+    note "the address just registered is not in it, so its absence proves nothing"
+elif contains "$PASSWORD" "${COMPOSE[@]}" logs canopy-api; then
     no "the password is not in canopy-api's log (SEC-008)"
 else
     ok "the password is not in canopy-api's log (SEC-008)"
@@ -782,7 +838,12 @@ check "canopy-workers is healthy again once PostgreSQL is back" \
     "${COMPOSE[@]}" exec -T canopy-workers canopy-workers health
 
 phase "Secrets stay out of the logs (SEC-008)"
-if "${COMPOSE[@]}" logs 2>&1 | grep -qF "$PG_PASSWORD"; then
+# Gated for the same reason as the one above: an empty answer from
+# `compose logs` would otherwise read as every secret being safe.
+if ! contains "canopy-api" "${COMPOSE[@]}" logs; then
+    no "the container logs could not be searched for the database password"
+    note 'compose logs returned nothing recognisable, so a clean grep means nothing'
+elif contains "$PG_PASSWORD" "${COMPOSE[@]}" logs; then
     no "the database password is not in the container logs"
 else
     ok "the database password is not in the container logs"
