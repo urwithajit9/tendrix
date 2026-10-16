@@ -113,6 +113,31 @@ pub struct Point {
     pub count: u32,
 }
 
+/// A position in the reading stream (HUB-052).
+///
+/// The triple `reading_ts` orders by, which is a permutation of the
+/// table's primary key rather than a surrogate id. An id was the other
+/// option and the bigger change: `reading` is `WITHOUT ROWID`, so adding
+/// one means a second key on every row for the life of the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReadingCursor {
+    pub ts: Ts,
+    pub sensor: SensorId,
+    pub kind: ReadingKind,
+}
+
+impl ReadingCursor {
+    /// The position *at* a reading — the one to store once it is sent.
+    #[must_use]
+    pub const fn of(r: &Reading) -> Self {
+        Self {
+            ts: r.at,
+            sensor: r.sensor,
+            kind: r.kind,
+        }
+    }
+}
+
 /// Which series to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolution {
@@ -226,6 +251,38 @@ impl Rings {
                  stream  TEXT PRIMARY KEY,
                  last_id INTEGER NOT NULL
              ) WITHOUT ROWID",
+            // HUB-052 replays oldest first across every sensor, and the
+            // primary key is `(sensor, kind, ts)` — the wrong way round
+            // for that, so without this a replay is a full sort. The
+            // index duplicates the key (it is a permutation of it) and
+            // nothing else, which is the cost: roughly a second copy of
+            // the key columns, and no copy of `value`.
+            "CREATE INDEX IF NOT EXISTS reading_ts ON reading (ts, sensor, kind)",
+            // The reading stream's position. Separate from `upload_cursor`
+            // rather than bolted onto it: `event` resumes from one integer
+            // and `reading` resumes from a triple, and a column named
+            // `last_id` holding a timestamp would be a lie on disk.
+            "CREATE TABLE IF NOT EXISTS reading_cursor (
+                 stream      TEXT    PRIMARY KEY,
+                 last_ts     INTEGER NOT NULL,
+                 last_sensor INTEGER NOT NULL,
+                 last_kind   INTEGER NOT NULL
+             ) WITHOUT ROWID",
+            // What a time-ordered cursor cannot see on its own.
+            //
+            // FW-003 lets a device hold twelve unsent readings and send
+            // them in a later batch, so a reading can be written *after*
+            // the cursor has already passed its timestamp. `last_ts`
+            // alone would skip it silently and for ever. Writing a
+            // reading behind a stream's cursor therefore queues it here,
+            // and `pending_readings` drains this before the main walk.
+            "CREATE TABLE IF NOT EXISTS reading_backfill (
+                 stream TEXT    NOT NULL,
+                 ts     INTEGER NOT NULL,
+                 sensor INTEGER NOT NULL,
+                 kind   INTEGER NOT NULL,
+                 PRIMARY KEY (stream, ts, sensor, kind)
+             ) WITHOUT ROWID",
         ] {
             sqlx::query(statement).execute(&self.pool).await?;
         }
@@ -241,16 +298,67 @@ impl Rings {
     /// # Errors
     /// If the write fails.
     pub async fn record_reading(&self, r: Reading) -> Result<(), RingsError> {
-        sqlx::query(
+        let (sensor, kind, ts) = (i64::from(r.sensor.0), r.kind.code(), as_i64(r.at));
+        let mut tx = self.pool.begin().await?;
+
+        // Insert and update as two statements rather than one upsert,
+        // because the backfill below needs to know which happened and an
+        // upsert reports the same `changes()` either way. The common path
+        // — a reading nobody has seen — is still one statement.
+        let inserted = sqlx::query(
             "INSERT INTO reading (sensor, kind, ts, value) VALUES (?, ?, ?, ?)
-             ON CONFLICT (sensor, kind, ts) DO UPDATE SET value = excluded.value",
+             ON CONFLICT (sensor, kind, ts) DO NOTHING",
         )
-        .bind(i64::from(r.sensor.0))
-        .bind(r.kind.code())
-        .bind(i64::try_from(r.at.0).unwrap_or(i64::MAX))
+        .bind(sensor)
+        .bind(kind)
+        .bind(ts)
         .bind(f64::from(r.value))
-        .execute(&self.pool)
-        .await?;
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0;
+
+        if !inserted {
+            // A device retrying an unacknowledged report (FW-003). The
+            // value is refreshed so the hourly average is not skewed, and
+            // nothing else changes: this key is not new.
+            sqlx::query("UPDATE reading SET value = ? WHERE sensor = ? AND kind = ? AND ts = ?")
+                .bind(f64::from(r.value))
+                .bind(sensor)
+                .bind(kind)
+                .bind(ts)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        // A reading written behind a stream's cursor would never be
+        // walked again (FW-003 — a device sending what it held), so it is
+        // queued explicitly. One statement and no round trip: it inserts
+        // nothing when no cursor has gone past, which is every reading
+        // arriving in order.
+        //
+        // `>=`, not `>`: a cursor sitting exactly on this key means the
+        // key has already been uploaded, and a device re-sending it
+        // (FW-003 again, retrying an unacknowledged report) must not make
+        // it pending a second time.
+        if inserted {
+            sqlx::query(
+                "INSERT INTO reading_backfill (stream, ts, sensor, kind)
+                 SELECT stream, ?, ?, ? FROM reading_cursor
+                 WHERE (last_ts, last_sensor, last_kind) >= (?, ?, ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(ts)
+            .bind(sensor)
+            .bind(kind)
+            .bind(ts)
+            .bind(sensor)
+            .bind(kind)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
         Ok(())
     }
 
@@ -486,6 +594,148 @@ impl Rings {
         .fetch_all(&self.pool)
         .await?;
         rows_to_events(rows)
+    }
+
+    // --- the reading stream (HUB-052) -------------------------------------
+
+    /// Where `stream` has uploaded to, or `None` if it never has.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn reading_cursor(&self, stream: &str) -> Result<Option<ReadingCursor>, RingsError> {
+        let row = sqlx::query(
+            "SELECT last_ts, last_sensor, last_kind FROM reading_cursor WHERE stream = ?",
+        )
+        .bind(stream)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let (Ok(ts), Ok(sensor), Ok(kind)) = (
+            row.try_get::<i64, _>("last_ts"),
+            row.try_get::<i64, _>("last_sensor"),
+            row.try_get::<i64, _>("last_kind"),
+        ) else {
+            return Ok(None);
+        };
+        Ok(ReadingKind::from_code(kind).map(|kind| ReadingCursor {
+            ts: Ts(u64::try_from(ts).unwrap_or(0)),
+            sensor: SensorId(u16::try_from(sensor).unwrap_or(0)),
+            kind,
+        }))
+    }
+
+    /// Records that `stream` has uploaded everything up to and including
+    /// `at`, and forgets any backfill entry that covers.
+    ///
+    /// **Monotonic.** A position earlier than the one already stored
+    /// leaves the cursor alone and only clears the backfill. It has to
+    /// be: a batch drained entirely from the backfill ends on an *old*
+    /// reading, and writing that position back would rewind the stream
+    /// and re-upload everything after it. A caller advancing the cursor
+    /// to the last row of each batch — the obvious thing to write — would
+    /// resend the whole history every time a device delivered what it had
+    /// been holding.
+    ///
+    /// # Errors
+    /// If the write fails.
+    pub async fn set_reading_cursor(
+        &self,
+        stream: &str,
+        at: ReadingCursor,
+    ) -> Result<(), RingsError> {
+        let (ts, sensor, kind) = (as_i64(at.ts), i64::from(at.sensor.0), at.kind.code());
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO reading_cursor (stream, last_ts, last_sensor, last_kind)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (stream) DO UPDATE
+               SET last_ts = excluded.last_ts,
+                   last_sensor = excluded.last_sensor,
+                   last_kind = excluded.last_kind
+             WHERE (excluded.last_ts, excluded.last_sensor, excluded.last_kind)
+                 > (reading_cursor.last_ts, reading_cursor.last_sensor,
+                    reading_cursor.last_kind)",
+        )
+        .bind(stream)
+        .bind(ts)
+        .bind(sensor)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        // Everything queued at or before the new position has now been
+        // sent. Dropped here rather than when the batch is read, so a
+        // batch that never reaches Canopy is still pending next time.
+        sqlx::query(
+            "DELETE FROM reading_backfill
+             WHERE stream = ? AND (ts, sensor, kind) <= (?, ?, ?)",
+        )
+        .bind(stream)
+        .bind(ts)
+        .bind(sensor)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The next readings `stream` has not uploaded, oldest first, at most
+    /// `limit` of them (HUB-052).
+    ///
+    /// Two sources in one ordered answer: readings that arrived behind
+    /// the cursor (FW-003 — a device sending what it was holding) and the
+    /// walk forward from the cursor. Merged by `(ts, sensor, kind)`, so
+    /// the caller sees one oldest-first stream and never needs to know
+    /// there were two.
+    ///
+    /// # Errors
+    /// If the query fails.
+    pub async fn pending_readings(
+        &self,
+        stream: &str,
+        limit: u32,
+    ) -> Result<Vec<Reading>, RingsError> {
+        let (ts, sensor, kind) = match self.reading_cursor(stream).await? {
+            Some(c) => (as_i64(c.ts), i64::from(c.sensor.0), c.kind.code()),
+            // Nothing uploaded yet: start before every possible key.
+            None => (i64::MIN, i64::MIN, i64::MIN),
+        };
+        let rows = sqlx::query(
+            "SELECT ts, sensor, kind, value FROM reading
+             WHERE (ts, sensor, kind) > (?, ?, ?)
+                OR (ts, sensor, kind) IN
+                   (SELECT ts, sensor, kind FROM reading_backfill WHERE stream = ?)
+             ORDER BY ts, sensor, kind
+             LIMIT ?",
+        )
+        .bind(ts)
+        .bind(sensor)
+        .bind(kind)
+        .bind(stream)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let (Ok(ts), Ok(sensor), Ok(kind), Ok(value)) = (
+                    row.try_get::<i64, _>("ts"),
+                    row.try_get::<i64, _>("sensor"),
+                    row.try_get::<i64, _>("kind"),
+                    row.try_get::<f64, _>("value"),
+                ) else {
+                    return None;
+                };
+                Some(Reading {
+                    sensor: SensorId(u16::try_from(sensor).unwrap_or(0)),
+                    kind: ReadingKind::from_code(kind)?,
+                    at: Ts(u64::try_from(ts).unwrap_or(0)),
+                    #[allow(clippy::cast_possible_truncation)]
+                    value: value as f32,
+                })
+            })
+            .collect())
     }
 
     /// The database file's size on disk, for HUB-044.
