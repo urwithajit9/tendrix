@@ -52,8 +52,19 @@ indexing_slicing = "warn"
 #
 # Costs one slower first build of the dependency tree, which is cached.
 # Own-crate compile time and debuggability are unaffected.
+[profile.dev]
+# `line-tables-only` rather than full debug info. Panics, backtraces and
+# `cargo test` failures still name the file and the line; what goes is the
+# per-variable information a step debugger uses, which is the single
+# largest thing in `target/`. Switch back to `debug = "line-tables-only"` for a session
+# with gdb or rust-lldb.
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+# Nobody steps into rustls or tokio. Dependency debug info is most of the
+# bulk of a debug build and none of its value.
+debug = false
 
 [profile.release]
 lto = "thin"

@@ -1296,6 +1296,106 @@ on every invocation. Swept there rather than in each harness's `Drop`,
 because dropping a database needs a connection and `Drop` cannot await
 one — and because three harnesses would have needed three copies.
 
+## Keeping the build small and the machine alive
+
+`target/` reached **41.5 GiB** and the test suite was being OOM-killed on
+a 14 GB machine. Both were avoidable, and the causes are different.
+
+### Why `target/` grew to 41 GB
+
+Not one build — **a dozen**. Cargo keys artifacts by profile, target
+triple *and* toolchain, and this project legitimately uses several of
+each:
+
+| Axis | Values in use here |
+|---|---|
+| Profile | `dev`, `release` (the `.deb`), `test` |
+| Target | host, `aarch64-unknown-linux-gnu` (the Pi package), `riscv32imac-unknown-none-elf` (the ESP32-C6) |
+| Toolchain | `stable`, `1.90.0` (the MSRV job) |
+
+Every combination is a full set of artifacts, and they multiply. Running
+`cargo +1.90.0 check` does not reuse anything `stable` built.
+
+### What is configured, and what it is worth
+
+Measured on a full `cargo test --workspace --no-run`, test binaries over
+1 MB:
+
+| | Size |
+|---|---|
+| `debug = true` (Cargo's default for dev) | **12,710 MB** |
+| `debug = "line-tables-only"` + no dependency debug info | **2,146 MB** |
+
+Nearly six times smaller, for something nobody misses: panics,
+backtraces and test failures still name the file and the line. What goes
+is the per-variable information a *step debugger* uses, and the
+dependency debug info nobody steps into. For a session with `gdb` or
+`rust-lldb`, set `debug = true` in `[profile.dev]` for as long as it
+takes.
+
+Beside it, `[profile.dev.package."*"] opt-level = 2` compiles
+dependencies optimised while leaving our own crates alone. That is about
+speed, not space — unoptimised Ed25519 and argon2 are roughly thirty
+times slower, and it turned one test into seventy-three seconds.
+
+A full test build is **~3.7 GB** with these settings, of which ~1.4 GB is
+the incremental cache.
+
+### What belongs in `~/.cargo/config.toml`, not here
+
+Machine-specific limits must not follow the repository onto a CI runner
+with different hardware:
+
+```toml
+[build]
+# Parallel rustc processes. Cargo defaults to one per core, and on a
+# 14 GB machine with a browser open that is how a build gets OOM-killed.
+jobs = 6
+
+# One target directory for all five Tendrix repositories, so the shared
+# dependencies are built once rather than five times.
+target-dir = "/home/you/.cache/cargo-target"
+```
+
+A shared `target-dir` is the single biggest win across five repos that
+share `tokio`, `serde` and `rustls`.
+
+### Periodic cleanup
+
+`cargo clean` is a sledgehammer — the next build starts from nothing.
+`cargo sweep` removes only what is stale:
+
+```sh
+cargo install cargo-sweep
+cargo sweep --time 14          # artifacts untouched for a fortnight
+cargo sweep --installed        # artifacts from toolchains no longer installed
+```
+
+The second one matters here: every toolchain this project has ever used
+left a full set of artifacts behind.
+
+### Toolchains
+
+`~/.rustup/toolchains` was 6.3 GB across six toolchains, of which two
+were the same version twice (`1.85` and `1.85.0`). Only `stable` and
+`1.90.0` (the MSRV job) are needed:
+
+```sh
+rustup toolchain uninstall 1.83.0 1.85 1.85.0 1.88.0
+```
+
+### The memory side, which is not the same problem
+
+Disk and RAM failed for unrelated reasons. The OOM kills came from
+PostgreSQL: every test makes its own database and none drops it, which
+is right per test and wrong per week — the container had **608**
+databases and was holding 1.6 GB. `scripts/canopy-test-db.sh` now sweeps
+databases nothing is connected to, on every invocation.
+
+The other half is `jobs` above. Optimised dependency builds need more
+memory per rustc than unoptimised ones, so the `opt-level = 2` change
+made the default job count less survivable on this machine.
+
 ## Next steps
 
 See [`docs/plan/`](plan/README.md).
