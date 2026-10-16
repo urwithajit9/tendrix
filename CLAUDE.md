@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **664 tests**.
+  `crates/terrarium`. The workspace is at **683 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -75,8 +75,13 @@ pure safety-critical core. Start with:
   — a time-ordered cursor cannot see a reading written behind it, and
   FW-003 produces exactly that. **The transport is settled (DEC-027)**
   — `mqtt-protocol-core` over the workspace's own rustls, because
-  `rumqttc` 0.24 and 0.25 both fail `cargo deny`. **Still to write: the
-  MQTT session itself** and the weather fetch (HUB-054).
+  `rumqttc` 0.24 and 0.25 both fail `cargo deny`. `session` is the
+  state machine over it: clean-start CONNECT, subscribe to
+  `canopy/<site>/down/cmd`, publish only under `canopy/<site>/up/…`,
+  keepalive, and backoff capped at 60 s that resets on a session that
+  worked. It owns no socket and no clock. **Still to write: the I/O
+  driver** (tokio + rustls carrying the device certificate — HUB-050's
+  mTLS is the half with no fake) and the weather fetch (HUB-054).
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

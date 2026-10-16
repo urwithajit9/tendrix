@@ -1330,6 +1330,21 @@ empty log satisfied them. Each is now gated on something that must be
 present (the address just registered), so "nothing found" is reported as
 "could not be searched" rather than as a pass.
 
+**Two mutation checks survived because the library already did the
+work.** `mqtt-protocol-core` raises `RequestClose` when a PINGRESP times
+out, so the branch in `Session::timer_fired` that also closed was a
+second copy of a decision already made — deleting it changed no test.
+That is the useful answer: the code went, the test stayed, and what the
+test pins is the requirement rather than the implementation.
+
+The other survivor was not redundant, it was untestable, and fixing that
+changed the API. `Session::publish` returned an empty action list when
+the session was not ready, which is the same value as "sent, nothing to
+do" — and what the caller does after publishing is `Replay::sent`, which
+advances the Rings cursor. A silent empty list read as success marks a
+batch of history uploaded that was never uploaded. It now returns
+`Result<_, NotReady>`, which can only be ignored on purpose.
+
 **A cursor that can move backwards re-uploads the history.** Rings'
 reading cursor is `(ts, sensor, kind)`, and the obvious way to advance
 it is to the last row of each batch. That is correct until a batch comes

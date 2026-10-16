@@ -15,4 +15,5 @@
 
 pub mod downlink;
 pub mod replay;
+pub mod session;
 pub mod uplink;

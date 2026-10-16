@@ -239,9 +239,19 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     fifty of the next is eighty-seven inside a sliding second. Nothing
     is lost by the gap — an idle hub still sends its first alarm at
     once.
+- **Session done, transport next.** `session` is the state machine over
+  `mqtt-protocol-core`: CONNECT with clean start, subscribe to
+  `canopy/<site>/down/cmd` at QoS 1, publish only under
+  `canopy/<site>/up/…`, keepalive, and backoff from 1 s to a 60 s cap
+  that resets on a session that worked. It owns no socket and no clock
+  — bytes in, [`Action`]s out — so a refused certificate, a refused
+  subscription and a PINGRESP that never comes are each a test rather
+  than a container. 19 tests, 11 mutation checks.
 - **Still to do:**
-  - The MQTT session over `mqtt-protocol-core` + rustls (connect, mTLS
-    with the hub's device certificate, subscribe, keepalive, reconnect).
+  - The I/O driver: tokio + the workspace's `rustls` 0.23 /
+    `tokio-rustls` 0.26, carrying the hub's device certificate (HUB-050
+    is the only part of the session still unproven, because mTLS is the
+    half that has no fake).
   - **Done:** the reading cursor. 👤 chose the `(ts, sensor, kind)` index
     over a monotonic id — on a `WITHOUT ROWID` table an id is a second
     key on every row for the life of the database. The index brought one
@@ -259,8 +269,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   **Checked, not assumed:** `mqtt-protocol-core` 0.7.9 was added to the
   tree and `cargo deny check` passed — advisories, bans, licences and
   sources. It pulls no TLS stack of its own, which is the whole point.
-  Backed out again until the session code needs it, so the workspace
-  does not carry a dependency nothing imports.
+  Now imported by `session`, so it is back in.
 - **Spec:** HUB-050…055 · **Depends on:** P1-T11, P3-T04, P3-T07 · **Size:** L · 🤖
 - **Done when:** [x] 24 h offline replay test passes (ordered, no duplicates, rate-limited); [x] Pollen cannot publish to `dev/+/cmd` (ACL test)
   - The first is `a_day_offline_replays_from_rings_in_order_without_duplicates`,
