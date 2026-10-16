@@ -1330,6 +1330,34 @@ empty log satisfied them. Each is now gated on something that must be
 present (the address just registered), so "nothing found" is reported as
 "could not be searched" rather than as a pass.
 
+**Three bugs in the I/O driver, all of which stall rather than break.**
+The loop that joins the session to a socket was written last and was
+wrong three times, and every failure had the same shape: the hub stays
+up, reports itself healthy, and silently stops uploading. Rings keeps
+the readings throughout, so nothing is lost and nothing complains.
+
+*A clock that does not advance.* `pump` started a fresh `Instant` on
+every call, so the uplink's pacer was always told the time was zero. It
+set its next slot twenty milliseconds after an instant that never
+arrived and published nothing, for ever.
+
+*A message polled and then refused.* `Uplink::poll` hands a message over
+and forgets it. The driver polled first and asked the session second, so
+in the gap between SUBSCRIBE and SUBACK a batch was taken out of the
+queue and dropped — and because `Replay` will not read a second batch
+while one is unconfirmed, and that confirmation was never coming, the
+link then did nothing at all. This is what `Session::publish` returning
+`Result` was for, and it still took a test to find: the type made the
+refusal visible, not the ordering. The fix is `is_ready()` asked
+*before* anything is polled.
+
+*One packet per read.* `Connection::recv` takes a single packet per call
+and the driver handed it the buffer once. TCP is a byte stream: a busy
+broker puts the SUBACK and the first command in one segment, and the
+command was discarded with the rest of the cursor. Invisible until the
+broker is loaded enough to coalesce, which is to say invisible in
+development and routine in production.
+
 **Two mutation checks survived because the library already did the
 work.** `mqtt-protocol-core` raises `RequestClose` when a PINGRESP times
 out, so the branch in `Session::timer_fired` that also closed was a

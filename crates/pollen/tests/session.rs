@@ -233,6 +233,61 @@ fn a_publish_on_any_other_topic_is_not_treated_as_a_command() {
     );
 }
 
+/// TCP is a byte stream, not a sequence of packets. A busy broker will
+/// put the SUBACK and the first command in one segment, and the session
+/// has to see both — `recv` takes one packet per call, so handing it the
+/// buffer once processes the first and discards the rest.
+#[test]
+fn two_packets_in_one_read_are_both_seen() {
+    let mut s = session();
+    s.open(NOW);
+    s.received(&connack(0), NOW);
+
+    let mut both = suback();
+    both.extend(publish_to("canopy/yjj-home/down/cmd", b"arrived together"));
+    let actions = s.received(&both, NOW);
+
+    assert_eq!(s.phase(), Phase::Ready, "the SUBACK was seen");
+    let commands: Vec<&[u8]> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Command(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        vec![b"arrived together".as_slice()],
+        "and so was the command behind it"
+    );
+}
+
+/// The other half: a packet split across two reads is buffered, not
+/// dropped.
+#[test]
+fn a_packet_split_across_two_reads_is_rebuilt() {
+    let mut s = session();
+    s.open(NOW);
+    s.received(&connack(0), NOW);
+    s.received(&suback(), NOW);
+
+    let whole = publish_to("canopy/yjj-home/down/cmd", b"in two halves");
+    let (first, second) = whole.split_at(whole.len() / 2);
+
+    let none_yet = s.received(first, NOW);
+    assert!(!none_yet.iter().any(|a| matches!(a, Action::Command(_))));
+
+    let actions = s.received(second, NOW);
+    let commands: Vec<&[u8]> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Command(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands, vec![b"in two halves".as_slice()]);
+}
+
 // --- keepalive -----------------------------------------------------------
 
 #[test]

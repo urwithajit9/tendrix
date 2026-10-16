@@ -135,6 +135,16 @@ impl Session {
         self.phase
     }
 
+    /// Whether [`Session::publish`] would accept a message.
+    ///
+    /// Asked *before* taking one out of the uplink, never after: a
+    /// message polled and then refused has already left the queue, and
+    /// there is nowhere to put it back.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        matches!(self.phase, Phase::Ready)
+    }
+
     /// The topic the hub subscribes to, and the only one it reads.
     #[must_use]
     pub fn downlink_topic(&self) -> String {
@@ -168,10 +178,26 @@ impl Session {
     }
 
     /// Bytes arrived from the broker.
+    ///
+    /// Drains the buffer, because `recv` takes one packet per call and
+    /// a read does not come one packet at a time. TCP is a byte stream:
+    /// a SUBACK and the first command can land in the same segment, and
+    /// handing the cursor over once would process the SUBACK and throw
+    /// the command away. It cost a test to find and is invisible until
+    /// the broker is busy enough to coalesce.
     pub fn received(&mut self, bytes: &[u8], _now_ms: u64) -> Vec<Action> {
         let mut cursor = mqtt::common::Cursor::new(bytes);
-        let events = self.connection.recv(&mut cursor);
-        self.drive(events)
+        let mut actions = Vec::new();
+        loop {
+            let before = cursor.position();
+            let events = self.connection.recv(&mut cursor);
+            actions.extend(self.drive(events));
+            // No progress means the rest is a partial packet, which the
+            // library has buffered and will complete on the next read.
+            if cursor.position() == before || cursor.position() as usize >= bytes.len() {
+                return actions;
+            }
+        }
     }
 
     /// A timer the session asked for has fired.

@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **683 tests**.
+  `crates/terrarium`. The workspace is at **702 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -79,9 +79,13 @@ pure safety-critical core. Start with:
   state machine over it: clean-start CONNECT, subscribe to
   `canopy/<site>/down/cmd`, publish only under `canopy/<site>/up/…`,
   keepalive, and backoff capped at 60 s that resets on a session that
-  worked. It owns no socket and no clock. **Still to write: the I/O
-  driver** (tokio + rustls carrying the device certificate — HUB-050's
-  mTLS is the half with no fake) and the weather fetch (HUB-054).
+  worked. It owns no socket and no clock. `tls` pins Canopy's root and
+  presents the device certificate, proved by a real TLS 1.3 handshake
+  against a `rustls` server over a duplex; `link` is the loop that
+  joins session, uplink, replay and socket, driven in tests by a fake
+  broker. **Still to write: the weather fetch (HUB-054).** 👤 **and the
+  one thing no fake can prove — a P3-T04 device certificate against the
+  real EMQX in `make canopy-check`**, which is finding 43's shape.
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

@@ -14,6 +14,7 @@
 //! `mqtt-protocol-core` over the workspace's own TLS stack (DEC-027).
 
 pub mod downlink;
+pub mod link;
 pub mod replay;
 pub mod session;
 pub mod tls;

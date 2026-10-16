@@ -247,11 +247,23 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   — bytes in, [`Action`]s out — so a refused certificate, a refused
   subscription and a PINGRESP that never comes are each a test rather
   than a container. 19 tests, 11 mutation checks.
+- **Driver done.** `tls` builds the `ClientConfig` — Canopy's root
+  pinned, the device certificate presented, PEM read without
+  `rustls-pemfile` (unmaintained, RUSTSEC-2025-0134). Tested by running
+  a real handshake against a `rustls` server over `tokio::io::duplex`:
+  TLS 1.3 negotiated, another authority refused, a certificate the
+  broker does not know refused. `link` is the loop — read, drive the
+  session, publish what the uplink gives up, top up from Rings, confirm
+  what reached the wire, release what did not. Generic over the stream,
+  so the tests drive it with a fake broker. 17 tests, 9 mutation checks.
 - **Still to do:**
-  - The I/O driver: tokio + the workspace's `rustls` 0.23 /
-    `tokio-rustls` 0.26, carrying the hub's device certificate (HUB-050
-    is the only part of the session still unproven, because mTLS is the
-    half that has no fake).
+  - The hourly weather fetch (HUB-054) — that is P3-T09's worker on the
+    cloud side and `hub/weather` on this one.
+  - 👤 **The real handshake against EMQX.** Everything above is proved
+    against a `rustls` server we configured. A device certificate from
+    P3-T04's CA, against the broker in `make canopy-check`, is the only
+    thing that proves HUB-050 end to end — and it is the shape of
+    finding 43, which has caught something five times.
   - **Done:** the reading cursor. 👤 chose the `(ts, sensor, kind)` index
     over a monotonic id — on a `WITHOUT ROWID` table an id is a second
     key on every row for the life of the database. The index brought one
