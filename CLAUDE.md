@@ -85,9 +85,10 @@ pure safety-critical core. Start with:
   joins session, uplink, replay and socket, driven in tests by a fake
   broker. `weather` does HUB-054: the retained outlook from
   `down/weather`, passed through verbatim for `hub/weather`, with the
-  stale, future-dated and not-newer ones refused. 👤 **What is left is
-  the one thing no fake can prove — a P3-T04 device certificate against
-  the real EMQX in `make canopy-check`**, which is finding 43's shape.
+  stale, future-dated and not-newer ones refused. **P3-T08 is done**:
+  `make canopy-check` (67 checks) now runs Pollen's own TLS, session
+  and uplink against the real EMQX with a P3-T04 device certificate,
+  verifying the server's name rather than passing `--insecure`.
 * **HUB-027 now ages the forecast, not the message.** It used to time
   from when Cambium received the outlook, so a retained `hub/weather`
   was re-stamped fresh on every restart and a week-old forecast read as

@@ -214,7 +214,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - **Still needed before a hub can use this: a new `core-vX.Y.Z` tag**
     (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
-### P3-T08 — Pollen (hub side) 🔄 (both decision halves done; the MQTT session is next)
+### P3-T08 — Pollen (hub side) ✅
 - **Also, carried from P3-T07:** HUB-053's hub half — call
   `tendrix_command::Verifier` on everything arriving on `down/cmd`, and
   forward what survives to `hub/cambium/cmd` or `hub/cmd`. P3-T07's first
@@ -273,12 +273,15 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     could only invent it is gone. An outlook with no timestamp or one
     dated more than five minutes ahead is unknown — `Ts::since`
     saturates at zero, so a future-dated forecast would never age.
-- **Still to do:**
-  - 👤 **The real handshake against EMQX.** Everything above is proved
-    against a `rustls` server we configured. A device certificate from
-    P3-T04's CA, against the broker in `make canopy-check`, is the only
-    thing that proves HUB-050 end to end — and it is the shape of
-    finding 43, which has caught something five times.
+- **Proved against the real broker.** `cargo run -p tendrix-pollen
+  --example connect` runs Pollen's own `tls`, `session`, `link` and
+  `replay` against the EMQX in `make canopy-check`, with a device
+  certificate from P3-T04's CA — and verifies the server's name rather
+  than passing `--insecure` like the `mosquitto_pub` checks beside it,
+  because `CANOPY_MQTT_HOSTS` puts `localhost` in the certificate.
+  Three checks: it connects and the backlog lands; another site's
+  prefix is refused at `stage=session` by the ACL; a broker signed by
+  anyone else is refused at `stage=tls`. 67 checks, 0 failed.
   - **Done:** the reading cursor. 👤 chose the `(ts, sensor, kind)` index
     over a monotonic id — on a `WITHOUT ROWID` table an id is a second
     key on every row for the life of the database. The index brought one

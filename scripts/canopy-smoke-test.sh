@@ -702,6 +702,85 @@ PYEOF
         note "the API still says '${status:-nothing}'"
     fi
 
+    # --- Pollen's own code against this broker (HUB-050) --------------
+    #
+    # Everything above drives EMQX with `mosquitto_pub`, which proves the
+    # broker is configured correctly and says nothing about whether the
+    # hub can talk to it. Pollen's TLS, session and uplink are tested
+    # against a `rustls` server and a fake broker of our own making —
+    # which proves the code does what we think, not that we are right
+    # about EMQX. This runs the real thing: `tls::client_config`,
+    # `Session`, `Link`, a device certificate from the CA above, and the
+    # site ACL deciding what may be published.
+    #
+    # Without `--insecure`, unlike the checks above. `CANOPY_MQTT_HOSTS`
+    # puts `localhost` in the server certificate, so the name can be
+    # verified and there is no reason not to.
+    pollen() { # pollen <extra args...>
+        timeout 90 cargo run -q -p tendrix-pollen --example connect -- \
+            --cert "$DEV/device.crt" --key "$DEV/device.key" \
+            --root "$DEV/root.crt" --host localhost --port "${MQTT_PORT}" \
+            --site "${SITE_ID}" --seconds 8 "$@" 2>&1
+    }
+
+    POLLEN_WORKS=0
+    if out="$(pollen --client-id smoke-pollen)"; then
+        ok "Pollen connects with its device certificate and uploads (HUB-050)"
+        POLLEN_WORKS=1
+    else
+        no "Pollen connects with its device certificate and uploads (HUB-050)"
+        note "$(printf '%s' "$out" | tail -5)"
+    fi
+
+    # The refusals below are only evidence if the positive case worked,
+    # for the same reason the site-boundary ones are gated.
+    if [ "$POLLEN_WORKS" != "1" ]; then
+        note "Pollen could not connect at all, so the refusals below prove nothing"
+    else
+        # Another site's prefix. The certificate is valid; the ACL is what
+        # stops this, and Pollen builds its topics from the site it was
+        # given — so this is the ACL answering, not a client-side check.
+        # `stage=session` is required, not just a failure: the run has
+        # to get all the way through TLS and be stopped by the ACL. A
+        # mistyped path also "fails", and would otherwise read as proof
+        # that the site boundary holds.
+        out="$(pollen --client-id smoke-pollen-2 --site "${OTHER_SITE}" --expect-failure)"; rc=$?
+        if [ "$rc" -eq 0 ] && grep -qF "stage=session delivered=0" <<<"$out"; then
+            ok "Pollen CANNOT upload under another site (HUB-055)"
+        else
+            no "Pollen CANNOT upload under another site (HUB-055)"
+            note "$(printf '%s' "$out" | tail -5)"
+        fi
+
+        # A hub pins the authority it enrolled with, so a broker holding
+        # a certificate from anyone else must be refused however valid
+        # that certificate is.
+        #
+        # The authority has to be genuinely unrelated. The first version
+        # of this check passed `device.crt` as the root — which is the
+        # leaf *plus its chain*, so it handed Pollen the real
+        # intermediate as a trust anchor and the connection succeeded,
+        # correctly. It failed loudly rather than passing, which is the
+        # only reason it was noticed.
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$DEV/stranger.key" -out "$DEV/stranger.crt" \
+            -subj "/CN=Some Other Authority" >/dev/null 2>&1
+
+        # `stage=tls`: refused by certificate verification, not by a
+        # file that could not be read.
+        out="$(timeout 90 cargo run -q -p tendrix-pollen --example connect -- \
+            --cert "$DEV/device.crt" --key "$DEV/device.key" \
+            --root "$DEV/stranger.crt" --host localhost --port "${MQTT_PORT}" \
+            --site "${SITE_ID}" --seconds 5 --expect-failure \
+            --client-id smoke-pollen-3 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ] && grep -qF "stage=tls" <<<"$out"; then
+            ok "Pollen CANNOT connect to a broker signed by another authority"
+        else
+            no "Pollen CANNOT connect to a broker signed by another authority"
+            note "$(printf '%s' "$out" | tail -5)"
+        fi
+    fi
+
     # No certificate at all. `fail_if_no_peer_cert` is what stops this, and
     # it is one line in emqx.conf that nothing else would notice losing.
     if timeout 12 mosquitto_pub -h 127.0.0.1 -p "${MQTT_PORT}" \

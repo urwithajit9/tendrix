@@ -1330,6 +1330,22 @@ empty log satisfied them. Each is now gated on something that must be
 present (the address just registered), so "nothing found" is reported as
 "could not be searched" rather than as a pass.
 
+**A negative test handed the thing under test a valid answer.** The
+check that Pollen refuses a broker signed by another authority passed
+`device.crt` as the root store, on the reasoning that the device's own
+certificate is obviously not Canopy's root. It is not — it is the leaf
+*plus its chain*, so the file contained the real intermediate, Pollen
+was handed a genuine trust anchor, and the connection succeeded exactly
+as it should have. The check was asserting nothing.
+
+It failed loudly rather than passing, which is the only reason it was
+noticed: the run reported `stage=session delivered=5 of 5` where a
+refusal was expected. Had the negative check been written the usual way
+— "any failure means refused" — a mistyped path would have made it green
+for ever. Reporting which stage the attempt reached is what turned a
+false pass into a visible one, and the fix is a genuinely unrelated CA
+made with `openssl req -x509`.
+
 **The weather outlook is the only input that can stop watering
 altogether, and the hub had no guard on it.** `RainExpected` is a hold,
 so an outlook that says rain and never expires is a garden that is never
