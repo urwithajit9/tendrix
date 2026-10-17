@@ -1,0 +1,64 @@
+//! What crosses between the two brokers.
+//!
+//! Pure: a message in, a decision out. The pumps in `main` do the
+//! moving.
+
+use tendrix_genome::v1 as pb;
+use tendrix_hub_common::bus::Incoming;
+use tendrix_hub_common::Topics;
+
+/// The local topics worth forwarding to Canopy (HUB-051).
+///
+/// Actions, notifications and safety state — "actions, alarms and
+/// notifications immediately". **Not readings**: `tendrix-rings`
+/// records every one and `tendrix_pollen::replay` walks Rings with a
+/// cursor that moves only on a confirmed publish, so Rings is both the
+/// complete source and the exactly-once one. Forwarding them here as
+/// well would put each reading on the wire twice, because nothing
+/// would advance the cursor past the copy that went this way.
+#[must_use]
+pub fn subscriptions(topics: &Topics) -> Vec<String> {
+    vec![topics.hub_action(), topics.notify(), topics.safety_state()]
+}
+
+/// One local message as the event Canopy expects, or `None` if it is
+/// not one this service forwards.
+///
+/// A payload that will not decode is dropped rather than guessed at: a
+/// hub running against a newer Canopy is the ordinary cause, and half
+/// a message is worse than none.
+#[must_use]
+pub fn event_for_canopy(topics: &Topics, msg: &Incoming) -> Option<pb::CloudEvent> {
+    let event = if msg.topic == topics.hub_action() {
+        pb::cloud_event::Event::Action(decode::<pb::Action>(&msg.payload)?)
+    } else if msg.topic == topics.notify() {
+        pb::cloud_event::Event::Notification(decode::<pb::Notification>(&msg.payload)?)
+    } else if msg.topic == topics.safety_state() {
+        pb::cloud_event::Event::Safety(decode::<pb::SafetyState>(&msg.payload)?)
+    } else {
+        return None;
+    };
+    Some(pb::CloudEvent { event: Some(event) })
+}
+
+/// What became of a command Canopy sent (CLD-031).
+///
+/// The reason travels on a refusal. Canopy shows it to whoever pressed
+/// the button, and "it did not work" is not something a person can act
+/// on — `expired` is a clock to fix, `signature` is somebody forging
+/// commands.
+#[must_use]
+pub fn outcome(command_id: &str, at: u64, result: Result<(), &str>) -> pb::CloudEvent {
+    pb::CloudEvent {
+        event: Some(pb::cloud_event::Event::CommandOutcome(pb::CommandOutcome {
+            command_id: command_id.to_owned(),
+            at,
+            ok: result.is_ok(),
+            reason: result.err().map(ToOwned::to_owned),
+        })),
+    }
+}
+
+fn decode<M: prost::Message + Default>(payload: &[u8]) -> Option<M> {
+    M::decode(payload).ok()
+}

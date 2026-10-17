@@ -3584,6 +3584,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrix-pollen-svc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "prost",
+ "rustls",
+ "tempfile",
+ "tendrix-command",
+ "tendrix-genome",
+ "tendrix-hub-common",
+ "tendrix-pollen",
+ "tendrix-rings",
+ "tendrix-seed",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "tendrix-rings"
 version = "0.1.0"
 dependencies = [

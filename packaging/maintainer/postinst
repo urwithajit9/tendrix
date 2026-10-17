@@ -44,6 +44,8 @@ case "$1" in
     add_service_user tendrix-heartwood /var/lib/tendrix/heartwood
     add_service_user tendrix-cambium   /var/lib/tendrix/cambium
     add_service_user tendrix-rings     /var/lib/tendrix/rings
+    # Pollen's directory holds the certificate and key it enrolled with.
+    add_service_user tendrix-pollen    /var/lib/tendrix/pollen
     add_service_user tendrix-api       /var/lib/tendrix/api
 
     # Vein writes Mosquitto's configuration and credentials. The flat layout

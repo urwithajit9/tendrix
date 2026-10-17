@@ -92,6 +92,22 @@ pub struct Downlink {
 }
 
 impl Downlink {
+    /// The id on a message, without judging anything else about it.
+    ///
+    /// A refusal still has a row to close out (CLD-031): Canopy is
+    /// showing somebody a command that says "pending", and "refused:
+    /// expired" is the answer they need. Only a message too malformed
+    /// to parse has no id to report against, which is why this is an
+    /// `Option` and not a `String`.
+    ///
+    /// Nothing here is trusted. The id is used as a label on an
+    /// outcome and never as a reason to act.
+    #[must_use]
+    pub fn command_id(raw: &[u8]) -> Option<String> {
+        let signed = pb::SignedCommand::decode(raw).ok()?;
+        (!signed.command_id.is_empty()).then_some(signed.command_id)
+    }
+
     /// # Errors
     /// If the pinned key is not 64 hexadecimal characters of a point on
     /// the curve.

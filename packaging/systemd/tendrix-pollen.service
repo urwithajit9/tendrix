@@ -1,0 +1,59 @@
+# Tendrix Pollen — the link to Canopy
+#
+# Optional by design: watering does not need it (PRD-021, NFR-004). A hub
+# that has never enrolled has no /etc/tendrix/canopy.toml, and this service
+# says so once and exits rather than restarting against a Canopy nobody
+# configured.
+#
+# Generated shape is checked by crates/hub-common/tests/units.rs against
+# spec 02 §2.5 and SEC-006. Edit both together.
+
+[Unit]
+Description=Tendrix Pollen — the link to Canopy
+Documentation=https://github.com/urwithajit9/tendrix
+After=tendrix-vein.service tendrix-rings.service network-online.target
+Requires=tendrix-vein.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/tendrix-pollen
+Restart=always
+RestartSec=1
+WatchdogSec=30
+User=tendrix-pollen
+Group=tendrix
+# The broker refuses anonymous clients (PRO-033). systemd reads this file as
+# root and hands it to this service alone, so no service can read another's
+# token — which matters because the per-principal ACL is what keeps SAF-001:
+# Pollen may ask Heartwood and Cambium, and may not reach a valve (HUB-055).
+LoadCredential=mqtt:/var/lib/tendrix/vein/tokens/pollen
+# Its own directory holds the enrolled certificate and key. Rings is listed
+# because Pollen is the *second writer* to rings.db: it advances the upload
+# cursor once a batch has reached Canopy, which is what stops the backlog
+# being sent twice.
+ReadWritePaths=/var/lib/tendrix/pollen /var/lib/tendrix/rings
+# The one hub service that talks to the internet, because that is its whole
+# job (HUB-050). Every other unit is pinned to localhost; this one cannot be,
+# so the rest of SEC-006 below matters more here than anywhere else.
+IPAddressAllow=any
+# SEC-006: least privilege. Each line closes a door that, left open, turns a
+# bug in this one service into a compromised hub.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

@@ -207,7 +207,20 @@ impl Rings {
             // WAL so a long read (a chart query) does not block the writer
             // taking telemetry (spec 05 §5.4).
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .synchronous(sqlx::sqlite::SqliteSynchronous::Normal);
+            .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+            // Two processes write this file: `tendrix-rings` records
+            // readings and `tendrix-pollen` advances the upload cursor
+            // once a batch has reached Canopy. WAL lets a reader and a
+            // writer overlap but still serialises writers, so the loser
+            // has to wait rather than fail — a cursor update that
+            // returns `SQLITE_BUSY` marks a batch that *did* go out as
+            // unsent, and Canopy receives it twice.
+            //
+            // The same as sqlx's own default, stated rather than
+            // inherited: the behaviour only became load-bearing when
+            // Pollen became the second writer, and a default nobody
+            // chose is one nobody will think to check.
+            .busy_timeout(std::time::Duration::from_secs(5));
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(opts)

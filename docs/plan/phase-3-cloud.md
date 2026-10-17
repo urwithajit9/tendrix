@@ -318,6 +318,44 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     malformed packet would read as a refusal and the whole test would be
     vacuous. Granting Pollen `dev/+/cmd` fails both.
 
+### P3-T08b — The Pollen service ✅
+- **Why it exists as its own task:** P3-T08 built six library modules and
+  stopped at the library boundary. Spec 02 §2.5 names
+  `tendrix-pollen.service` and nothing built it, so `Downlink` — the thing
+  that checks a command's signature — had no caller outside its own tests,
+  and `packaging/systemd/` shipped five units for six services.
+- **Do:** `crates/pollen-svc` (`tendrix-pollen`), `canopy.toml`, the unit,
+  the user, the packaging.
+- **Shape:** two pumps facing each other, as two tasks. `Link` holds the
+  mTLS session to Canopy and cannot reach the hub's broker; the relay task
+  holds the hub's broker and cannot reach Canopy. Channels join them, so
+  neither locks the other's state. `Link::run` had to grow those channels
+  — it owns its loop, so the two could not otherwise both be driven.
+- **It opens no valve.** A command is signature-checked and then published
+  for Heartwood or Cambium to rule on. SAF-001 is Vein's ACL refusing this
+  service any `dev/+/cmd` topic (HUB-055), and that rule is not restated in
+  the process: a second copy of a safety rule is a second thing to get
+  wrong.
+- **`canopy.toml` carries Canopy's site id, which is not `site.toml`'s.**
+  One prefixes `canopy/<site>/…` on Canopy's broker, the other
+  `tendrix/<site>/…` on the hub's. One field for both would make them look
+  interchangeable, and the first symptom would be a hub publishing into a
+  stranger's site.
+- **Pollen is the second writer to `rings.db`**, advancing the upload
+  cursor once a batch has reached Canopy. WAL serialises writers, so the
+  loser must wait rather than fail — a cursor update that returns
+  `SQLITE_BUSY` marks a batch that *did* go out as unsent. sqlx's default
+  busy timeout already covered it; it is now stated rather than inherited,
+  with a test that two writers on one file do not collide.
+- **The only hub service that reaches the internet**, which the unit says
+  out loud and `units.rs` now lists as an exception rather than excepting
+  silently.
+- **Still to do:** enrolment itself — something has to write `canopy.toml`
+  and the three files beside it. Until then they are placed by hand, which
+  is what the smoke test does. Phase 3's milestone ("a hub enrols, uploads
+  telemetry, executes a remote water-now") needs it.
+- **Spec:** HUB-050…055, spec 02 §2.5 · **Depends on:** P3-T08 · **Size:** M · 🤖
+
 ### P3-T09 — Weather worker ⬜
 - **Spec:** CLD-004, HUB-027 · **Depends on:** P3-T06 · **Size:** S · 🤖
 - **Done when:** [ ] outlook per site published to `down/weather` hourly; [ ] Open-Meteo outage ⇒ last value kept with its timestamp

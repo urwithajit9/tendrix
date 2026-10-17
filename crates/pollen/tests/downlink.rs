@@ -325,3 +325,46 @@ fn a_refusal_still_produces_an_outcome_to_report() {
     let ok = tendrix_pollen::downlink::outcome("c2", Ok(()), NOW);
     assert!(ok.ok && ok.reason.is_none());
 }
+
+// --- closing the row out, even on a refusal (CLD-031) --------------------
+
+/// A refused command still has a row saying "pending" on it, and
+/// somebody watching that row deserves the reason.
+#[test]
+fn the_id_can_be_read_off_a_command_that_was_refused() {
+    let raw = signed(&canopy(), "a7", NOW - 1); // expired
+    let mut hub = hub();
+    assert_eq!(hub.accept(&raw, NOW), Err(Refused::Expired));
+
+    assert_eq!(
+        Downlink::command_id(&raw).as_deref(),
+        Some("a7"),
+        "the outcome has to name the command it is about"
+    );
+}
+
+/// Including one whose signature is forged. The id is a label on an
+/// outcome, never a reason to act — and refusing to report leaves the
+/// row pending for ever, which looks like a hub that is offline.
+#[test]
+fn the_id_can_be_read_off_a_forged_command() {
+    let stranger = Signer::from_seed(&[9; 32]);
+    let raw = signed(&stranger, "a8", NOW + WINDOW_S);
+    let mut hub = hub();
+    assert_eq!(hub.accept(&raw, NOW), Err(Refused::Signature));
+
+    assert_eq!(Downlink::command_id(&raw).as_deref(), Some("a8"));
+}
+
+/// And a message too broken to parse has none to give, which the
+/// caller has to be told rather than handed an empty string.
+#[test]
+fn bytes_that_are_not_a_command_have_no_id() {
+    assert_eq!(Downlink::command_id(b"\xff\xff not a command"), None);
+}
+
+#[test]
+fn a_command_with_an_empty_id_has_no_id() {
+    let raw = signed(&canopy(), "", NOW + WINDOW_S);
+    assert_eq!(Downlink::command_id(&raw), None);
+}

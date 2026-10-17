@@ -125,6 +125,121 @@ pub fn load_site(path: &Path) -> Result<SiteConfig, ConfigError> {
     Ok(site)
 }
 
+// ---------------------------------------------------------------------------
+// canopy.toml
+// ---------------------------------------------------------------------------
+
+/// `/etc/tendrix/canopy.toml`: how this hub reaches Canopy.
+///
+/// Written by enrolment, not by hand — every field comes from the
+/// answer to `POST /v1/devices/enroll` (CLD-002, CLD-003). A hub that
+/// has never enrolled has no such file, which is not an error: watering
+/// does not need Canopy (PRD-021, NFR-004).
+///
+/// The site id here is **Canopy's**, which is not `site.toml`'s. One is
+/// the prefix of `canopy/<site>/…` on Canopy's broker and the other is
+/// the prefix of `tendrix/<site>/…` on the hub's own. Giving them one
+/// field would make them look interchangeable, and the first symptom
+/// would be a hub publishing into a stranger's site.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanopyConfig {
+    /// `host:port` of Canopy's MQTT listener.
+    pub endpoint: String,
+    /// Canopy's id for this site: the MQTT topic prefix.
+    pub site_id: String,
+    /// Canopy's id for this device: the MQTT client id.
+    pub device_id: String,
+    /// CLD-003. Ed25519, hex. The hub acts on no command signed by
+    /// anything else.
+    pub command_key: String,
+}
+
+impl CanopyConfig {
+    /// The host part of [`CanopyConfig::endpoint`].
+    #[must_use]
+    pub fn host(&self) -> &str {
+        self.endpoint.rsplit_once(':').map_or("", |(h, _)| h)
+    }
+
+    /// The port part of [`CanopyConfig::endpoint`].
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.endpoint
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse().ok())
+            .unwrap_or(0)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let Some((host, port)) = self.endpoint.rsplit_once(':') else {
+            return Err(ConfigError::invalid(
+                "endpoint",
+                format!(
+                    "{:?} has no port; Canopy's listener is :8883",
+                    self.endpoint
+                ),
+            ));
+        };
+        if host.is_empty() {
+            return Err(ConfigError::invalid("endpoint", "has no host"));
+        }
+        if port.parse::<u16>().unwrap_or(0) == 0 {
+            return Err(ConfigError::invalid(
+                "endpoint",
+                format!("{port:?} is not a port"),
+            ));
+        }
+        // Both go into a topic or a CONNECT unchanged.
+        check_cloud_id("site_id", &self.site_id)?;
+        check_cloud_id("device_id", &self.device_id)?;
+
+        // 32 bytes of Ed25519, hex. Checked here rather than at the
+        // first command, because the first command is the one somebody
+        // is waiting on.
+        if self.command_key.len() != 64 || !self.command_key.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(ConfigError::invalid(
+                "command_key",
+                "must be 64 hex characters: an Ed25519 public key (CLD-003)",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// An id Canopy issued, used verbatim in a topic or a CONNECT.
+fn check_cloud_id(field: &str, id: &str) -> Result<(), ConfigError> {
+    if id.is_empty() {
+        return Err(ConfigError::invalid(field, "must not be empty"));
+    }
+    if id.len() > 64 {
+        return Err(ConfigError::invalid(field, "is longer than 64 characters"));
+    }
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(ConfigError::invalid(
+            field,
+            format!("{id:?} has a character that would change the topic it appears in"),
+        ));
+    }
+    Ok(())
+}
+
+/// Loads and validates `canopy.toml`.
+///
+/// # Errors
+/// If the file cannot be read or parsed, or says something that cannot
+/// be honoured.
+pub fn load_canopy(path: &Path) -> Result<CanopyConfig, ConfigError> {
+    let text = read(path)?;
+    let config: CanopyConfig = parse(&text, &path.display().to_string())?;
+    config.validate()?;
+    Ok(config)
+}
+
 fn check_utc_offset(offset: i32) -> Result<(), ConfigError> {
     if offset.abs() > MAX_UTC_OFFSET_S {
         return Err(ConfigError::invalid(

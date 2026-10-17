@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 ///
 /// Also the name a unit's `ReadWritePaths` must grant, which is what makes
 /// the two testable against each other.
-pub const STATEFUL: &[&str] = &["vein", "heartwood", "cambium", "rings", "api"];
+pub const STATEFUL: &[&str] = &["vein", "heartwood", "cambium", "rings", "pollen", "api"];
 
 /// One service's private directory: `<var>/<service>`.
 #[must_use]
@@ -71,6 +71,27 @@ pub fn api_key(var: &Path) -> PathBuf {
     state_dir(var, "api").join("hub-api.key.der")
 }
 
+/// The certificate Canopy issued this hub at enrolment, with its chain
+/// (CLD-002).
+#[must_use]
+pub fn pollen_cert(var: &Path) -> PathBuf {
+    state_dir(var, "pollen").join("device.crt")
+}
+
+/// The key its CSR was made with. Never leaves the hub, and never goes
+/// to Canopy.
+#[must_use]
+pub fn pollen_key(var: &Path) -> PathBuf {
+    state_dir(var, "pollen").join("device.key")
+}
+
+/// The authority this hub pins. A broker holding a certificate from
+/// anyone else is refused, however valid that certificate is (HUB-050).
+#[must_use]
+pub fn pollen_canopy_root(var: &Path) -> PathBuf {
+    state_dir(var, "pollen").join("canopy-root.crt")
+}
+
 /// Vein's service credentials: usernames, tokens and hashes (PRO-033).
 #[must_use]
 pub fn vein_credentials(var: &Path) -> PathBuf {
@@ -93,6 +114,10 @@ pub fn writes(var: &Path, service: &str) -> Vec<PathBuf> {
         "heartwood" => vec![heartwood_state(var)],
         "cambium" => vec![cambium_db(var)],
         "rings" => vec![rings_db(var)],
+        // Written by enrolment rather than by the running service, but
+        // listed because `ReadWritePaths` is about the directory and
+        // enrolment happens as this user.
+        "pollen" => vec![pollen_cert(var), pollen_key(var), pollen_canopy_root(var)],
         "api" => vec![api_tokens(var), api_cert(var), api_key(var)],
         _ => Vec::new(),
     }

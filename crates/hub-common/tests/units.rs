@@ -16,9 +16,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Spec 02 §2.5, as a table. The units that exist today: Pollen and Graft are
-/// in the spec's table too but are later phases, and a unit for a binary that
-/// does not exist would be a unit nobody has run.
+/// Spec 02 §2.5, as a table. Graft is in the spec's table too but is a later
+/// phase, and a unit for a binary that does not exist would be a unit nobody
+/// has run.
 ///
 /// The Unix user and the broker principal are *different names for the same
 /// service* — `tendrix-heartwood` owns the files, `heartwood` is what the ACL
@@ -49,6 +49,14 @@ const UNITS: &[(&str, &str, &str, &str, u32, u32)] = &[
         "tendrix-rings",
         "tendrix-rings",
         "rings",
+        1,
+        30,
+    ),
+    (
+        "tendrix-pollen",
+        "tendrix-pollen",
+        "tendrix-pollen",
+        "pollen",
         1,
         30,
     ),
@@ -263,6 +271,13 @@ fn each_service_may_write_only_its_own_state() {
         ("tendrix-heartwood", &["/var/lib/tendrix/heartwood"][..]),
         ("tendrix-cambium", &["/var/lib/tendrix/cambium"][..]),
         ("tendrix-rings", &["/var/lib/tendrix/rings"][..]),
+        // Pollen holds the enrolled certificate, and is the second
+        // writer to rings.db: it advances the upload cursor once a
+        // batch has reached Canopy.
+        (
+            "tendrix-pollen",
+            &["/var/lib/tendrix/pollen", "/var/lib/tendrix/rings"][..],
+        ),
         // hub-api writes its own state, and is granted the two databases it
         // *reads* because SQLite's WAL creates sidecar files beside the file
         // even for a reader. Heartwood's directory is deliberately absent:
@@ -309,7 +324,12 @@ fn only_the_api_and_the_broker_are_reachable_from_the_network() {
             .get("IPAddressAllow")
             .map(|v| v.join(" "))
             .unwrap_or_default();
-        if *unit == "tendrix-api" || *unit == "tendrix-vein" {
+        // Pollen is the only hub service that reaches the internet,
+        // because that is its whole job (HUB-050). Listed here rather
+        // than excepted silently: if a second unit ever needs it, the
+        // question "why does that one need the internet?" should be
+        // asked out loud.
+        if *unit == "tendrix-api" || *unit == "tendrix-vein" || *unit == "tendrix-pollen" {
             assert!(
                 !local_only.contains("localhost") || local_only.contains("any"),
                 "{unit} must be reachable from the network"

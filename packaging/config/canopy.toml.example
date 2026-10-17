@@ -1,0 +1,27 @@
+# /etc/tendrix/canopy.toml — how this hub reaches Canopy.
+#
+# Written by enrolment, not by hand: every field comes from the answer to
+# `POST /v1/devices/enroll` (CLD-002, CLD-003). It is here as an example of
+# the shape, and because a hub with no such file is a supported hub — one
+# that never talks to Canopy. Watering does not need it (PRD-021, NFR-004).
+#
+# Alongside it, in /var/lib/tendrix/pollen/:
+#   device.crt        the certificate Canopy issued, with its chain
+#   device.key        the key the CSR was made with; never leaves the hub
+#   canopy-root.crt   the authority this hub pins and will accept no other
+
+# Canopy's MQTT listener. The port is not optional.
+endpoint = "canopy.example.com:8883"
+
+# Canopy's id for this site: the prefix of every topic this hub uses there.
+# NOT the site_id in site.toml, which prefixes topics on the hub's own
+# broker. Two brokers, two namespaces, two ids.
+site_id = "7c21aa10-0000-4000-8000-000000000001"
+
+# Canopy's id for this device: the MQTT client id it connects with.
+device_id = "hub-3f9a"
+
+# CLD-003. The Ed25519 public key this hub pins at enrolment; it acts on no
+# command signed by anything else. Changing it by hand is how a hub starts
+# taking orders from somebody new.
+command_key = "959d9ba912fb3257166dad9ca163804540948de95819653a47924930391c9342"

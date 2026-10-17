@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **721 tests**.
+  `crates/terrarium`. The workspace is at **745 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -89,6 +89,17 @@ pure safety-critical core. Start with:
   `make canopy-check` (68 checks) now runs Pollen's own TLS, session
   and uplink against the real EMQX with a P3-T04 device certificate,
   verifying the server's name rather than passing `--insecure`.
+  **P3-T08b** then built the service that was missing: `crates/pollen-svc`
+  (`tendrix-pollen`), `canopy.toml`, the unit, the user, the packaging.
+  Two pumps facing each other as two tasks, joined by channels — `Link`
+  holds Canopy's broker, the relay task holds the hub's, and neither
+  locks the other's state. It opens no valve: a command is
+  signature-checked and published for Heartwood or Cambium, and SAF-001
+  stays Vein's ACL. Pollen is **the second writer to `rings.db`** (the
+  upload cursor) and **the only hub service that reaches the internet**,
+  both stated in the unit. **Enrolment is still missing** — something has
+  to write `canopy.toml` and the three files beside it; until then they
+  are placed by hand.
 * **HUB-027 now ages the forecast, not the message.** It used to time
   from when Cambium received the outlook, so a retained `hub/weather`
   was re-stamped fresh on every restart and a week-old forecast read as

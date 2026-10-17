@@ -39,7 +39,7 @@ make dev                                    # a whole hub on this machine, in ta
 make e2e                                    # the end-to-end suite, incl. the chaos test
 make deb                                    # the installable package
 
-cargo test --workspace                      # 721 tests, incl. randomized safety invariants
+cargo test --workspace                      # 745 tests, incl. randomized safety invariants
 cargo deny check                            # licences, advisories, sources
 cargo run --release -p tendrix-terrarium    # runs all scenarios, writes terrarium-out/
 cargo run --release -p tendrix-terrarium -- --list

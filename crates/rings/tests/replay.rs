@@ -443,3 +443,47 @@ async fn explain(db: &Rings, query: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// Two processes write this file now.
+///
+/// `tendrix-rings` records readings; `tendrix-pollen` advances the
+/// upload cursor after each batch reaches Canopy. WAL lets a reader and
+/// a writer overlap but still serialises writers, and without a busy
+/// timeout the loser gets `SQLITE_BUSY` straight away — which for the
+/// cursor means the batch that just went out is marked unsent and
+/// uploaded again.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_writers_on_one_file_do_not_collide() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("rings.db");
+    let recorder = Rings::open(&path).await.expect("open");
+    let uploader = Rings::open(&path).await.expect("open again");
+
+    // One writing readings, the other moving the cursor, at the same time.
+    let writing = tokio::spawn(async move {
+        for n in 0..200 {
+            recorder
+                .record_reading(reading(1, ReadingKind::Moisture, T0 + n, 31.5))
+                .await
+                .expect("a reading must not be lost to a busy database");
+        }
+    });
+    let cursoring = tokio::spawn(async move {
+        for n in 0..200 {
+            uploader
+                .set_reading_cursor(
+                    STREAM,
+                    ReadingCursor {
+                        ts: T0 + n,
+                        sensor: SensorId(1),
+                        kind: ReadingKind::Moisture,
+                    },
+                )
+                .await
+                .expect("the cursor must not be lost to a busy database");
+        }
+    });
+
+    writing.await.expect("the recorder");
+    cursoring.await.expect("the uploader");
+}

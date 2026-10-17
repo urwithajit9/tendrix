@@ -469,3 +469,104 @@ fn loading_from_disk_works() {
     let setup = config::load_heartwood(&path).expect("load from disk");
     assert_eq!(setup.config.valves, vec![ValveId(1)]);
 }
+
+// ---------------------------------------------------------------------------
+// canopy.toml (P3-T08b, HUB-050, CLD-003)
+// ---------------------------------------------------------------------------
+
+mod canopy {
+    use tendrix_hub_common::config::{load_canopy, CanopyConfig};
+
+    const KEY: &str = "959d9ba912fb3257166dad9ca163804540948de95819653a47924930391c9342";
+
+    fn written(body: &str) -> Result<CanopyConfig, tendrix_hub_common::config::ConfigError> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("canopy.toml");
+        std::fs::write(&path, body).expect("write");
+        load_canopy(&path)
+    }
+
+    fn good() -> String {
+        format!(
+            "endpoint = \"canopy.example.test:8883\"\n\
+             site_id = \"7c21aa10-0000-4000-8000-000000000001\"\n\
+             device_id = \"hub-3f9a\"\n\
+             command_key = \"{KEY}\"\n"
+        )
+    }
+
+    #[test]
+    fn a_complete_file_loads() {
+        let c = written(&good()).expect("a valid canopy.toml");
+        assert_eq!(c.host(), "canopy.example.test");
+        assert_eq!(c.port(), 8883);
+        assert_eq!(c.device_id, "hub-3f9a");
+    }
+
+    /// CLD-003: the hub pins the key at enrolment and acts on nothing
+    /// else. A key that is not a key would be found at the first
+    /// command — which is the worst moment to find it, because the
+    /// command is the one somebody is waiting on.
+    #[test]
+    fn a_command_key_that_is_not_an_ed25519_key_is_refused() {
+        for bad in ["", "not-hex", &KEY[..62], &format!("{KEY}00")] {
+            let body = good().replace(KEY, bad);
+            assert!(
+                written(&body).is_err(),
+                "accepted a command key of {} characters",
+                bad.len()
+            );
+        }
+    }
+
+    #[test]
+    fn an_endpoint_without_a_port_is_refused() {
+        let body = good().replace("canopy.example.test:8883", "canopy.example.test");
+        assert!(written(&body).is_err(), "a port is not optional");
+    }
+
+    #[test]
+    fn an_endpoint_with_no_host_is_refused() {
+        let body = good().replace("canopy.example.test:8883", ":8883");
+        assert!(written(&body).is_err());
+    }
+
+    /// The site id goes straight into every MQTT topic.
+    #[test]
+    fn a_site_id_that_would_change_the_topic_is_refused() {
+        for bad in ["", "a/b", "a+b", "a#b", "with space"] {
+            let body = good().replace("7c21aa10-0000-4000-8000-000000000001", bad);
+            assert!(written(&body).is_err(), "accepted a site id of {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_device_id_that_would_change_the_connect_is_refused() {
+        for bad in ["", "a/b", "a+b"] {
+            let body = good().replace("hub-3f9a", bad);
+            assert!(written(&body).is_err(), "accepted a device id of {bad:?}");
+        }
+    }
+
+    /// A hub that has not enrolled has no file, and that is not an
+    /// error anybody needs to see — it is the documented state of a
+    /// site that never talks to Canopy (PRD-021).
+    #[test]
+    fn a_missing_file_is_distinguishable_from_a_broken_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = load_canopy(&dir.path().join("nothing.toml"));
+        assert!(matches!(
+            missing,
+            Err(tendrix_hub_common::config::ConfigError::Io { .. })
+        ));
+    }
+
+    #[test]
+    fn an_unknown_field_is_refused_rather_than_ignored() {
+        let body = format!("{}\nupload_everything = true\n", good());
+        assert!(
+            written(&body).is_err(),
+            "a typo in a key must not be silently dropped"
+        );
+    }
+}
