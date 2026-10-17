@@ -256,9 +256,24 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   session, publish what the uplink gives up, top up from Rings, confirm
   what reached the wire, release what did not. Generic over the stream,
   so the tests drive it with a fake broker. 17 tests, 9 mutation checks.
+- **HUB-054 done.** `weather` takes the retained `WeatherOutlook` from
+  `canopy/<site>/down/weather` and hands back the bytes to republish on
+  `hub/weather`, verbatim. The session subscribes to both downlinks in
+  one SUBSCRIBE, so a broker cannot grant commands and refuse weather
+  while the hub looks healthy. What it refuses is the point: stale,
+  from the future, or not newer than what is held.
+  - **A defect in the chain, found here and not fixed here.**
+    `cambium-svc` stamps the outlook with *its own receive time* and
+    drops the `at` Canopy set (`self.weather = Some((w, now))`;
+    `seed::decide::WeatherOutlook` has no timestamp). HUB-027's six
+    hours therefore measures how long Cambium has had the message, not
+    how old the forecast is — and `hub/weather` is retained, so every
+    Cambium restart re-stamps it fresh. Pollen refusing stale outlooks
+    closes the common case; it does not close a hub that restarts
+    Cambium a day after Canopy went quiet. The fix is for
+    `From<v1::WeatherOutlook>` to carry `at`, which changes HUB-027's
+    traceability and an existing test, so it wants its own task.
 - **Still to do:**
-  - The hourly weather fetch (HUB-054) — that is P3-T09's worker on the
-    cloud side and `hub/weather` on this one.
   - 👤 **The real handshake against EMQX.** Everything above is proved
     against a `rustls` server we configured. A device certificate from
     P3-T04's CA, against the broker in `make canopy-check`, is the only

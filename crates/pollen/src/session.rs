@@ -66,6 +66,10 @@ pub enum Action {
     /// [`crate::downlink::Downlink`], which decides whether to act on
     /// it — nothing here checks a signature.
     Command(Vec<u8>),
+    /// A weather outlook arrived (HUB-054). Straight to
+    /// [`crate::weather::Weather`], which decides whether it is worth
+    /// republishing.
+    Weather(Vec<u8>),
 }
 
 /// The session was asked to publish before it could.
@@ -145,10 +149,16 @@ impl Session {
         matches!(self.phase, Phase::Ready)
     }
 
-    /// The topic the hub subscribes to, and the only one it reads.
+    /// Where Canopy sends signed commands (HUB-053).
     #[must_use]
     pub fn downlink_topic(&self) -> String {
         format!("{}/down/cmd", self.prefix)
+    }
+
+    /// Where Canopy publishes the retained outlook (HUB-054).
+    #[must_use]
+    pub fn weather_topic(&self) -> String {
+        format!("{}/down/weather", self.prefix)
     }
 
     /// Starts a session on a socket that has just been opened.
@@ -336,8 +346,11 @@ impl Session {
                 Vec::new()
             }
             mqtt::packet::Packet::V5_0Publish(p) => {
+                let payload = p.payload().as_slice().to_vec();
                 if p.topic_name() == self.downlink_topic() {
-                    vec![Action::Command(p.payload().as_slice().to_vec())]
+                    vec![Action::Command(payload)]
+                } else if p.topic_name() == self.weather_topic() {
+                    vec![Action::Weather(payload)]
                 } else {
                     Vec::new()
                 }
@@ -361,19 +374,26 @@ impl Session {
         }
         self.phase = Phase::Subscribing;
 
-        let topic = self.downlink_topic();
+        // Both downlinks in one SUBSCRIBE: one round trip, and one
+        // SUBACK to check, so a broker that grants one and refuses the
+        // other cannot leave the session half-subscribed and looking
+        // fine.
         let opts = mqtt::packet::SubOpts::new().set_qos(mqtt::packet::Qos::AtLeastOnce);
-        let Ok(entry) = mqtt::packet::SubEntry::new(topic.as_str(), opts) else {
-            self.phase = Phase::Closed;
-            return vec![Action::Close];
-        };
+        let mut entries = Vec::new();
+        for topic in [self.downlink_topic(), self.weather_topic()] {
+            let Ok(entry) = mqtt::packet::SubEntry::new(topic.as_str(), opts) else {
+                self.phase = Phase::Closed;
+                return vec![Action::Close];
+            };
+            entries.push(entry);
+        }
         let Ok(packet_id) = self.connection.acquire_packet_id() else {
             self.phase = Phase::Closed;
             return vec![Action::Close];
         };
         let Ok(subscribe) = mqtt::packet::v5_0::Subscribe::builder()
             .packet_id(packet_id)
-            .entries(vec![entry])
+            .entries(entries)
             .build()
         else {
             self.phase = Phase::Closed;

@@ -19,3 +19,4 @@ pub mod replay;
 pub mod session;
 pub mod tls;
 pub mod uplink;
+pub mod weather;

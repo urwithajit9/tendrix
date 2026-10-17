@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **702 tests**.
+  `crates/terrarium`. The workspace is at **718 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -83,9 +83,20 @@ pure safety-critical core. Start with:
   presents the device certificate, proved by a real TLS 1.3 handshake
   against a `rustls` server over a duplex; `link` is the loop that
   joins session, uplink, replay and socket, driven in tests by a fake
-  broker. **Still to write: the weather fetch (HUB-054).** 👤 **and the
-  one thing no fake can prove — a P3-T04 device certificate against the
-  real EMQX in `make canopy-check`**, which is finding 43's shape.
+  broker. `weather` does HUB-054: the retained outlook from
+  `down/weather`, passed through verbatim for `hub/weather`, with the
+  stale, future-dated and not-newer ones refused. 👤 **What is left is
+  the one thing no fake can prove — a P3-T04 device certificate against
+  the real EMQX in `make canopy-check`**, which is finding 43's shape.
+* **HUB-027 measures the wrong age.** `cambium-svc` stamps the weather
+  outlook with its own receive time and drops the `at` Canopy set, so
+  the six-hour rule times how long Cambium has had the message rather
+  than how old the forecast is. `hub/weather` is retained, so a Cambium
+  restart re-stamps a day-old forecast as fresh, and a stuck "rain
+  expected" holds watering. Pollen refuses stale outlooks, which closes
+  the common case but not that one. The fix is for
+  `From<v1::WeatherOutlook>` to carry `at`; it changes HUB-027's
+  traceability and an existing test, so it needs its own task.
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

@@ -15,6 +15,8 @@
 
 use std::time::Duration;
 
+use prost::Message as _;
+
 use tendrix_genome::v1 as pb;
 use tendrix_pollen::link::{Link, Outcome};
 use tendrix_pollen::uplink::Uplink;
@@ -74,7 +76,8 @@ impl FakeBroker {
 
         let subscribe = self.read().await;
         assert_eq!(subscribe.first(), Some(&0x82), "a SUBSCRIBE");
-        self.write(&[0x90, 0x04, 0x00, 0x01, 0x00, 0x01]).await;
+        self.write(&[0x90, 0x05, 0x00, 0x01, 0x00, 0x01, 0x01])
+            .await;
     }
 
     fn hang_up(self) {
@@ -331,6 +334,93 @@ async fn a_command_from_the_broker_comes_back_out() {
         vec![b"a signed command".to_vec()],
         "straight through to the verifier, unexamined"
     );
+}
+
+/// HUB-054, end to end on the hub side: an outlook arrives from Canopy
+/// and comes back out for `hub/weather`.
+#[tokio::test]
+async fn an_outlook_from_canopy_comes_back_out_for_the_local_broker() {
+    let (db, _dir) = rings().await;
+    let (hub_io, mut broker) = pair();
+    let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let outlook = pb::WeatherOutlook {
+        at: now_s,
+        rain_next_12h_mm: 8.0,
+        max_temp_next_24h_c: Some(31.0),
+    }
+    .encode_to_vec();
+
+    let handle = tokio::spawn({
+        let outlook = outlook.clone();
+        async move {
+            let mut up = Uplink::new();
+            let _ = link.run(hub_io, &db, &mut up).await;
+            let _ = outlook;
+            link
+        }
+    });
+
+    broker.accept().await;
+    broker
+        .write(&publish_to("canopy/yjj-home/down/weather", &outlook))
+        .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    broker.hang_up();
+
+    let mut link = handle.await.expect("the task");
+    assert_eq!(
+        link.take_outlooks(),
+        vec![outlook],
+        "passed through byte for byte, for hub/weather"
+    );
+    assert_eq!(link.outlook().map(|o| o.at), Some(now_s));
+    assert!(
+        link.take_outlooks().is_empty(),
+        "and taken once, not handed out again"
+    );
+}
+
+/// A stale outlook must not reach `hub/weather`. Cambium stamps a
+/// retained message with its own receive time, so one that is already
+/// past its six hours would never expire once it got there.
+#[tokio::test]
+async fn a_stale_outlook_does_not_reach_the_local_broker() {
+    let (db, _dir) = rings().await;
+    let (hub_io, mut broker) = pair();
+    let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let old = pb::WeatherOutlook {
+        at: now_s - 7 * 60 * 60,
+        rain_next_12h_mm: 8.0,
+        max_temp_next_24h_c: None,
+    }
+    .encode_to_vec();
+
+    let handle = tokio::spawn(async move {
+        let mut up = Uplink::new();
+        let _ = link.run(hub_io, &db, &mut up).await;
+        link
+    });
+
+    broker.accept().await;
+    broker
+        .write(&publish_to("canopy/yjj-home/down/weather", &old))
+        .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    broker.hang_up();
+
+    let mut link = handle.await.expect("the task");
+    assert!(link.take_outlooks().is_empty());
+    assert_eq!(link.outlook(), None, "and nothing is held");
 }
 
 // --- events --------------------------------------------------------------

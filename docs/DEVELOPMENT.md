@@ -1330,6 +1330,28 @@ empty log satisfied them. Each is now gated on something that must be
 present (the address just registered), so "nothing found" is reported as
 "could not be searched" rather than as a pass.
 
+**The weather outlook is the only input that can stop watering
+altogether, and the hub had no guard on it.** `RainExpected` is a hold,
+so an outlook that says rain and never expires is a garden that is never
+watered — and "never expires" is exactly what a timestamp in the future
+means, because staleness is measured against it. HUB-054 is three lines
+of plumbing and one decision: what not to pass on. Stale, dated in the
+future, or not newer than what is held.
+
+Writing it found a defect further down the chain. `cambium-svc` stamps
+the outlook with its own receive time and discards the `at` Canopy set
+— `seed::decide::WeatherOutlook` has no timestamp field at all — so
+HUB-027's six hours measures how long Cambium has had the message, not
+how old the forecast is. On its own that is defensible. With
+`hub/weather` retained it is not: every Cambium restart re-stamps
+whatever is sitting there as fresh, so a forecast from a Canopy that
+went quiet last week is treated as current, for ever.
+
+Pollen refusing stale outlooks closes the common case and not that one.
+The real fix is for `From<v1::WeatherOutlook>` to carry `at`, which
+changes what HUB-027's traceability entry points at and rewrites an
+existing test, so it is recorded rather than smuggled into P3-T08.
+
 **Three bugs in the I/O driver, all of which stall rather than break.**
 The loop that joins the session to a socket was written last and was
 wrong three times, and every failure had the same shape: the hub stays

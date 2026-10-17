@@ -118,6 +118,68 @@ fn the_session_is_not_ready_until_the_subscription_is_acknowledged() {
     assert_eq!(s.phase(), Phase::Ready);
 }
 
+/// HUB-053 and HUB-054 are one round trip, so a broker cannot leave the
+/// session subscribed to one and not the other while looking fine.
+#[test]
+fn the_subscribe_names_both_downlinks() {
+    let mut s = session();
+    s.open(NOW);
+    let bytes = written(&s.received(&connack(0), NOW));
+
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(text.contains("canopy/yjj-home/down/cmd"), "{text}");
+    assert!(text.contains("canopy/yjj-home/down/weather"), "{text}");
+}
+
+/// Granting one and refusing the other is the case a single return code
+/// cannot express and a careless check would miss. A hub subscribed to
+/// commands but not weather waters on a schedule for ever and looks
+/// entirely healthy doing it.
+#[test]
+fn a_subscription_granted_only_in_part_closes_the_session() {
+    let mut s = session();
+    s.open(NOW);
+    s.received(&connack(0), NOW);
+
+    let actions = s.received(&suback_partly_refused(), NOW);
+    assert!(asked_to_close(&actions));
+    assert_ne!(s.phase(), Phase::Ready);
+}
+
+#[test]
+fn an_outlook_on_the_weather_topic_is_handed_up() {
+    let mut s = session();
+    ready(&mut s);
+
+    let actions = s.received(
+        &publish_to("canopy/yjj-home/down/weather", b"an outlook"),
+        NOW,
+    );
+    let delivered: Vec<&[u8]> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Weather(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(delivered, vec![b"an outlook".as_slice()]);
+}
+
+#[test]
+fn an_outlook_is_not_mistaken_for_a_command() {
+    let mut s = session();
+    ready(&mut s);
+
+    let actions = s.received(
+        &publish_to("canopy/yjj-home/down/weather", b"an outlook"),
+        NOW,
+    );
+    assert!(
+        !actions.iter().any(|a| matches!(a, Action::Command(_))),
+        "nothing from the weather topic reaches the verifier"
+    );
+}
+
 /// A broker can accept the certificate and still refuse the
 /// subscription: the ACL is a separate decision. A hub that read that as
 /// success would publish happily for ever and never receive a command,
@@ -414,14 +476,19 @@ fn connack(reason: u8) -> Vec<u8> {
     vec![0x20, 0x03, 0x00, reason, 0x00]
 }
 
+/// SUBACK for packet id 1, granting both subscriptions at QoS 1.
 fn suback() -> Vec<u8> {
-    // SUBACK for packet id 1, no properties, granted QoS 1.
-    vec![0x90, 0x04, 0x00, 0x01, 0x00, 0x01]
+    vec![0x90, 0x05, 0x00, 0x01, 0x00, 0x01, 0x01]
 }
 
-/// SUBACK whose one return code is 0x87, Not authorized.
+/// The downlink granted, the weather refused.
+fn suback_partly_refused() -> Vec<u8> {
+    vec![0x90, 0x05, 0x00, 0x01, 0x00, 0x01, 0x87]
+}
+
+/// SUBACK refusing both.
 fn suback_refused() -> Vec<u8> {
-    vec![0x90, 0x04, 0x00, 0x01, 0x00, 0x87]
+    vec![0x90, 0x05, 0x00, 0x01, 0x00, 0x87, 0x87]
 }
 
 fn publish_to(topic: &str, payload: &[u8]) -> Vec<u8> {

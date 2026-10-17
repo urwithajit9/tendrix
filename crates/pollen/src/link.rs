@@ -20,6 +20,7 @@ use tendrix_rings::{Rings, RingsError};
 use crate::replay::Replay;
 use crate::session::{Action, Session, SessionError, TimerKind};
 use crate::uplink::Uplink;
+use crate::weather::{self, Weather};
 
 /// Which Rings stream the uplink drains.
 const STREAM: &str = "canopy";
@@ -65,6 +66,13 @@ pub struct Link {
     /// session names a delay; turning that into an instant is this
     /// side's job, because the session has no clock.
     pending_timers: PendingTimers,
+    /// HUB-054. Holds what Canopy last said about the weather and
+    /// decides what is worth passing on.
+    weather: Weather,
+    /// Outlooks to republish on `hub/weather`, retained, oldest first.
+    /// Taken by the service that owns the local broker connection —
+    /// this one only has Canopy's.
+    outlooks: VecDeque<Vec<u8>>,
 }
 
 impl Link {
@@ -76,6 +84,8 @@ impl Link {
             replay: Replay::new(STREAM),
             commands: VecDeque::new(),
             pending_timers: Vec::new(),
+            weather: Weather::default(),
+            outlooks: VecDeque::new(),
         })
     }
 
@@ -88,6 +98,21 @@ impl Link {
     /// Takes the commands received so far.
     pub fn take_commands(&mut self) -> Vec<Vec<u8>> {
         self.commands.drain(..).collect()
+    }
+
+    /// Takes the outlooks to publish on [`weather::LOCAL_TOPIC`],
+    /// retained (HUB-054).
+    ///
+    /// Handed over rather than published here: `hub/weather` is on the
+    /// hub's own broker and this type holds the connection to Canopy's.
+    pub fn take_outlooks(&mut self) -> Vec<Vec<u8>> {
+        self.outlooks.drain(..).collect()
+    }
+
+    /// What Canopy last said about the weather, if anything.
+    #[must_use]
+    pub fn outlook(&self) -> Option<weather::Outlook> {
+        self.weather.latest()
     }
 
     /// How long to wait before calling [`Link::run`] again.
@@ -265,10 +290,37 @@ impl Link {
                     return Ok(false);
                 }
                 Action::Command(bytes) => self.commands.push_back(bytes),
+                Action::Weather(bytes) => {
+                    // The clock here is Unix seconds, which the outlook
+                    // is stamped in — not the link's own milliseconds.
+                    let now_s = unix_now_s();
+                    match self.weather.accept(&bytes, now_s) {
+                        Ok(republish) => self.outlooks.push_back(republish),
+                        Err(reason) => {
+                            tracing::debug!(
+                                reason = reason.name(),
+                                "the outlook from Canopy was not passed on"
+                            );
+                        }
+                    }
+                }
             }
         }
         Ok(true)
     }
+}
+
+/// The wall clock, in Unix seconds, for the one thing that needs it.
+///
+/// Everything else in Pollen takes `now` as a parameter, which is what
+/// makes it testable. The outlook cannot: it is stamped in Unix seconds
+/// by another machine, and comparing that to a duration since this
+/// process started would be meaningless. The comparison itself lives in
+/// `weather`, where a test can supply any clock it likes.
+fn unix_now_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Timers the session has asked for, waiting to be armed.
