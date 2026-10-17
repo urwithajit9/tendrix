@@ -15,7 +15,9 @@ use std::collections::VecDeque;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::time::{Duration, Instant};
 
+use tendrix_genome::v1 as pb;
 use tendrix_rings::{Rings, RingsError};
+use tokio::sync::mpsc;
 
 use crate::replay::Replay;
 use crate::session::{Action, Session, SessionError, TimerKind};
@@ -31,6 +33,29 @@ const STREAM: &str = "canopy";
 /// twenty milliseconds — are checked between reads, so this bounds how
 /// late a publish can be when the broker is silent.
 const TICK: Duration = Duration::from_millis(20);
+
+/// An action, notification, safety state or command outcome, handed
+/// over by the service for `up/event`.
+///
+/// Readings are deliberately *not* on this channel. `tendrix-rings`
+/// records every one of them, and [`crate::replay::Replay`] walks Rings
+/// with a cursor that moves only on a confirmed publish — so Rings is
+/// the complete source and the exactly-once one. A second live path
+/// would send every reading twice, since nothing would advance the
+/// cursor past what it had sent.
+pub type Upload = pb::CloudEvent;
+
+/// Something for the hub's own broker, which this type cannot reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToHub {
+    /// A signed command from Canopy, exactly as it arrived.
+    /// [`crate::downlink::Downlink`] rules on it; nothing here looks
+    /// inside.
+    Command(Vec<u8>),
+    /// A weather outlook worth republishing on `hub/weather`, retained,
+    /// byte for byte (HUB-054).
+    Outlook(Vec<u8>),
+}
 
 /// Why the loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +83,13 @@ pub enum LinkError {
 pub struct Link {
     session: Session,
     replay: Replay,
+    /// What goes up, kept across reconnections.
+    ///
+    /// Owned here rather than passed in, because an alarm raised while
+    /// the link is down is exactly the one worth keeping: a fresh
+    /// `Uplink` per connection would drop it on the floor the moment
+    /// the socket did.
+    uplink: Uplink,
     /// Signed commands that arrived, oldest first, for
     /// [`crate::downlink::Downlink`] to rule on. Nothing here looks
     /// inside them.
@@ -82,6 +114,7 @@ impl Link {
         Ok(Self {
             session: Session::new(site_id, client_id)?,
             replay: Replay::new(STREAM),
+            uplink: Uplink::new(),
             commands: VecDeque::new(),
             pending_timers: Vec::new(),
             weather: Weather::default(),
@@ -135,7 +168,8 @@ impl Link {
         &mut self,
         mut stream: S,
         rings: &Rings,
-        up: &mut Uplink,
+        uploads: &mut mpsc::Receiver<Upload>,
+        to_hub: &mpsc::Sender<ToHub>,
     ) -> Result<Outcome, LinkError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
@@ -149,7 +183,7 @@ impl Link {
             .carry_out(actions, &mut stream, rings, &mut outcome)
             .await?
         {
-            return self.ended(rings, outcome);
+            return self.ended(outcome, to_hub);
         }
 
         let mut deadlines = Timers::default();
@@ -157,15 +191,31 @@ impl Link {
         loop {
             // Anything the uplink will give up now, paced by its own
             // clock rather than by how often the broker speaks.
-            if !self
-                .pump(up, rings, &mut stream, &mut outcome, now())
-                .await?
-            {
+            if !self.pump(rings, &mut stream, &mut outcome, now()).await? {
                 break;
             }
-            self.replay.top_up(rings, up).await?;
+            self.replay.top_up(rings, &mut self.uplink).await?;
+            self.hand_over(to_hub);
 
-            match tokio::time::timeout(TICK, stream.read(&mut buf)).await {
+            // Reading the socket and taking work from the service are
+            // the same wait. A separate task for the uploads would need
+            // the uplink behind a lock, and the lock would be held
+            // across a publish.
+            let read = tokio::time::timeout(TICK, stream.read(&mut buf));
+            let event = tokio::select! {
+                biased;
+                upload = uploads.recv() => {
+                    match upload {
+                        Some(event) => self.uplink.event(event),
+                        // The service is gone; so is the reason to run.
+                        None => break,
+                    }
+                    continue;
+                }
+                read = read => read,
+            };
+
+            match event {
                 // A clean end: the broker closed the connection.
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
@@ -187,21 +237,53 @@ impl Link {
                             .carry_out(actions, &mut stream, rings, &mut outcome)
                             .await?
                         {
-                            return self.ended(rings, outcome);
+                            return self.ended(outcome, to_hub);
                         }
                     }
                 }
             }
             deadlines.absorb(&mut self.pending_timers);
         }
-        self.ended(rings, outcome)
+        self.ended(outcome, to_hub)
     }
 
-    fn ended(&mut self, _rings: &Rings, outcome: Outcome) -> Result<Outcome, LinkError> {
+    /// Passes on what arrived from Canopy. Dropped if the service has
+    /// gone, which is the same as there being nobody to act on it.
+    fn hand_over(&mut self, to_hub: &mpsc::Sender<ToHub>) {
+        for bytes in self.commands.drain(..) {
+            let _ = to_hub.try_send(ToHub::Command(bytes));
+        }
+        for bytes in self.outlooks.drain(..) {
+            let _ = to_hub.try_send(ToHub::Outlook(bytes));
+        }
+    }
+
+    fn ended(
+        &mut self,
+        outcome: Outcome,
+        to_hub: &mpsc::Sender<ToHub>,
+    ) -> Result<Outcome, LinkError> {
+        // Belt and braces, and labelled as such: no test reaches this.
+        // The hand-over at the top of each pass covers every path that
+        // can be provoked, because a pass that reads bytes always
+        // reaches the next one. What is left is a pass that queues a
+        // command and then breaks inside `carry_out` — which needs the
+        // broker to send a command and something that closes the
+        // session in one segment, and a DISCONNECT does not do it.
+        // Kept because the queues survive on `self`, so without this
+        // the command would go out on the *next* connection, and a
+        // command with a sixty-second window delivered later is a
+        // command that was lost with extra steps.
+        self.hand_over(to_hub);
         // Batches handed to a session that no longer exists will never
         // be confirmed. Rings still has them — the cursor never moved —
         // so putting them back is the whole of the recovery.
         self.replay.connection_lost();
+        // And drop the batches it had queued. Rings still holds every
+        // reading in them — the cursor moved for none — so leaving them
+        // in the uplink would put each one on the wire twice: once from
+        // the stale copy and once from the re-read.
+        self.uplink.forget_replayed();
         self.session.closed(0);
         Ok(outcome)
     }
@@ -211,7 +293,6 @@ impl Link {
     /// Returns false when the connection is finished.
     async fn pump<S>(
         &mut self,
-        up: &mut Uplink,
         rings: &Rings,
         stream: &mut S,
         outcome: &mut Outcome,
@@ -239,7 +320,7 @@ impl Link {
         // was ever published. A paced component given a clock that does
         // not advance simply stops, silently.
         loop {
-            let Some(message) = up.poll(now_ms) else {
+            let Some(message) = self.uplink.poll(now_ms) else {
                 return Ok(true);
             };
             let actions = match self

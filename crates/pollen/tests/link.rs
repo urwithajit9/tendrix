@@ -18,12 +18,12 @@ use std::time::Duration;
 use prost::Message as _;
 
 use tendrix_genome::v1 as pb;
-use tendrix_pollen::link::{Link, Outcome};
-use tendrix_pollen::uplink::Uplink;
+use tendrix_pollen::link::{Link, Outcome, ToHub, Upload};
 use tendrix_rings::{Reading, ReadingKind, Rings};
 use tendrix_seed::time::Ts;
 use tendrix_seed::SensorId;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::mpsc;
 
 const SITE: &str = "yjj-home";
 const T0: Ts = Ts(1_792_000_000);
@@ -63,6 +63,19 @@ impl FakeBroker {
         buf
     }
 
+    /// Reads whatever has arrived, or `Err` once nothing does.
+    async fn try_read(&mut self, patience: Duration) -> Result<Vec<u8>, ()> {
+        let mut buf = vec![0u8; 4096];
+        match tokio::time::timeout(patience, self.io.read(&mut buf)).await {
+            Ok(Ok(0)) | Err(_) => Err(()),
+            Ok(Ok(n)) => {
+                buf.truncate(n);
+                Ok(buf)
+            }
+            Ok(Err(_)) => Err(()),
+        }
+    }
+
     async fn write(&mut self, bytes: &[u8]) {
         self.io.write_all(bytes).await.expect("writable");
         self.io.flush().await.expect("flushable");
@@ -85,6 +98,27 @@ impl FakeBroker {
     }
 }
 
+/// The two channels the service would own.
+fn wiring() -> (
+    mpsc::Sender<Upload>,
+    mpsc::Receiver<Upload>,
+    mpsc::Sender<ToHub>,
+    mpsc::Receiver<ToHub>,
+) {
+    let (up_tx, up_rx) = mpsc::channel(64);
+    let (hub_tx, hub_rx) = mpsc::channel(64);
+    (up_tx, up_rx, hub_tx, hub_rx)
+}
+
+/// Everything the link handed back for the hub's own broker.
+fn drained(rx: &mut mpsc::Receiver<ToHub>) -> Vec<ToHub> {
+    let mut out = Vec::new();
+    while let Ok(item) = rx.try_recv() {
+        out.push(item);
+    }
+    out
+}
+
 fn pair() -> (tokio::io::DuplexStream, FakeBroker) {
     let (hub, broker) = tokio::io::duplex(64 * 1024);
     (hub, FakeBroker { io: broker })
@@ -97,11 +131,9 @@ async fn the_link_connects_and_subscribes() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
-    let running = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        link.run(hub_io, &db, &mut up).await
-    });
+    let running = tokio::spawn(async move { link.run(hub_io, &db, &mut up_rx, &hub_tx).await });
 
     broker.accept().await;
     broker.hang_up();
@@ -122,6 +154,7 @@ async fn a_refused_certificate_ends_the_connection() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
     let serving = tokio::spawn(async move {
         let connect = broker.read().await;
@@ -135,11 +168,13 @@ async fn a_refused_certificate_ends_the_connection() {
         tokio::time::sleep(Duration::from_secs(30)).await;
     });
 
-    let mut up = Uplink::new();
-    let outcome = tokio::time::timeout(Duration::from_secs(1), link.run(hub_io, &db, &mut up))
-        .await
-        .expect("the link must leave a refused connection, not wait it out")
-        .expect("no error");
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(1),
+        link.run(hub_io, &db, &mut up_rx, &hub_tx),
+    )
+    .await
+    .expect("the link must leave a refused connection, not wait it out")
+    .expect("no error");
 
     assert_eq!(outcome, Outcome::Refused);
     serving.abort();
@@ -150,16 +185,20 @@ async fn a_refused_certificate_ends_the_connection() {
 async fn repeated_failures_lengthen_the_wait() {
     let (db, _dir) = rings().await;
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
-    let mut up = Uplink::new();
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
     let (hub_io, broker) = pair();
     broker.hang_up();
-    link.run(hub_io, &db, &mut up).await.expect("run");
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("run");
     let first = link.reconnect_delay();
 
     let (hub_io, broker) = pair();
     broker.hang_up();
-    link.run(hub_io, &db, &mut up).await.expect("run");
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("run");
 
     assert!(
         link.reconnect_delay() > first,
@@ -180,9 +219,9 @@ async fn a_backlog_in_rings_reaches_the_broker() {
 
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
     let handle = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        let r = link.run(hub_io, &db, &mut up).await;
+        let r = link.run(hub_io, &db, &mut up_rx, &hub_tx).await;
         (r, db)
     });
 
@@ -221,9 +260,9 @@ async fn a_backlog_that_never_went_is_still_pending() {
 
     let (hub_io, broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
     let handle = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        let r = link.run(hub_io, &db, &mut up).await;
+        let r = link.run(hub_io, &db, &mut up_rx, &hub_tx).await;
         (r, db)
     });
 
@@ -259,7 +298,7 @@ async fn a_batch_queued_on_a_dead_connection_goes_out_on_the_next() {
         db.record_reading(reading(1, T0 + n)).await.expect("record");
     }
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
-    let mut up = Uplink::new();
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
     // First connection: the broker reads the CONNECT and dies, so the
     // batch is queued and in flight but nothing is published.
@@ -269,7 +308,9 @@ async fn a_batch_queued_on_a_dead_connection_goes_out_on_the_next() {
         assert_eq!(connect.first(), Some(&0x10));
         broker.hang_up();
     });
-    link.run(hub_io, &db, &mut up).await.expect("first run");
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("first run");
     first.await.expect("the broker task");
 
     assert_eq!(
@@ -289,8 +330,9 @@ async fn a_batch_queued_on_a_dead_connection_goes_out_on_the_next() {
         broker.hang_up();
         publish
     });
-    let mut up = Uplink::new();
-    link.run(hub_io, &db, &mut up).await.expect("second run");
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("second run");
 
     let publish = second.await.expect("the broker task");
     let text = String::from_utf8_lossy(&publish).to_string();
@@ -307,6 +349,122 @@ async fn a_batch_queued_on_a_dead_connection_goes_out_on_the_next() {
     );
 }
 
+/// A reading goes out once across a reconnection, not twice.
+///
+/// The uplink now outlives the connection, so an alarm raised while the
+/// link was down survives — and a replay batch queued on the dead
+/// connection must *not*, because Rings still holds every reading in it
+/// and the next top-up reads them again. Keeping both copies puts every
+/// reading on the wire twice.
+#[tokio::test]
+async fn a_reconnect_does_not_send_the_backlog_twice() {
+    let (db, _dir) = rings().await;
+    for n in 0..3 {
+        db.record_reading(reading(1, T0 + n)).await.expect("record");
+    }
+    let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
+
+    // One connection that queues the batch and dies before publishing.
+    let (hub_io, mut broker) = pair();
+    let first = tokio::spawn(async move {
+        let _connect = broker.read().await;
+        broker.hang_up();
+    });
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("first run");
+    first.await.expect("the broker task");
+
+    // One that works, reading everything the hub sends.
+    let (hub_io, mut broker) = pair();
+    let second = tokio::spawn(async move {
+        broker.accept().await;
+        let mut sent = Vec::new();
+        // Keep reading until the hub goes quiet. A second copy of the
+        // batch would arrive 20 ms after the first.
+        while let Ok(bytes) = broker.try_read(Duration::from_millis(300)).await {
+            sent.extend(bytes);
+        }
+        broker.hang_up();
+        sent
+    });
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("second run");
+    let sent = second.await.expect("the broker task");
+
+    let batches = String::from_utf8_lossy(&sent)
+        .matches("canopy/yjj-home/up/telemetry")
+        .count();
+    assert_eq!(batches, 1, "one batch on the wire, not two");
+    assert!(
+        db.pending_readings("canopy", 10)
+            .await
+            .expect("pending")
+            .is_empty(),
+        "and the backlog is clear"
+    );
+}
+
+/// An alarm raised while the link was down is delivered when it comes
+/// back.
+///
+/// The other half of the rule above, and the reason the uplink outlives
+/// the connection. A replay batch is dropped on a lost connection
+/// because Rings still has it; an event is kept because **nothing
+/// else does**. A hub that lost the one notification worth sending,
+/// every time the link flapped, would look like a hub with nothing to
+/// report.
+#[tokio::test]
+async fn an_event_survives_a_lost_connection() {
+    let (db, _dir) = rings().await;
+    let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
+
+    up_tx
+        .try_send(pb::CloudEvent {
+            event: Some(pb::cloud_event::Event::Notification(pb::Notification {
+                at: T0.0,
+                kind: Some(pb::notification::Kind::ZoneDry(pb::notification::ZoneDry {
+                    zone: Some(pb::ZoneId { value: 4 }),
+                    pct: 9.0,
+                })),
+            })),
+        })
+        .expect("raise an alarm while offline");
+
+    // A connection that never completes its handshake, so the alarm
+    // cannot go out on it.
+    let (hub_io, mut broker) = pair();
+    let first = tokio::spawn(async move {
+        let _connect = broker.read().await;
+        broker.hang_up();
+    });
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("first run");
+    first.await.expect("the broker task");
+
+    // The next one must carry it.
+    let (hub_io, mut broker) = pair();
+    let second = tokio::spawn(async move {
+        broker.accept().await;
+        let publish = broker.read().await;
+        broker.hang_up();
+        publish
+    });
+    link.run(hub_io, &db, &mut up_rx, &hub_tx)
+        .await
+        .expect("second run");
+
+    let publish = second.await.expect("the broker task");
+    assert!(
+        String::from_utf8_lossy(&publish).contains("canopy/yjj-home/up/event"),
+        "the alarm raised during the outage went out on the next link"
+    );
+}
+
 // --- downlink ------------------------------------------------------------
 
 #[tokio::test]
@@ -314,10 +472,10 @@ async fn a_command_from_the_broker_comes_back_out() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, mut hub_rx) = wiring();
 
     let handle = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        let r = link.run(hub_io, &db, &mut up).await;
+        let r = link.run(hub_io, &db, &mut up_rx, &hub_tx).await;
         (r, link)
     });
 
@@ -328,10 +486,10 @@ async fn a_command_from_the_broker_comes_back_out() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     broker.hang_up();
 
-    let (_, link) = handle.await.expect("the task");
+    let (_, _link) = handle.await.expect("the task");
     assert_eq!(
-        link.commands(),
-        vec![b"a signed command".to_vec()],
+        drained(&mut hub_rx),
+        vec![ToHub::Command(b"a signed command".to_vec())],
         "straight through to the verifier, unexamined"
     );
 }
@@ -343,6 +501,7 @@ async fn an_outlook_from_canopy_comes_back_out_for_the_local_broker() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, mut hub_rx) = wiring();
 
     let now_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -358,8 +517,7 @@ async fn an_outlook_from_canopy_comes_back_out_for_the_local_broker() {
     let handle = tokio::spawn({
         let outlook = outlook.clone();
         async move {
-            let mut up = Uplink::new();
-            let _ = link.run(hub_io, &db, &mut up).await;
+            let _ = link.run(hub_io, &db, &mut up_rx, &hub_tx).await;
             let _ = outlook;
             link
         }
@@ -372,16 +530,16 @@ async fn an_outlook_from_canopy_comes_back_out_for_the_local_broker() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     broker.hang_up();
 
-    let mut link = handle.await.expect("the task");
+    let link = handle.await.expect("the task");
     assert_eq!(
-        link.take_outlooks(),
-        vec![outlook],
+        drained(&mut hub_rx),
+        vec![ToHub::Outlook(outlook)],
         "passed through byte for byte, for hub/weather"
     );
     assert_eq!(link.outlook().map(|o| o.at), Some(now_s));
     assert!(
-        link.take_outlooks().is_empty(),
-        "and taken once, not handed out again"
+        drained(&mut hub_rx).is_empty(),
+        "and handed over once, not again"
     );
 }
 
@@ -393,6 +551,7 @@ async fn a_stale_outlook_does_not_reach_the_local_broker() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, mut hub_rx) = wiring();
 
     let now_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -406,8 +565,7 @@ async fn a_stale_outlook_does_not_reach_the_local_broker() {
     .encode_to_vec();
 
     let handle = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        let _ = link.run(hub_io, &db, &mut up).await;
+        let _ = link.run(hub_io, &db, &mut up_rx, &hub_tx).await;
         link
     });
 
@@ -418,9 +576,42 @@ async fn a_stale_outlook_does_not_reach_the_local_broker() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     broker.hang_up();
 
-    let mut link = handle.await.expect("the task");
-    assert!(link.take_outlooks().is_empty());
+    let link = handle.await.expect("the task");
+    assert!(drained(&mut hub_rx).is_empty());
     assert_eq!(link.outlook(), None, "and nothing is held");
+}
+
+/// A command delivered in the same breath as the broker saying goodbye
+/// is still a command.
+///
+/// This does **not** reach the flush in `ended` — removing that flush
+/// leaves this test green, which is how it was found out. A DISCONNECT
+/// in the same segment as the PUBLISH does not end the pass before the
+/// hand-over at the top of the next one. The flush stays as labelled
+/// belt and braces; what this test actually pins is the ordinary path,
+/// which is worth pinning on its own.
+#[tokio::test]
+async fn a_command_arriving_as_the_broker_disconnects_is_not_lost() {
+    let (db, _dir) = rings().await;
+    let (hub_io, mut broker) = pair();
+    let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, mut hub_rx) = wiring();
+
+    let handle = tokio::spawn(async move { link.run(hub_io, &db, &mut up_rx, &hub_tx).await });
+
+    broker.accept().await;
+    let mut together = publish_to("canopy/yjj-home/down/cmd", b"the last command");
+    together.extend_from_slice(&[0xE0, 0x00]); // DISCONNECT, no reason
+    broker.write(&together).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    broker.hang_up();
+
+    let _ = handle.await.expect("the task");
+    assert_eq!(
+        drained(&mut hub_rx),
+        vec![ToHub::Command(b"the last command".to_vec())],
+        "the command arrived before the goodbye and must survive it"
+    );
 }
 
 // --- events --------------------------------------------------------------
@@ -430,10 +621,11 @@ async fn an_event_queued_before_the_handshake_still_goes() {
     let (db, _dir) = rings().await;
     let (hub_io, mut broker) = pair();
     let mut link = Link::new(SITE, "hub-3f9a").expect("a link");
+    let (_up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
-    let handle = tokio::spawn(async move {
-        let mut up = Uplink::new();
-        up.event(pb::CloudEvent {
+    // Queued before the handshake, by the service, on the channel.
+    _up_tx
+        .try_send(pb::CloudEvent {
             event: Some(pb::cloud_event::Event::Notification(pb::Notification {
                 at: T0.0,
                 kind: Some(pb::notification::Kind::ZoneDry(pb::notification::ZoneDry {
@@ -441,9 +633,10 @@ async fn an_event_queued_before_the_handshake_still_goes() {
                     pct: 11.0,
                 })),
             })),
-        });
-        link.run(hub_io, &db, &mut up).await
-    });
+        })
+        .expect("queue an alarm");
+
+    let handle = tokio::spawn(async move { link.run(hub_io, &db, &mut up_rx, &hub_tx).await });
 
     broker.accept().await;
     let publish = broker.read().await;

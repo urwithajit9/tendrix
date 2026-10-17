@@ -22,9 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
-use tendrix_pollen::link::Link;
+use tendrix_pollen::link::{Link, ToHub};
 use tendrix_pollen::tls;
-use tendrix_pollen::uplink::Uplink;
 use tendrix_rings::{Reading, ReadingKind, Rings};
 use tendrix_seed::time::Ts;
 use tendrix_seed::SensorId;
@@ -171,14 +170,29 @@ async fn run(args: &Args) -> Result<u64, (Stage, String)> {
 
     let mut link =
         Link::new(&args.site, &args.client_id).map_err(|e| (Stage::Session, e.to_string()))?;
-    let mut uplink = Uplink::new();
+    // The channels a service would own. Nothing is pushed up by hand:
+    // the readings seeded above reach Canopy through Rings and the
+    // replay cursor, which is the path a hub actually uses.
+    let (_uploads_tx, mut uploads) = tokio::sync::mpsc::channel(16);
+    let (to_hub, mut from_canopy) = tokio::sync::mpsc::channel(64);
+
     // The link runs until the broker goes away, which it will not; the
     // deadline is what ends this.
     let _ = tokio::time::timeout(
         Duration::from_secs(args.seconds),
-        link.run(stream, &rings, &mut uplink),
+        link.run(stream, &rings, &mut uploads, &to_hub),
     )
     .await;
+
+    let mut commands = 0;
+    let mut outlooks = 0;
+    while let Ok(item) = from_canopy.try_recv() {
+        match item {
+            ToHub::Command(_) => commands += 1,
+            ToHub::Outlook(_) => outlooks += 1,
+        }
+    }
+    println!("connect: {commands} command(s), {outlooks} outlook(s) from Canopy");
 
     let left = rings
         .pending_readings("canopy", 1_000)

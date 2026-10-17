@@ -173,6 +173,18 @@ impl Uplink {
         self.closed.push_back((pb::TelemetryBatch { items }, mark));
     }
 
+    /// Forgets every queued batch that carries a mark.
+    ///
+    /// For a dropped connection. A marked batch came from the replay,
+    /// so Rings still has every reading in it — the cursor only moves
+    /// on a confirmed publish — and the next `top_up` will read them
+    /// again. Keeping both copies would send each reading twice.
+    ///
+    /// Events and live batches are untouched: nothing else holds them.
+    pub fn forget_replayed(&mut self) {
+        self.closed.retain(|(_, mark)| mark.is_none());
+    }
+
     /// Closes the open batch whatever its size.
     ///
     /// For the end of a replay and for a clean disconnect: without it the
