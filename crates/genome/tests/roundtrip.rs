@@ -231,15 +231,37 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
+    /// Not `survives`, which needs a `From<domain> for wire` — and there
+    /// deliberately is none for the outlook, because the wire message has
+    /// an `at` the domain type does not and a conversion could only
+    /// invent it. The one that existed filled in `at: 0`, and HUB-027
+    /// then aged every forecast from 1970 before the receiver quietly
+    /// replaced it with its own clock.
+    ///
+    /// So the trip is tested where it is real: the wire message keeps
+    /// every field, and the projection onto the domain type keeps the two
+    /// it is supposed to.
     #[test]
     fn weather_outlook_survives(
         rain in finite(),
         max_temp in proptest::option::of(finite()),
+        at in ts(),
     ) {
-        survives::<WeatherOutlook, v1::WeatherOutlook>(WeatherOutlook {
+        let sent = v1::WeatherOutlook {
+            at: at.0,
             rain_next_12h_mm: rain,
             max_temp_next_24h_c: max_temp,
-        });
+        };
+        let back = v1::WeatherOutlook::decode(sent.encode_to_vec().as_slice())
+            .expect("a message we just encoded");
+
+        prop_assert_eq!(back.at, at.0, "the timestamp HUB-027 ages it by");
+        prop_assert_eq!(back.rain_next_12h_mm, rain);
+        prop_assert_eq!(back.max_temp_next_24h_c, max_temp);
+
+        let domain = WeatherOutlook::from(back);
+        prop_assert_eq!(domain.rain_next_12h_mm, rain);
+        prop_assert_eq!(domain.max_temp_next_24h_c, max_temp);
     }
 
     #[test]

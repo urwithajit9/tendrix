@@ -275,6 +275,12 @@ async fn hold_and_away_survive_a_restart() {
 /// HUB-027: an outlook older than six hours is unknown, so no rain skip and no
 /// heat boost. Six days of wrong forecasts is what DEC-020 came from; acting on
 /// a stale one is the same mistake with less excuse.
+///
+/// Aged from the `at` Canopy stamped on it, **not** from when this process
+/// happened to receive it. `hub/weather` is retained, so a Cambium that
+/// restarts is handed whatever is sitting there — and timing from receipt
+/// meant a week-old forecast from a Canopy that had gone quiet was read as
+/// current, for ever.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_weather_outlook_is_treated_as_unknown() {
     let port = broker::start().await;
@@ -287,11 +293,7 @@ async fn a_stale_weather_outlook_is_treated_as_unknown() {
         rain_next_12h_mm: 8.0,
         max_temp_next_24h_c: Some(33.0),
     };
-    let msg = tendrix_hub_common::bus::Incoming {
-        topic: topics.weather(),
-        payload: v1::WeatherOutlook::from(outlook).encode_to_vec(),
-    };
-    let _ = svc.absorb(Ts(1_000), &msg);
+    let _ = svc.absorb(Ts(1_000), &weather_msg(&topics, &outlook, Ts(1_000)));
 
     let fresh = svc.weather_now(Ts(1_000 + 3_600));
     assert_eq!(fresh, outlook, "a fresh outlook was discarded");
@@ -302,10 +304,112 @@ async fn a_stale_weather_outlook_is_treated_as_unknown() {
         tendrix_seed::decide::WeatherOutlook::default(),
         "a seven-hour-old outlook is still being used"
     );
+}
+
+/// The retained message, and the whole reason the timestamp has to travel.
+///
+/// Cambium restarts and the broker hands it the outlook that was retained
+/// hours ago. Timed from receipt it is brand new; timed from `at` it is what
+/// it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retained_outlook_does_not_become_fresh_by_being_redelivered() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _b = bus(port, "cambium-8b").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let outlook = tendrix_seed::decide::WeatherOutlook {
+        rain_next_12h_mm: 8.0,
+        max_temp_next_24h_c: Some(33.0),
+    };
+    let forecast_at = Ts(100_000);
+    let restarted_at = Ts(100_000 + 7 * 3_600);
+
+    // Received now, forecast seven hours ago.
+    let _ = svc.absorb(restarted_at, &weather_msg(&topics, &outlook, forecast_at));
+
     assert_eq!(
-        stale.max_temp_next_24h_c, None,
-        "no heat boost on stale data"
+        svc.weather_now(restarted_at),
+        tendrix_seed::decide::WeatherOutlook::default(),
+        "a seven-hour-old forecast is unknown the moment it arrives, \
+         however recently it was delivered"
     );
+}
+
+/// An outlook that states no time cannot be aged, and HUB-027 is about age.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outlook_with_no_timestamp_is_not_used() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _b = bus(port, "cambium-8c").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let msg = tendrix_hub_common::bus::Incoming {
+        topic: topics.weather(),
+        payload: v1::WeatherOutlook {
+            at: 0,
+            rain_next_12h_mm: 8.0,
+            max_temp_next_24h_c: Some(33.0),
+        }
+        .encode_to_vec(),
+    };
+    let _ = svc.absorb(Ts(1_000), &msg);
+
+    assert_eq!(
+        svc.weather_now(Ts(1_000)),
+        tendrix_seed::decide::WeatherOutlook::default(),
+        "an outlook that cannot be shown to be fresh is unknown"
+    );
+}
+
+/// A forecast dated ahead of the hub's clock never ages, because age
+/// saturates at zero. If it says rain, nothing is watered until the clock
+/// catches up.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outlook_from_the_future_is_not_used() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let _b = bus(port, "cambium-8d").await;
+    let mut svc = service(dir.path(), &topics).await;
+
+    let outlook = tendrix_seed::decide::WeatherOutlook {
+        rain_next_12h_mm: 8.0,
+        max_temp_next_24h_c: Some(33.0),
+    };
+    let now = Ts(100_000);
+
+    // A little skew is ordinary and accepted.
+    let _ = svc.absorb(now, &weather_msg(&topics, &outlook, Ts(100_000 + 60)));
+    assert_eq!(svc.weather_now(now), outlook, "a minute of skew is fine");
+
+    // A day ahead is a wrong clock, and the shape that does lasting damage.
+    let mut svc = service(dir.path(), &topics).await;
+    let _ = svc.absorb(now, &weather_msg(&topics, &outlook, Ts(100_000 + 86_400)));
+    assert_eq!(
+        svc.weather_now(now),
+        tendrix_seed::decide::WeatherOutlook::default(),
+        "a forecast from tomorrow would hold watering for a day"
+    );
+}
+
+/// An outlook on `hub/weather`, stamped with when it was forecast.
+fn weather_msg(
+    topics: &Topics,
+    outlook: &tendrix_seed::decide::WeatherOutlook,
+    at: Ts,
+) -> tendrix_hub_common::bus::Incoming {
+    tendrix_hub_common::bus::Incoming {
+        topic: topics.weather(),
+        payload: v1::WeatherOutlook {
+            at: at.0,
+            rain_next_12h_mm: outlook.rain_next_12h_mm,
+            max_temp_next_24h_c: outlook.max_temp_next_24h_c,
+        }
+        .encode_to_vec(),
+    }
 }
 
 /// HUB-021: a new soil reading ticks immediately rather than waiting up to a

@@ -121,8 +121,15 @@ async fn a_retained_message_reaches_a_subscriber_that_arrives_afterwards() {
         rain_next_12h_mm: 6.0,
         max_temp_next_24h_c: Some(31.0),
     };
+    let forecast_at = tendrix_seed::time::Ts(1_792_000_000);
     publisher
-        .publish_weather(&topics.weather(), &outlook, Qos::AtLeastOnce, true)
+        .publish_weather(
+            &topics.weather(),
+            &outlook,
+            forecast_at,
+            Qos::AtLeastOnce,
+            true,
+        )
         .await
         .expect("publish retained weather");
 
@@ -137,7 +144,17 @@ async fn a_retained_message_reaches_a_subscriber_that_arrives_afterwards() {
         .await
         .expect("a retained message should be delivered on subscribe")
         .expect("bus open");
-    assert_eq!(got.weather().expect("decode weather"), outlook);
+    let (got_outlook, got_at) = got.weather().expect("decode weather");
+    assert_eq!(got_outlook, outlook);
+    // The timestamp is the point of a retained outlook. A subscriber
+    // arriving late has no idea how long the message has been sitting
+    // there, so the only thing that can tell it is the message, and
+    // HUB-027 is the rule that reads it.
+    assert_eq!(
+        got_at,
+        Some(forecast_at),
+        "a retained outlook must say when it was forecast"
+    );
 }
 
 /// A subscriber must not be handed messages from topics it did not ask for.

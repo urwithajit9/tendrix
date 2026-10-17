@@ -560,15 +560,19 @@ impl From<v1::PlantProfile> for PlantProfile {
 // Weather and decisions
 // ---------------------------------------------------------------------------
 
-impl From<WeatherOutlook> for v1::WeatherOutlook {
-    fn from(w: WeatherOutlook) -> Self {
-        Self {
-            at: 0,
-            rain_next_12h_mm: w.rain_next_12h_mm,
-            max_temp_next_24h_c: w.max_temp_next_24h_c,
-        }
-    }
-}
+// There is deliberately no `From<WeatherOutlook> for v1::WeatherOutlook`.
+//
+// `seed::decide::WeatherOutlook` is the *decision input* and has no
+// timestamp, correctly — `decide_watering` is given `now` separately.
+// The wire message does have one, and HUB-027 ages the forecast by it.
+// A `From` can only fill that field with a guess, and the one it used
+// to fill in was `at: 0`: every outlook published through it claimed to
+// have been forecast in 1970, which the receiver then ignored and
+// replaced with its own receive time. Both halves of that were wrong
+// and they cancelled out, which is why it survived.
+//
+// Callers state when the forecast was made. `Bus::publish_weather`
+// takes it as an argument.
 
 impl From<v1::WeatherOutlook> for WeatherOutlook {
     fn from(w: v1::WeatherOutlook) -> Self {

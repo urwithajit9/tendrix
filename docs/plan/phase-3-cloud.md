@@ -262,17 +262,17 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   one SUBSCRIBE, so a broker cannot grant commands and refuse weather
   while the hub looks healthy. What it refuses is the point: stale,
   from the future, or not newer than what is held.
-  - **A defect in the chain, found here and not fixed here.**
-    `cambium-svc` stamps the outlook with *its own receive time* and
-    drops the `at` Canopy set (`self.weather = Some((w, now))`;
-    `seed::decide::WeatherOutlook` has no timestamp). HUB-027's six
-    hours therefore measures how long Cambium has had the message, not
-    how old the forecast is — and `hub/weather` is retained, so every
-    Cambium restart re-stamps it fresh. Pollen refusing stale outlooks
-    closes the common case; it does not close a hub that restarts
-    Cambium a day after Canopy went quiet. The fix is for
-    `From<v1::WeatherOutlook>` to carry `at`, which changes HUB-027's
-    traceability and an existing test, so it wants its own task.
+  - **A defect in the chain, found here and since fixed.**
+    `cambium-svc` stamped the outlook with its own receive time and
+    dropped the `at` Canopy set, so HUB-027's six hours measured how
+    long Cambium had held the message rather than how old the forecast
+    was — and with `hub/weather` retained, every Cambium restart
+    re-stamped it fresh. The timestamp now travels:
+    `Incoming::weather()` returns `(outlook, Option<Ts>)`,
+    `publish_weather` takes the forecast time, and the `From` that
+    could only invent it is gone. An outlook with no timestamp or one
+    dated more than five minutes ahead is unknown — `Ts::since`
+    saturates at zero, so a future-dated forecast would never age.
 - **Still to do:**
   - 👤 **The real handshake against EMQX.** Everything above is proved
     against a `rustls` server we configured. A device certificate from

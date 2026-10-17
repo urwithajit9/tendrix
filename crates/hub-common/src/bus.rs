@@ -19,6 +19,7 @@ use prost::Message as _;
 use tendrix_genome::v1;
 use tendrix_seed::decide::WeatherOutlook;
 use tendrix_seed::msg::{Action, Command};
+use tendrix_seed::time::Ts;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tracing::{debug, warn};
 
@@ -161,9 +162,16 @@ impl Incoming {
         self.decode::<v1::Action, Action>("Action")
     }
 
+    /// The forecast, and when it was made.
+    ///
+    /// `None` for the time means the message stated none (`at` unset).
+    /// HUB-027 is a rule about age, and an outlook that cannot be aged
+    /// cannot be shown to be fresh — so the caller is told the
+    /// difference rather than handed a zero that looks like 1970.
+    ///
     /// # Errors
     /// If the payload is not a decodable `WeatherOutlook`.
-    pub fn weather(&self) -> Result<WeatherOutlook, BusError> {
+    pub fn weather(&self) -> Result<(WeatherOutlook, Option<Ts>), BusError> {
         let wire = v1::WeatherOutlook::decode(self.payload.as_slice()).map_err(|source| {
             BusError::Decode {
                 message: "WeatherOutlook",
@@ -171,7 +179,8 @@ impl Incoming {
                 source,
             }
         })?;
-        Ok(WeatherOutlook::from(wire))
+        let at = (wire.at != 0).then_some(Ts(wire.at));
+        Ok((WeatherOutlook::from(wire), at))
     }
 }
 
@@ -359,17 +368,28 @@ impl Bus {
             .await
     }
 
+    /// Publishes an outlook, stamped with when it was forecast.
+    ///
+    /// `at` is an argument and not a default, because `hub/weather` is
+    /// retained: the message outlives the connection that sent it, and
+    /// HUB-027 decides whether to act on it by its age.
+    ///
     /// # Errors
     /// If the publish cannot be queued.
     pub async fn publish_weather(
         &self,
         topic: &str,
         outlook: &WeatherOutlook,
+        at: Ts,
         qos: Qos,
         retain: bool,
     ) -> Result<(), BusError> {
-        self.publish_proto(topic, &v1::WeatherOutlook::from(*outlook), qos, retain)
-            .await
+        let wire = v1::WeatherOutlook {
+            at: at.0,
+            rain_next_12h_mm: outlook.rain_next_12h_mm,
+            max_temp_next_24h_c: outlook.max_temp_next_24h_c,
+        };
+        self.publish_proto(topic, &wire, qos, retain).await
     }
 }
 

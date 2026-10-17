@@ -30,6 +30,14 @@ pub const HEARTBEAT_S: Secs = 10;
 /// (DEC-020).
 pub const WEATHER_STALE_S: Secs = 6 * HOUR;
 
+/// How far ahead of this hub's clock a forecast's timestamp may be.
+///
+/// Two machines, two clocks. Five minutes covers ordinary drift;
+/// beyond it the timestamp is not skew but a wrong clock, and an
+/// outlook from the future is the one that never goes stale — because
+/// [`Ts::since`] saturates at zero.
+pub const MAX_FORECAST_SKEW_S: Secs = 5 * 60;
+
 /// Cambium plus everything it needs to run.
 pub struct Service {
     pub cambium: Cambium,
@@ -331,9 +339,33 @@ impl Service {
             return false;
         }
         if topic == &self.topics.weather() {
-            if let Ok(w) = msg.weather() {
-                debug!(?w, "weather outlook");
-                self.weather = Some((w, now));
+            match msg.weather() {
+                // Stored against the time it was *forecast*, not the
+                // time it arrived. `hub/weather` is retained, so a
+                // Cambium that restarts is handed whatever is sitting
+                // there — stamping it `now` made a week-old forecast
+                // from a Canopy that had gone quiet read as current,
+                // and a stuck "rain expected" holds watering.
+                Ok((w, Some(at))) if at.0 <= now.0.saturating_add(MAX_FORECAST_SKEW_S) => {
+                    debug!(?w, age_s = now.since(at), "weather outlook");
+                    self.weather = Some((w, at));
+                }
+                // Dated further ahead than two clocks can plausibly
+                // differ. `Ts::since` saturates at zero, so such an
+                // outlook never ages: it would be fresh until the hub's
+                // clock caught up.
+                Ok((_, Some(at))) => {
+                    warn!(
+                        ahead_s = at.0.saturating_sub(now.0),
+                        "an outlook dated in the future cannot be aged; ignoring it"
+                    );
+                }
+                // No `at` at all. HUB-027 is a rule about age, and this
+                // one has none to judge.
+                Ok((_, None)) => {
+                    warn!("an outlook with no timestamp cannot be aged; ignoring it");
+                }
+                Err(e) => debug!(error = %e, "undecodable weather outlook"),
             }
             return false;
         }

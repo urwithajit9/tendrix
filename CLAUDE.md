@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **718 tests**.
+  `crates/terrarium`. The workspace is at **721 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -88,15 +88,18 @@ pure safety-critical core. Start with:
   stale, future-dated and not-newer ones refused. 👤 **What is left is
   the one thing no fake can prove — a P3-T04 device certificate against
   the real EMQX in `make canopy-check`**, which is finding 43's shape.
-* **HUB-027 measures the wrong age.** `cambium-svc` stamps the weather
-  outlook with its own receive time and drops the `at` Canopy set, so
-  the six-hour rule times how long Cambium has had the message rather
-  than how old the forecast is. `hub/weather` is retained, so a Cambium
-  restart re-stamps a day-old forecast as fresh, and a stuck "rain
-  expected" holds watering. Pollen refuses stale outlooks, which closes
-  the common case but not that one. The fix is for
-  `From<v1::WeatherOutlook>` to carry `at`; it changes HUB-027's
-  traceability and an existing test, so it needs its own task.
+* **HUB-027 now ages the forecast, not the message.** It used to time
+  from when Cambium received the outlook, so a retained `hub/weather`
+  was re-stamped fresh on every restart and a week-old forecast read as
+  current. `Incoming::weather()` returns `(outlook, Option<Ts>)` and
+  `publish_weather` takes the forecast time as an argument;
+  `From<WeatherOutlook> for v1::WeatherOutlook` is **gone**, because it
+  could only invent that field and used to fill in `at: 0`. An outlook
+  with no timestamp, or one dated more than five minutes ahead, is
+  unknown. **Whatever publishes Pollen's outlooks to `hub/weather` must
+  use `publish_raw` with the bytes Pollen hands over** — `publish_weather`
+  re-encodes from the domain type and would drop any field this build
+  does not know.
 * **`wire::Event.body_b64` is a known gap in HUB-063**: the hub puts
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.

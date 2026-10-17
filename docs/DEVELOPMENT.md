@@ -1347,10 +1347,30 @@ how old the forecast is. On its own that is defensible. With
 whatever is sitting there as fresh, so a forecast from a Canopy that
 went quiet last week is treated as current, for ever.
 
-Pollen refusing stale outlooks closes the common case and not that one.
-The real fix is for `From<v1::WeatherOutlook>` to carry `at`, which
-changes what HUB-027's traceability entry points at and rewrites an
-existing test, so it is recorded rather than smuggled into P3-T08.
+Pollen refusing stale outlooks closed the common case and not that one,
+so the timestamp now travels. `Incoming::weather()` returns
+`(outlook, Option<Ts>)` and `publish_weather` takes the forecast time as
+an argument.
+
+**The conversion is deleted rather than corrected.**
+`From<WeatherOutlook> for v1::WeatherOutlook` filled in `at: 0`, because
+the domain type has no timestamp and a `From` has nowhere else to get
+one. Two wrongs were cancelling: every outlook claimed to be from 1970,
+and the receiver ignored the claim and substituted its own clock. Fixing
+either alone would have broken the system; an impl that can only invent
+a field should not exist, so it does not, and callers state the time.
+
+Two cases the fix had to decide rather than inherit. An outlook with no
+`at` cannot be aged at all, and HUB-027 is a rule about age — it is
+unknown, not fresh. And one dated ahead of the hub's clock never ages,
+because `Ts::since` saturates at zero: five minutes of skew is ordinary
+between two machines, and beyond that a "rain expected" would hold
+watering until the clock caught up.
+
+The property test could not survive the deletion either, which was the
+tell that it had been testing the wrong thing: `survives::<S, W>` needs
+`From<S> for W`, so the roundtrip it checked was the one that threw the
+timestamp away. It now round-trips the wire message, where `at` is real.
 
 **Three bugs in the I/O driver, all of which stall rather than break.**
 The loop that joins the session to a socket was written last and was
