@@ -716,15 +716,54 @@ PYEOF
     # Without `--insecure`, unlike the checks above. `CANOPY_MQTT_HOSTS`
     # puts `localhost` in the server certificate, so the name can be
     # verified and there is no reason not to.
+    # Built before anything is timed, and run as a binary afterwards.
+    #
+    # The first version was `timeout 90 cargo run`, which is fine on a
+    # machine that has built this workspace and useless on the CI runner
+    # that has not: the `canopy-check` job installs no Rust toolchain and
+    # keeps no cargo cache, so the ninety seconds went on compiling
+    # rustls, tokio, sqlx and the rest, and the kill produced no output
+    # at all because `-q` prints nothing until something goes wrong. A
+    # compile is not what those timeouts are meant to bound.
+    POLLEN_BIN=""
+    if build="$(timeout 900 cargo build -p tendrix-pollen --example connect \
+        --message-format=json 2>&1)"; then
+        POLLEN_BIN="$(python3 -c '
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("{"):
+        continue
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable"):
+        if m.get("target", {}).get("name") == "connect":
+            print(m["executable"])
+' <<<"$build")"
+    fi
+
+    if [ -z "$POLLEN_BIN" ] || [ ! -x "$POLLEN_BIN" ]; then
+        no "the Pollen connect example builds"
+        note "$(printf '%s' "${build:-<no output>}" | grep -v '^{' | tail -8)"
+        POLLEN_BIN=""
+    else
+        ok "the Pollen connect example builds"
+    fi
+
     pollen() { # pollen <extra args...>
-        timeout 90 cargo run -q -p tendrix-pollen --example connect -- \
+        timeout 90 "$POLLEN_BIN" \
             --cert "$DEV/device.crt" --key "$DEV/device.key" \
             --root "$DEV/root.crt" --host localhost --port "${MQTT_PORT}" \
             --site "${SITE_ID}" --seconds 8 "$@" 2>&1
     }
 
     POLLEN_WORKS=0
-    if out="$(pollen --client-id smoke-pollen)"; then
+    if [ -z "$POLLEN_BIN" ]; then
+        no "Pollen connects with its device certificate and uploads (HUB-050)"
+        note "the example did not build, so nothing below was attempted"
+    elif out="$(pollen --client-id smoke-pollen)"; then
         ok "Pollen connects with its device certificate and uploads (HUB-050)"
         POLLEN_WORKS=1
     else
@@ -768,7 +807,7 @@ PYEOF
 
         # `stage=tls`: refused by certificate verification, not by a
         # file that could not be read.
-        out="$(timeout 90 cargo run -q -p tendrix-pollen --example connect -- \
+        out="$(timeout 90 "$POLLEN_BIN" \
             --cert "$DEV/device.crt" --key "$DEV/device.key" \
             --root "$DEV/stranger.crt" --host localhost --port "${MQTT_PORT}" \
             --site "${SITE_ID}" --seconds 5 --expect-failure \

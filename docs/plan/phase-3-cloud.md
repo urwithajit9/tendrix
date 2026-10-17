@@ -281,7 +281,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   because `CANOPY_MQTT_HOSTS` puts `localhost` in the certificate.
   Three checks: it connects and the backlog lands; another site's
   prefix is refused at `stage=session` by the ACL; a broker signed by
-  anyone else is refused at `stage=tls`. 67 checks, 0 failed.
+  anyone else is refused at `stage=tls`. 68 checks, 0 failed.
   - **Done:** the reading cursor. 👤 chose the `(ts, sensor, kind)` index
     over a monotonic id — on a `WITHOUT ROWID` table an id is a second
     key on every row for the life of the database. The index brought one

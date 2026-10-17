@@ -1330,6 +1330,25 @@ empty log satisfied them. Each is now gated on something that must be
 present (the address just registered), so "nothing found" is reported as
 "could not be searched" rather than as a pass.
 
+**`cargo run` inside a timeout, in a job with no toolchain.** The
+HUB-050 check was `timeout 90 cargo run --example connect`, which is
+fine on a machine that has built this workspace and useless on the one
+that had not: `canopy-check` is the only CI job that starts containers
+and the only one that had no `rust-toolchain` step and no cargo cache,
+because until now it compiled nothing. The ninety seconds went on
+building rustls, tokio and sqlx from scratch, and the kill produced no
+output at all — `cargo run -q` prints nothing until something goes
+wrong, so the failure read as "the hub could not reach the broker" with
+an empty note underneath.
+
+Two fixes, because the cause was two things. The script builds the
+example before anything is timed and then runs the binary, so the
+timeouts bound a connection rather than a compile; and the job gets a
+toolchain, a cache and a named build step, so a compile error reads as
+one. The same run also reproduced the older lesson: it was verified
+after `cargo clean -p tendrix-pollen`, because the previous green run
+proved only that an already-built binary works.
+
 **A negative test handed the thing under test a valid answer.** The
 check that Pollen refuses a broker signed by another authority passed
 `device.crt` as the root store, on the reasoning that the device's own

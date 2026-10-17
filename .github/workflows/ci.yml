@@ -163,6 +163,16 @@ jobs:
         # script says so and fails rather than skipping — a refusal nobody
         # tested is not evidence of a boundary.
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto-clients
+      # The HUB-050 checks run Pollen itself against EMQX, so this job
+      # compiles Rust as well as starting containers. It had neither a
+      # pinned toolchain nor a cache, and the first run spent its whole
+      # budget building rustls and tokio from scratch before being killed.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the Pollen connect example
+        # Built as its own step so a compile error reads as one, rather
+        # than as a hub that could not reach the broker.
+        run: cargo build -p tendrix-pollen --example connect
       - name: make canopy-check
         run: ./scripts/canopy-smoke-test.sh --down
 

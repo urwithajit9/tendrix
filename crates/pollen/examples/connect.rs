@@ -121,7 +121,11 @@ async fn main() -> std::process::ExitCode {
     if worked == args.expect_failure {
         println!(
             "connect: FAIL (expected {})",
-            if args.expect_failure { "refusal" } else { "delivery" }
+            if args.expect_failure {
+                "refusal"
+            } else {
+                "delivery"
+            }
         );
         std::process::ExitCode::FAILURE
     } else {
@@ -132,9 +136,8 @@ async fn main() -> std::process::ExitCode {
 
 /// Returns how many readings the broker took.
 async fn run(args: &Args) -> Result<u64, (Stage, String)> {
-    let read = |p: &str| {
-        std::fs::read_to_string(p).map_err(|e| (Stage::Config, format!("{p}: {e}")))
-    };
+    let read =
+        |p: &str| std::fs::read_to_string(p).map_err(|e| (Stage::Config, format!("{p}: {e}")));
     let config = tls::client_config(&read(&args.cert)?, &read(&args.key)?, &read(&args.root)?)
         .map_err(|e| (Stage::Config, format!("TLS configuration: {e}")))?;
 
@@ -166,8 +169,8 @@ async fn run(args: &Args) -> Result<u64, (Stage, String)> {
         .map_err(|e| (Stage::Tls, e.to_string()))?;
     println!("connect: TLS up to {}:{}", args.host, args.port);
 
-    let mut link = Link::new(&args.site, &args.client_id)
-        .map_err(|e| (Stage::Session, e.to_string()))?;
+    let mut link =
+        Link::new(&args.site, &args.client_id).map_err(|e| (Stage::Session, e.to_string()))?;
     let mut uplink = Uplink::new();
     // The link runs until the broker goes away, which it will not; the
     // deadline is what ends this.

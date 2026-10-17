@@ -86,7 +86,7 @@ pure safety-critical core. Start with:
   broker. `weather` does HUB-054: the retained outlook from
   `down/weather`, passed through verbatim for `hub/weather`, with the
   stale, future-dated and not-newer ones refused. **P3-T08 is done**:
-  `make canopy-check` (67 checks) now runs Pollen's own TLS, session
+  `make canopy-check` (68 checks) now runs Pollen's own TLS, session
   and uplink against the real EMQX with a P3-T04 device certificate,
   verifying the server's name rather than passing `--insecure`.
 * **HUB-027 now ages the forecast, not the message.** It used to time
