@@ -1039,6 +1039,64 @@ done
 check "canopy-workers is healthy again once PostgreSQL is back" \
     "${COMPOSE[@]}" exec -T canopy-workers canopy-workers health
 
+phase "The weather outlook (P3-T09, CLD-004, HUB-027)"
+#
+# `canopy-workers` sweeps every site on start and hourly after, and
+# publishes a retained `WeatherOutlook` on each site's down/weather.
+# Subscribing with the device certificate is how a hub would see it.
+#
+# Last, deliberately. The sweep asks about each site once an hour and
+# about a site it has never seen on its next pass, so a site this
+# script created two minutes ago has an outlook by now — whereas the
+# same checks placed right after the site was made timed out waiting
+# for a sweep that had not come round yet.
+#
+# Gated on Open-Meteo being reachable, and reported separately.
+# This is the only check in the file that depends on a third party,
+# so when it fails the first question should be "is their service
+# up?" rather than "what did we break?" — and the gate answers it
+# before the assertion is made.
+# The device certificate comes from the phase above, which is skipped
+# when mosquitto-clients is missing. Without it there is nothing to
+# subscribe with, and saying so beats a timeout that looks like a
+# broken sweep.
+if [ -z "${SITE_ID:-}" ] || [ ! -s "${DEV:-/nonexistent}/device.crt" ]; then
+    no "the weather outlook could not be checked"
+    note "no enrolled device certificate; the site-boundary phase did not run"
+    OPEN_METEO=0
+elif timeout 15 curl -sS -o /dev/null \
+    "https://api.open-meteo.com/v1/forecast?latitude=37.5&longitude=127.0&hourly=precipitation" \
+    2>/dev/null; then
+    ok "Open-Meteo answers (CLD-004's source)"
+    OPEN_METEO=1
+else
+    no "Open-Meteo answers (CLD-004's source)"
+    note "the outlook checks below cannot be judged without it"
+    OPEN_METEO=0
+fi
+
+if [ "$OPEN_METEO" = "1" ]; then
+    # Retained, so it is waiting rather than needing to be timed.
+    if out="$(timeout 20 mosquitto_sub -h 127.0.0.1 -p "${MQTT_PORT}" \
+        --cafile "$DEV/root.crt" --cert "$DEV/device.crt" --key "$DEV/device.key" \
+        --insecure -t "canopy/${SITE_ID}/down/weather" -C 1 -W 30 2>&1 | head -c 400)"; then
+        ok "an outlook is published to the site's down/weather (CLD-004)"
+    else
+        no "an outlook is published to the site's down/weather (CLD-004)"
+        note "${out:-nothing arrived in thirty seconds}"
+    fi
+
+    # HUB-027 ages the forecast by the `at` inside the message, so an
+    # outlook with no timestamp would never expire on a hub. Field 1
+    # is a varint; a message carrying one starts with 0x08.
+    if printf '%s' "${out:-}" | od -An -tx1 | tr -d ' \n' | grep -q "^08"; then
+        ok "the outlook carries the time HUB-027 ages it by"
+    else
+        no "the outlook carries the time HUB-027 ages it by"
+        note "an outlook with no 'at' never goes stale on a hub"
+    fi
+fi
+
 phase "Secrets stay out of the logs (SEC-008)"
 # Gated for the same reason as the one above: an empty answer from
 # `compose logs` would otherwise read as every secret being safe.

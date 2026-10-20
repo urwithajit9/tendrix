@@ -121,6 +121,21 @@ pub async fn sites_for(
 
 /// # Errors
 /// If the query fails.
+/// Every site, for the workers that act on all of them (CLD-004).
+///
+/// No pagination: a self-hosted Canopy has tens of sites, and the
+/// weather sweep has to visit all of them each hour anyway.
+///
+/// # Errors
+/// If the query fails.
+pub async fn all_sites(pool: &PgPool) -> Result<Vec<SiteRow>, DbError> {
+    Ok(sqlx::query_as::<_, SiteRow>(
+        "select id, name, lat, lon, tz, topology from site order by id",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn site(pool: &PgPool, site: Uuid) -> Result<Option<SiteRow>, DbError> {
     Ok(
         sqlx::query_as("select id, name, lat, lon, tz, topology from site where id = $1")

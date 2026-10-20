@@ -1349,6 +1349,26 @@ one. The same run also reproduced the older lesson: it was verified
 after `cargo clean -p tendrix-pollen`, because the previous green run
 proved only that an already-built binary works.
 
+**A cache republished on a schedule is a forecast that never ages.**
+HUB-027 was fixed by making Cambium age the outlook by the `at` inside
+the message. P3-T09 is where that could have been undone: `down/weather`
+is retained, so the obvious worker — fetch hourly, publish what you
+have — would restamp a cached forecast every hour and make it
+permanently young. A Canopy that lost its internet connection for a week
+would keep telling every hub "rain expected, as of five minutes ago",
+and nothing would be watered. So an outage publishes nothing and an
+unchanged forecast publishes nothing; the retained message keeps its own
+time, which is the whole of the Done-when's second box.
+
+**And the sweep's period is not the fetch's period.** The first version
+swept every site hourly, which `make canopy-check` caught immediately: a
+site created a minute after a sweep had no outlook for fifty-nine of
+them, and a hub with no outlook waters as though the forecast were
+unknown. The sweep now runs every minute and asks about each site once
+an hour — a site nobody has asked about yet is asked on the next pass. A
+failed fetch still counts for the hour, so an Open-Meteo outage is one
+request per site per hour rather than sixty.
+
 **A negative test handed the thing under test a valid answer.** The
 check that Pollen refuses a broker signed by another authority passed
 `device.crt` as the root store, on the reasoning that the device's own

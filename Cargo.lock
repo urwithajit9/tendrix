@@ -3642,6 +3642,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "prost",
+ "reqwest",
  "serde_json",
  "sqlx",
  "tendrix-canopy-common",

@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **759 tests**.
+  `crates/terrarium`. The workspace is at **777 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -104,8 +104,17 @@ pure safety-critical core. Start with:
   call is the only place in Tendrix that trusts the public PKI, which
   is why plain HTTP is refused anywhere but loopback. A second
   enrolment is refused rather than overwriting a working identity.
-  `make canopy-check` is **72 checks** and runs the whole path: enrol,
+  `make canopy-check` is **75 checks** and runs the whole path: enrol,
   then connect with what enrolment wrote.
+  P3-T09 ✅ added the weather sweep to `canopy-workers`: Open-Meteo per
+  site, retained on `canopy/<site>/down/weather`. **An outage publishes
+  nothing and an unchanged forecast publishes nothing** — the retained
+  message keeps its own `at`, which is what HUB-027 ages it by, so a
+  republished cache would be a forecast that never goes stale. The
+  sweep runs every minute and fetches per site hourly, because an
+  hourly sweep left a newly created site with no outlook for most of an
+  hour. **The outlook check is the only one in `canopy-check` that
+  depends on a third party**, so it is gated on Open-Meteo answering.
 * **HUB-027 now ages the forecast, not the message.** It used to time
   from when Cambium received the outlook, so a retained `hub/weather`
   was re-stamped fresh on every restart and a week-old forecast read as

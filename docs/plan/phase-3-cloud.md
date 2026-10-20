@@ -371,9 +371,37 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     can account for.
 - **Spec:** HUB-050…055, spec 02 §2.5 · **Depends on:** P3-T08 · **Size:** M · 🤖
 
-### P3-T09 — Weather worker ⬜
+### P3-T09 — Weather worker ✅
 - **Spec:** CLD-004, HUB-027 · **Depends on:** P3-T06 · **Size:** S · 🤖
-- **Done when:** [ ] outlook per site published to `down/weather` hourly; [ ] Open-Meteo outage ⇒ last value kept with its timestamp
+- **Done when:** [x] outlook per site published to `down/weather` hourly; [x] Open-Meteo outage ⇒ last value kept with its timestamp
+- **The second box is the one with teeth.** `down/weather` is retained,
+  so whatever is published stays on the topic until replaced, and a hub
+  stamps nothing itself — HUB-027 ages the forecast by the `at` inside
+  the message. Republishing a cached outlook hourly would therefore keep
+  a week-old forecast permanently young, and a "rain expected" would
+  hold watering for ever. So an outage publishes **nothing**, and an
+  unchanged forecast publishes nothing: the retained message keeps its
+  own timestamp, which is exactly what the box asks for.
+- **An answer with hours but no precipitation is refused**, not read as
+  a forecast of no rain. Publishing "dry" from an answer we cannot parse
+  would cancel a rain skip that should have happened.
+- **The sweep runs every minute and fetches per site hourly.** The first
+  version swept hourly and `make canopy-check` caught it: a site created
+  just after a sweep had no outlook for most of an hour, and a hub with
+  no outlook waters as though the forecast were unknown. A failed fetch
+  still counts for the hour, so an Open-Meteo outage is one request per
+  site per hour rather than one a minute — it has a fair-use policy and
+  no API key.
+- **Location at four decimal places (SEC-020)**, about a hundred metres,
+  which is finer than any forecast and coarser than a house.
+- Eighteen tests, eight mutation checks. `make canopy-check` is **75
+  checks** and subscribes with the device certificate to prove the
+  outlook reaches a hub's topic carrying the `at` HUB-027 reads.
+  - **It is the only check in the file that depends on a third party**,
+    so it is gated on Open-Meteo answering and that gate is reported as
+    its own check. When it fails the first question should be "is their
+    service up?" rather than "what did we break?". 👤 worth moving to
+    the nightly job if it ever flaps.
 
 ### P3-T10 — Push notifications 👤🤖 ⬜
 - **Spec:** CLD-005, PRD-017 · **Depends on:** P3-T06 · **Size:** M

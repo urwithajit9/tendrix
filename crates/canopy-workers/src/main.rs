@@ -1,13 +1,15 @@
 //! Canopy's background workers (spec 07 §7.1).
 //!
-//! Today: the downlink (P3-T07). Weather is P3-T09, push notifications
-//! P3-T10, daily summaries and the retention sweep later.
+//! Today: the downlink (P3-T07) and the weather sweep (P3-T09). Push
+//! notifications are P3-T10, daily summaries and the retention sweep
+//! later.
 
 use std::time::Duration;
 
 use tendrix_canopy_common::service;
 use tendrix_canopy_db as db;
 use tendrix_canopy_workers::downlink::{self, Broker};
+use tendrix_canopy_workers::weather;
 use tendrix_command::Signer;
 use time::OffsetDateTime;
 
@@ -54,20 +56,54 @@ async fn main() -> anyhow::Result<()> {
                 &std::env::var("EMQX_API_SECRET").map_err(|_| "EMQX_API_SECRET is not set")?,
             );
 
+            // One client, reused: Open-Meteo is a courtesy with a
+            // fair-use policy, and a fresh TLS handshake per site per
+            // hour would be rude as well as slow.
+            let http = reqwest::Client::builder()
+                .user_agent(concat!("tendrix-canopy/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            let mut outlooks = weather::Cache::default();
+
             let mut tick = tokio::time::interval(EVERY);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut hourly = tokio::time::interval(weather::SWEEP_EVERY);
+            // Every minute, not every hour: what happens per site is
+            // decided by `Cache::due`, which asks about each one once
+            // an hour and about a site nobody has asked about yet
+            // immediately. A site created just after an hourly sweep
+            // would otherwise have no outlook for most of an hour.
+            //
+            // `Delay`, not `Burst`: a worker that was asleep must not
+            // fire a run of sweeps to catch up. There is nothing to
+            // catch up on — only the current forecast matters.
+            hourly.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
             loop {
-                tick.tick().await;
-                match downlink::send_pending(&pool, &broker, &signer, OffsetDateTime::now_utc())
-                    .await
-                {
-                    Ok(0) => {}
-                    Ok(n) => tracing::info!(n, "commands sent"),
-                    // A pass that fails is logged and retried on the next
-                    // tick. Ending the service would stop every other job
-                    // this process will eventually run, for a database
-                    // blip that resolves itself.
-                    Err(e) => tracing::error!(error = %e, "the downlink pass failed"),
+                tokio::select! {
+                    _ = tick.tick() => {
+                        match downlink::send_pending(
+                            &pool, &broker, &signer, OffsetDateTime::now_utc(),
+                        )
+                        .await
+                        {
+                            Ok(0) => {}
+                            Ok(n) => tracing::info!(n, "commands sent"),
+                            // A pass that fails is logged and retried on
+                            // the next tick. Ending the service would
+                            // stop every other job this process runs,
+                            // for a database blip that resolves itself.
+                            Err(e) => tracing::error!(error = %e, "the downlink pass failed"),
+                        }
+                    }
+                    _ = hourly.tick() => {
+                        let now = u64::try_from(OffsetDateTime::now_utc().unix_timestamp())
+                            .unwrap_or(0);
+                        match weather::sweep(&pool, &broker, &mut outlooks, &http, now).await {
+                            Ok(0) => tracing::debug!("no weather changed this hour"),
+                            Ok(n) => tracing::info!(n, "outlooks published"),
+                            Err(e) => tracing::error!(error = %e, "the weather sweep failed"),
+                        }
+                    }
                 }
             }
         },

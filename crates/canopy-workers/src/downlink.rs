@@ -70,17 +70,31 @@ impl Broker {
     /// # Errors
     /// If the broker refuses or cannot be reached.
     pub async fn publish(&self, topic: &str, payload: &[u8]) -> Result<(), DownlinkError> {
+        self.publish_with(topic, payload, false).await
+    }
+
+    /// Publishes, retained or not.
+    ///
+    /// # Errors
+    /// If the broker refuses or cannot be reached.
+    pub async fn publish_with(
+        &self,
+        topic: &str,
+        payload: &[u8],
+        retain: bool,
+    ) -> Result<(), DownlinkError> {
         use base64::Engine as _;
         let body = serde_json::json!({
             "topic": topic,
             "payload": base64::engine::general_purpose::STANDARD.encode(payload),
             "payload_encoding": "base64",
             "qos": 1,
-            // Not retained. A command is for now; a retained one would be
-            // delivered to a hub that reconnects next week, long past its
-            // deadline — refused, but also the first thing the hub saw on
-            // every restart for ever.
-            "retain": false,
+            // A command is never retained: one delivered to a hub that
+            // reconnects next week is long past its deadline — refused,
+            // but also the first thing that hub saw on every restart
+            // for ever. The weather outlook is the opposite and says so
+            // at the call site.
+            "retain": retain,
         });
         let body = serde_json::to_vec(&body).unwrap_or_default();
 

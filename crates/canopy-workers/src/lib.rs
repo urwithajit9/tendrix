@@ -6,3 +6,4 @@
 //! on the broker for a hub to act on.
 
 pub mod downlink;
+pub mod weather;
