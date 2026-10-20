@@ -228,6 +228,21 @@ fn check_cloud_id(field: &str, id: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Validates the text of a `canopy.toml` without reading a file.
+///
+/// For whoever writes one — `trowel enrol` checks what it is about to
+/// write *before* writing it, so a value that would stop Pollen
+/// starting is found at enrolment rather than on the next boot.
+///
+/// # Errors
+/// If the text is not parsable TOML, or says something that cannot be
+/// honoured.
+pub fn parse_canopy(text: &str) -> Result<CanopyConfig, ConfigError> {
+    let config: CanopyConfig = parse(text, "canopy.toml")?;
+    config.validate()?;
+    Ok(config)
+}
+
 /// Loads and validates `canopy.toml`.
 ///
 /// # Errors

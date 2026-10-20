@@ -350,10 +350,25 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **The only hub service that reaches the internet**, which the unit says
   out loud and `units.rs` now lists as an exception rather than excepting
   silently.
-- **Still to do:** enrolment itself — something has to write `canopy.toml`
-  and the three files beside it. Until then they are placed by hand, which
-  is what the smoke test does. Phase 3's milestone ("a hub enrols, uploads
-  telemetry, executes a remote water-now") needs it.
+- **Enrolment is done too.** `trowel enrol --claim-token … --api …` makes a
+  key and a CSR, asks Canopy, and writes the four files Pollen needs. The
+  smoke test runs the command an installer would type and then connects
+  Pollen with what it wrote, so a reply that is right on the wire and
+  unusable on disk fails there rather than on somebody's balcony.
+  - **Canopy now returns the root** at enrolment. `certificate` and `chain`
+    let a hub prove who it is; neither says who to believe. EMQX presents a
+    leaf signed by the intermediate, so a hub pinning the intermediate would
+    break on the rotation intermediates exist to allow. Enrolment is the one
+    moment a device talks to Canopy over somebody else's PKI, so it is the
+    one moment it can learn a trust anchor safely.
+  - **Plain HTTP is refused except to loopback.** The call carries a claim
+    token one way and a trust anchor the other, and substituting the anchor
+    is not subtle: every later connection is checked against it. Loopback is
+    excepted because `make canopy-dev` serves Caddy on `localhost:8080` and
+    there is no path to be on — the same reasoning browsers use.
+  - **A second enrolment is refused.** The old certificate stays valid at
+    Canopy until it expires, so overwriting would leave an identity nobody
+    can account for.
 - **Spec:** HUB-050…055, spec 02 §2.5 · **Depends on:** P3-T08 · **Size:** M · 🤖
 
 ### P3-T09 — Weather worker ⬜

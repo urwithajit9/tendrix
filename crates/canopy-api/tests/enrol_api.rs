@@ -140,6 +140,47 @@ async fn a_claim_token_and_a_csr_produce_a_certificate() {
     assert_eq!(at, site);
 }
 
+/// The authority a hub pins, delivered the one moment it can be.
+///
+/// `certificate` and `chain` let a hub prove who it is; neither tells it
+/// who to believe. EMQX presents a leaf signed by the intermediate, and
+/// a hub that trusted only the intermediate would be broken by the
+/// rotation that intermediates exist to make possible — so the root is
+/// what it pins, and this response is where it learns it. Enrolment
+/// happens over HTTPS against a publicly-trusted certificate, which is
+/// what makes handing over a trust anchor here safe.
+#[tokio::test]
+async fn enrolment_hands_over_the_root_to_pin() {
+    let api = Api::new().await;
+    let site = api.a_site("owner@example.com").await;
+    let token = api.claim_token(site).await;
+
+    let (status, body, _) = api
+        .post(
+            "/v1/devices/enroll",
+            json!({ "claim_token": token, "csr": csr(), "kind": "hub", "name": "Grove Hub" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let root = body["root"].as_str().unwrap_or_default();
+    assert!(root.contains("BEGIN CERTIFICATE"), "no root to pin: {body}");
+
+    // And it is the root, not another copy of the chain: an intermediate
+    // handed over under this name would verify today and fail the first
+    // time one was reissued.
+    let chain = body["chain"].as_str().unwrap_or_default();
+    assert_ne!(
+        root, chain,
+        "the root and the intermediate are not the same"
+    );
+    assert_eq!(
+        root.matches("BEGIN CERTIFICATE").count(),
+        1,
+        "one certificate, not a bundle: {root}"
+    );
+}
+
 /// PRO-051: single-use. The token is a bearer credential handed over a
 /// pairing session, so a second device presenting the same one must get
 /// nothing.

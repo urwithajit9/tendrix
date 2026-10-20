@@ -702,6 +702,126 @@ PYEOF
         note "the API still says '${status:-nothing}'"
     fi
 
+    # --- the two binaries the checks below run ------------------------
+    #
+    # Built before anything is timed, and run as binaries afterwards.
+    # The first version was `timeout 90 cargo run`, which is fine on a
+    # machine that has built this workspace and useless on the CI runner
+    # that has not: the `canopy-check` job keeps no cargo cache, so the
+    # ninety seconds went on compiling rustls, tokio and sqlx, and the
+    # kill produced no output at all because `-q` prints nothing until
+    # something goes wrong. A compile is not what those timeouts are
+    # meant to bound.
+    built() { # built <artifact name> <cargo args...>
+        local want="$1"; shift
+        local out
+        out="$(timeout 900 cargo build --message-format=json "$@" 2>&1)" || return 1
+        python3 -c '
+import json, sys
+want = sys.argv[1]
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("{"):
+        continue
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("executable"):
+        if m.get("target", {}).get("name") == want:
+            print(m["executable"])
+' "$want" <<<"$out"
+    }
+
+    POLLEN_BIN="$(built connect -p tendrix-pollen --example connect)"
+    TROWEL_BIN="$(built trowel -p tendrix-trowel --bin trowel)"
+    if [ -x "${POLLEN_BIN:-}" ] && [ -x "${TROWEL_BIN:-}" ]; then
+        ok "the hub-side binaries build"
+    else
+        no "the hub-side binaries build"
+        note "pollen='${POLLEN_BIN:-}' trowel='${TROWEL_BIN:-}'"
+        POLLEN_BIN=""
+        TROWEL_BIN=""
+    fi
+
+    # --- `trowel enrol`, the way a real hub joins (CLD-002, CLD-003) ---
+    #
+    # The checks above drive the REST contract with curl, which proves
+    # Canopy answers correctly and says nothing about whether a hub can
+    # use the answer. This runs the command an installer actually types,
+    # and then Pollen below uses what it wrote — so a reply that is
+    # right on the wire and unusable on disk fails here rather than on
+    # somebody's balcony.
+    HUB_ETC="$DEV/hub-etc"
+    HUB_VAR="$DEV/hub-var"
+    mkdir -p "$HUB_ETC" "$HUB_VAR/pollen"
+
+    # `OWNER_ACCESS`, not `ACCESS`: only the site's owner may mint a
+    # claim token, and the smoke account registered earlier is not one.
+    # The body is `{}` because the endpoint takes a JSON object.
+    CLAIM2="$(curl -sS --max-time 20 -H "Host: ${SITE_HOST}" \
+        -H 'content-type: application/json' \
+        -H "Authorization: Bearer ${OWNER_ACCESS}" -d '{}' \
+        "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/claim-tokens" \
+        | sed -n 's/.*"claim_token":"\([^"]*\)".*/\1/p')"
+
+    # Cleared first. `out` is reused all over this script, and a note
+    # showing some earlier command's error is worse than no note — the
+    # first run of this check reported a `mosquitto_pub` complaint from
+    # two hundred lines earlier and sent me looking in the wrong place.
+    out=""
+    if [ -z "$CLAIM2" ] || [ ! -x "${TROWEL_BIN:-}" ]; then
+        no "trowel enrol joins this hub to Canopy"
+        note "claim token '${CLAIM2:+present}${CLAIM2:-missing}', trowel '${TROWEL_BIN:-not built}'"
+    elif out="$(TENDRIX_ETC="$HUB_ETC" TENDRIX_VAR="$HUB_VAR" \
+        timeout 60 "$TROWEL_BIN" enrol --claim-token "$CLAIM2" \
+        --api "http://localhost:${HTTP_PORT}" \
+        --mqtt "localhost:${MQTT_PORT}" --name "Smoke hub" 2>&1)"; then
+        ok "trowel enrol joins this hub to Canopy"
+    else
+        no "trowel enrol joins this hub to Canopy"
+        note "$(printf '%s' "${out:-<no output>}" | tail -4)"
+    fi
+
+    # Every file Pollen needs, with the permissions it needs them to
+    # have. A key readable by every service on the hub works perfectly,
+    # which is why it is checked rather than assumed.
+    if [ -s "$HUB_ETC/canopy.toml" ] \
+        && [ -s "$HUB_VAR/pollen/device.crt" ] \
+        && [ -s "$HUB_VAR/pollen/canopy-root.crt" ] \
+        && [ "$(stat -c '%a' "$HUB_VAR/pollen/device.key" 2>/dev/null)" = "600" ]; then
+        ok "enrolment leaves a usable identity, with the key kept private"
+    else
+        no "enrolment leaves a usable identity, with the key kept private"
+        note "key mode $(stat -c '%a' "$HUB_VAR/pollen/device.key" 2>/dev/null || echo missing)"
+    fi
+
+    # And the identity it wrote actually connects — the point of the
+    # whole exercise, and the one thing the unit tests cannot say.
+    out=""
+    if [ -n "$POLLEN_BIN" ] && [ -s "$HUB_VAR/pollen/device.crt" ] \
+        && out="$(timeout 90 "$POLLEN_BIN" \
+            --cert "$HUB_VAR/pollen/device.crt" --key "$HUB_VAR/pollen/device.key" \
+            --root "$HUB_VAR/pollen/canopy-root.crt" \
+            --host localhost --port "${MQTT_PORT}" --site "${SITE_ID}" \
+            --seconds 8 --client-id smoke-enrolled 2>&1)"; then
+        ok "the enrolled identity connects and uploads (CLD-002, HUB-050)"
+    else
+        no "the enrolled identity connects and uploads (CLD-002, HUB-050)"
+        note "$(printf '%s' "${out:-the enrolment left no certificate}" | tail -4)"
+    fi
+
+    # Running it twice must not quietly replace a working identity: the
+    # old certificate stays valid at Canopy until it expires.
+    if [ -n "$TROWEL_BIN" ] && [ -x "$TROWEL_BIN" ] \
+        && TENDRIX_ETC="$HUB_ETC" TENDRIX_VAR="$HUB_VAR" timeout 60 "$TROWEL_BIN" enrol \
+            --claim-token "whatever" --api "http://localhost:${HTTP_PORT}" \
+            --name "Smoke hub" >/dev/null 2>&1; then
+        no "a second enrolment CANNOT overwrite the first"
+    else
+        ok "a second enrolment CANNOT overwrite the first"
+    fi
+
     # --- Pollen's own code against this broker (HUB-050) --------------
     #
     # Everything above drives EMQX with `mosquitto_pub`, which proves the
@@ -716,42 +836,6 @@ PYEOF
     # Without `--insecure`, unlike the checks above. `CANOPY_MQTT_HOSTS`
     # puts `localhost` in the server certificate, so the name can be
     # verified and there is no reason not to.
-    # Built before anything is timed, and run as a binary afterwards.
-    #
-    # The first version was `timeout 90 cargo run`, which is fine on a
-    # machine that has built this workspace and useless on the CI runner
-    # that has not: the `canopy-check` job installs no Rust toolchain and
-    # keeps no cargo cache, so the ninety seconds went on compiling
-    # rustls, tokio, sqlx and the rest, and the kill produced no output
-    # at all because `-q` prints nothing until something goes wrong. A
-    # compile is not what those timeouts are meant to bound.
-    POLLEN_BIN=""
-    if build="$(timeout 900 cargo build -p tendrix-pollen --example connect \
-        --message-format=json 2>&1)"; then
-        POLLEN_BIN="$(python3 -c '
-import json, sys
-for line in sys.stdin:
-    line = line.strip()
-    if not line.startswith("{"):
-        continue
-    try:
-        m = json.loads(line)
-    except ValueError:
-        continue
-    if m.get("reason") == "compiler-artifact" and m.get("executable"):
-        if m.get("target", {}).get("name") == "connect":
-            print(m["executable"])
-' <<<"$build")"
-    fi
-
-    if [ -z "$POLLEN_BIN" ] || [ ! -x "$POLLEN_BIN" ]; then
-        no "the Pollen connect example builds"
-        note "$(printf '%s' "${build:-<no output>}" | grep -v '^{' | tail -8)"
-        POLLEN_BIN=""
-    else
-        ok "the Pollen connect example builds"
-    fi
-
     pollen() { # pollen <extra args...>
         timeout 90 "$POLLEN_BIN" \
             --cert "$DEV/device.crt" --key "$DEV/device.key" \

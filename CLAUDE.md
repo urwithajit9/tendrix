@@ -16,7 +16,7 @@ pure safety-critical core. Start with:
 ## Current state
 
 * **Phase 0 is done**: `crates/seed`, `crates/heartwood`, `crates/cambium`,
-  `crates/terrarium`. The workspace is at **745 tests**.
+  `crates/terrarium`. The workspace is at **759 tests**.
 * **Phase 1 progress:** P1-T01 ✅, P1-T02 ✅, P1-T03 ✅, P1-T04 ✅, P1-T05 ✅,
   P1-T06 ✅, P1-T07 ✅, P1-T08 ✅, P1-T09 ✅, P1-T10 ✅, P1-T11 ✅, P1-T12 ✅,
   P1-T13 ✅, P1-T14 ✅, P1-T15 ✅. **SAF-001 is now enforced and verified against
@@ -97,9 +97,15 @@ pure safety-critical core. Start with:
   signature-checked and published for Heartwood or Cambium, and SAF-001
   stays Vein's ACL. Pollen is **the second writer to `rings.db`** (the
   upload cursor) and **the only hub service that reaches the internet**,
-  both stated in the unit. **Enrolment is still missing** — something has
-  to write `canopy.toml` and the three files beside it; until then they
-  are placed by hand.
+  both stated in the unit. **`trowel enrol`** joins a hub to Canopy:
+  key, CSR, one POST, and the four files Pollen needs. Canopy now
+  returns the **root** at enrolment — a hub pinning the intermediate
+  would break on the rotation intermediates exist to allow — and that
+  call is the only place in Tendrix that trusts the public PKI, which
+  is why plain HTTP is refused anywhere but loopback. A second
+  enrolment is refused rather than overwriting a working identity.
+  `make canopy-check` is **72 checks** and runs the whole path: enrol,
+  then connect with what enrolment wrote.
 * **HUB-027 now ages the forecast, not the message.** It used to time
   from when Cambium received the outlook, so a retained `hub/weather`
   was re-stamped fresh on every restart and a week-old forecast read as

@@ -60,7 +60,18 @@ pub struct Enrolled {
     pub device_id: Uuid,
     pub site_id: Uuid,
     pub certificate: String,
+    /// The intermediate, so a device can present a complete chain.
     pub chain: String,
+    /// The authority to pin (HUB-050).
+    ///
+    /// Not the intermediate: EMQX presents a leaf signed by it, and a
+    /// device that trusted only the intermediate would break the first
+    /// time one was reissued — which is the rotation intermediates
+    /// exist to make possible. Handed over here because enrolment is
+    /// the one moment a device talks to Canopy over a connection
+    /// authenticated by somebody else's PKI, and so the one moment it
+    /// can learn a trust anchor safely.
+    pub root: String,
     /// CLD-003. The hub pins this and will not act on a command signed by
     /// anything else.
     pub command_signing_key: String,
@@ -181,6 +192,7 @@ pub async fn enroll(
             site_id: claim.site_id,
             certificate: issued.certificate_pem,
             chain: issued.chain_pem,
+            root: state.ca.root_pem().to_owned(),
             command_signing_key: state.command_public_key.clone(),
         }),
     ))

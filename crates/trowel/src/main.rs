@@ -20,7 +20,7 @@ use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, telemetry, Topics};
 use tendrix_seed::{ValveId, ZoneId};
-use tendrix_trowel::{bundle, flow, logs, pair, status};
+use tendrix_trowel::{bundle, enrol, flow, logs, pair, status};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -73,6 +73,26 @@ enum Cmd {
         #[arg(long, default_value = "1h")]
         since: String,
     },
+    /// Join this hub to Canopy with a claim token from the owner.
+    ///
+    /// Runs once. The certificate it writes stays valid at Canopy until
+    /// it expires, so a second enrolment is refused rather than allowed
+    /// to leave an identity nobody can account for.
+    Enrol {
+        /// The claim token, from the app or `POST /v1/sites/{id}/claim-tokens`.
+        #[arg(long, value_name = "TOKEN")]
+        claim_token: String,
+        /// Canopy's REST API, e.g. https://api.tendrix.example.
+        #[arg(long, value_name = "URL")]
+        api: String,
+        /// Canopy's MQTT listener, `host:port`. Defaults to the API's
+        /// host on 8883, which is the usual deployment.
+        #[arg(long, value_name = "HOST:PORT")]
+        mqtt: Option<String>,
+        /// What this hub is called in the app.
+        #[arg(long, default_value = "Grove Hub")]
+        name: String,
+    },
     /// A diagnostic archive to send to support, with secrets removed (HUB-073).
     Bundle {
         #[arg(long, default_value = "tendrix-bundle.tar.gz")]
@@ -111,7 +131,61 @@ async fn run() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Bundle { out, since } => bundle_cmd(&cli, out, since),
+        Cmd::Enrol {
+            claim_token,
+            api,
+            mqtt,
+            name,
+        } => enrol_cmd(&cli, claim_token, api, mqtt.as_deref(), name).await,
     }
+}
+
+/// Join this hub to Canopy (CLD-002, CLD-003).
+async fn enrol_cmd(
+    cli: &Cli,
+    claim_token: &str,
+    api: &str,
+    mqtt: Option<&str>,
+    name: &str,
+) -> anyhow::Result<()> {
+    // The broker is usually the API's host on 8883. Spelled out when it
+    // is not, rather than guessed at from a URL that might be a path on
+    // a shared domain.
+    let endpoint = match mqtt {
+        Some(m) => m.to_owned(),
+        None => {
+            let host = api
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .split('/')
+                .next()
+                .unwrap_or_default()
+                .split(':')
+                .next()
+                .unwrap_or_default();
+            anyhow::ensure!(!host.is_empty(), "{api} has no host; pass --mqtt");
+            format!("{host}:8883")
+        }
+    };
+
+    let (enrolled, key) = enrol::ask(api, claim_token, name)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let site = enrolled.site_id.clone();
+    let device = enrolled.device_id.clone();
+
+    enrol::store(&cli.etc, &cli.var, &endpoint, &enrolled, &key)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // The key is never printed. Everything else is what a person needs
+    // to check against the app.
+    println!("enrolled as {device} at site {site}");
+    println!("  broker:  {endpoint}");
+    println!("  config:  {}", cli.etc.join("canopy.toml").display());
+    println!("  files:   {}", cli.var.join("pollen").display());
+    println!();
+    println!("Start the link with: systemctl start tendrix-pollen");
+    Ok(())
 }
 
 /// The token Vein wrote for `trowel`, if this machine has one.

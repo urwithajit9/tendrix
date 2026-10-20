@@ -14,6 +14,7 @@
 //! wearing a friendly name.
 
 pub mod bundle;
+pub mod enrol;
 pub mod flow;
 pub mod logs;
 pub mod pair;
