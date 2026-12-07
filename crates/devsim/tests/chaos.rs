@@ -143,18 +143,25 @@ fn spawn(binary: &Path, env: &[(String, String)]) -> Child {
 
 /// Where cargo put the binaries, so the test runs the same profile it was
 /// built under.
+///
+/// The nearest ancestor of this test's executable that holds `name`: two up
+/// in the old `target/<profile>/deps/` layout, four up in the newer
+/// `target/<profile>/build/<pkg>/<hash>/out/` one.
+// shortcut: assumes build-dir is inside the target dir (Cargo's default); if
+// `build.build-dir` is ever moved out, pass the binaries' directory in an env var.
 fn binary(name: &str) -> PathBuf {
-    let mut dir = std::env::current_exe().expect("current exe");
-    dir.pop(); // deps/
-    dir.pop(); // debug/ or release/
-    let path = dir.join(name);
-    assert!(
-        path.exists(),
-        "{} is not built. This test runs the real binaries: \
-         `cargo build --workspace` first (`make e2e` does).",
-        path.display()
-    );
-    path
+    let exe = std::env::current_exe().expect("current exe");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} is not built near {}. This test runs the real binaries: \
+                 `cargo build --workspace` first (`make e2e` does).",
+                exe.display()
+            )
+        })
 }
 
 // ---------------------------------------------------------------------------

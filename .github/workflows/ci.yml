@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    # Nightly, for the long-running load test (HUB-032).
-    - cron: "0 3 * * *"
+  # Paused 2026-12-07 to save Actions minutes: the nightly ran every job, not
+  # just `nightly`, every day with no commits. Run it by hand from the Actions
+  # tab ("Run workflow"); uncomment to resume.
+  # schedule:
+  #   # Nightly, for the long-running load test (HUB-032).
+  #   - cron: "0 3 * * *"
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -81,7 +85,7 @@ jobs:
     # `#[ignore]` on those tests means "not on every push", never "not run" —
     # this job is what makes that true. Each has a fast sibling that does run on
     # every push.
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
