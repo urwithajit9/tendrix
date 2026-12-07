@@ -672,6 +672,21 @@ choices:
     unchanged tree — that is how a nightly with no commit went red. The
     nightly schedule is paused for now (`workflow_dispatch` runs it by hand).
 
+55. **CI went red twice more with no code behind it.** (2026-12-07, on the
+    finding-54 PR.) Both are outside inputs that move under an unchanged tree,
+    like the toolchain in finding 54.
+    * `cargo deny`: seven new RustSec entries. Six were semver-compatible
+      `cargo update`s (ctutils, curve25519-dalek, rustls-webpki, tokio, url,
+      and a yanked pin-project-lite). The seventh, RUSTSEC-2026-0459 (SQLite
+      before 3.54, in libsqlite3-sys 0.30), is pinned by sqlx 0.8, and only
+      sqlx 0.9 lifts it. It needs a less trusted party to write the `.db` and
+      `-wal` pair, and Cambium and Rings open only files in the hub's own
+      state dir, so it is **ignored in `deny.toml` until the sqlx 0.9 upgrade
+      (six crates and `.sqlx/`)**, which removes the entry.
+    * `buf format`: `buf-action` installs the latest buf, and 1.76 no longer
+      accepts one-line messages. `hub.proto` was reformatted, with no
+      change to the wire.
+
 ### Known simplifications
 
 * Daily budgets are charged to the day a run started (a run across midnight
