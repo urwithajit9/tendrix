@@ -142,9 +142,44 @@ pure safety-critical core. Start with:
 * Two things in Canopy are deliberately absent and will bite if forgotten:
   **SMTP** (links go to `canopy-api`'s log; a set `CANOPY_SMTP_URL` refuses
   to start — P3-T12) and **TOTP** (CLD-012, priority S).
+* **CI's nightly schedule is paused** (2026-12-07, to save Actions
+  minutes); `workflow_dispatch` runs the whole workflow, `nightly` job
+  included, from the Actions tab. Uncomment `schedule:` in `ci.yml` to
+  resume. **Tests must not guess `target/` paths**: newer Cargo moved test
+  executables to `target/<profile>/build/<pkg>/<hash>/` — use
+  `CARGO_BIN_EXE_<name>` for a package's own binary (DEVELOPMENT.md
+  finding 54).
 * **MSRV is 1.90**, and CI's `msrv` job now checks it. It said 1.80 until
   P3-T01 and had been untrue for months, because every job used `stable`
   (DEVELOPMENT.md finding 50).
+
+## Before you write code
+
+[`docs/notes/`](docs/notes/README.md) holds the cross-cutting lessons, kept
+apart from `DEVELOPMENT.md` because they are meant to be read first rather
+than consulted after something breaks: verification gaps between here and CI,
+checks that cannot fail, how to read a surviving mutation, and retained state
+and time.
+
+The standing decisions most often re-litigated by accident:
+
+1. **One TLS stack, ours** (DEC-027). `mqtt-protocol-core` over the
+   workspace's `rustls` 0.23; never an MQTT crate's bundled stack, and never
+   `rustls-pemfile`. `rumqttc` 0.24 and 0.25 both fail `cargo deny`.
+2. **Rings is the only source of readings for the uplink.** A parallel live
+   path would send every reading twice, because nothing would advance the
+   upload cursor past what it had sent.
+3. **The upload cursor moves after the broker takes the batch, never before**,
+   and a retained message keeps its own timestamp — HUB-027 ages a forecast by
+   the `at` inside it, so republishing a cache makes it permanently young.
+4. **Pollen opens no valve.** SAF-001 is Vein's ACL refusing it `dev/+/cmd`;
+   that rule is deliberately not restated in the service.
+5. **`cmd | grep -q` is unsound under `set -o pipefail`** and silently inverts
+   the SEC-008 secret checks. `scripts/canopy-smoke-test.sh` has a `contains()`
+   helper; do not reintroduce the pipe.
+
+A session handoff may also exist in `.claude-handoff/` — **untracked and local
+to this machine**, so it is there after a session, not after a fresh clone.
 
 ## How to pick up a task
 
