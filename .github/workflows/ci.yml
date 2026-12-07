@@ -246,6 +246,9 @@ jobs:
           setup_only: false
           push: false
           archive: false
+          # The default token cannot list PR comments, so the comment step
+          # failed the job; errors still show as annotations.
+          pr_comment: false
 
   no-std-riscv:
     # The core crates must build for the ESP32-C6 (Sprout Solo, DEC-012).
