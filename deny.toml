@@ -22,7 +22,13 @@ version = 2
 yanked = "deny"
 # No ignored advisories. If one has to be ignored, add the ID here with a
 # comment naming the task that removes it again.
-ignore = []
+ignore = [
+    # SQLite < 3.54 via libsqlite3-sys 0.30, pinned by sqlx 0.8. Exposed only
+    # when opening a .db/-wal pair a less trusted party wrote; Tendrix opens
+    # only files its own services write. Removed by the sqlx 0.9 upgrade
+    # (DEVELOPMENT.md finding 55).
+    { id = "RUSTSEC-2026-0459", reason = "sqlx 0.8 pins libsqlite3-sys; own files only; see finding 55" },
+]
 
 [licenses]
 version = 2

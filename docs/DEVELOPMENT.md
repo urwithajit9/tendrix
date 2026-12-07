@@ -1,5 +1,10 @@
 # Development notes
 
+> The cross-cutting lessons from these findings are distilled in
+> [`docs/notes/`](notes/README.md) — verification gaps, checks that cannot
+> fail, reading a surviving mutation, and retained state and time. This file
+> stays chronological; those are meant to be read before writing code.
+
 ## Sprint 0 — core logic (done)
 
 Built the hardware-independent core so that it can be verified before any
@@ -644,6 +649,43 @@ choices:
     earned, in both places. "The REST API could not be tested" is a failure,
     not a skip, and so is a missing client — a refusal nobody tested is not
     evidence of a boundary (findings 44 and 47).
+
+54. **Two tests guessed where Cargo puts things, and a new Cargo moved
+    them.** (2026-12-06, found by the nightly run with no commit behind it.)
+    `vein/tests/check_is_read_only.rs` and `devsim/tests/chaos.rs` found
+    binaries by walking two directories up from `current_exe()`, which
+    assumes `target/<profile>/deps/`. Newer stable Cargo builds test
+    executables under `target/<profile>/build/<pkg>/<hash>/` (and `…/out/`),
+    while final binaries still land in `target/<profile>/`. Both tests
+    reported "not built" for binaries that were sitting right there.
+    * `check_is_read_only` runs its own package's binary, so it now uses
+      `env!("CARGO_BIN_EXE_tendrix-vein")` — Cargo builds it first and
+      supplies the path.
+    * `chaos` runs *other* crates' binaries, which `CARGO_BIN_EXE_*` cannot
+      name, so it takes the nearest ancestor of the test executable that
+      holds the binary. That works for both layouts; it would not if
+      `build.build-dir` were moved outside the target directory.
+
+    Local Cargo (1.98) still uses the old layout, so both fixes are verified
+    to break nothing here but only CI can show they work under the new one.
+    CI pins `stable`, not a version, so the toolchain changes underneath an
+    unchanged tree — that is how a nightly with no commit went red. The
+    nightly schedule is paused for now (`workflow_dispatch` runs it by hand).
+
+55. **CI went red twice more with no code behind it.** (2026-12-07, on the
+    finding-54 PR.) Both are outside inputs that move under an unchanged tree,
+    like the toolchain in finding 54.
+    * `cargo deny`: seven new RustSec entries. Six were semver-compatible
+      `cargo update`s (ctutils, curve25519-dalek, rustls-webpki, tokio, url,
+      and a yanked pin-project-lite). The seventh, RUSTSEC-2026-0459 (SQLite
+      before 3.54, in libsqlite3-sys 0.30), is pinned by sqlx 0.8, and only
+      sqlx 0.9 lifts it. It needs a less trusted party to write the `.db` and
+      `-wal` pair, and Cambium and Rings open only files in the hub's own
+      state dir, so it is **ignored in `deny.toml` until the sqlx 0.9 upgrade
+      (six crates and `.sqlx/`)**, which removes the entry.
+    * `buf format`: `buf-action` installs the latest buf, and 1.76 no longer
+      accepts one-line messages. `hub.proto` was reformatted, with no
+      change to the wire.
 
 ### Known simplifications
 

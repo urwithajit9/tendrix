@@ -19,18 +19,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The binary this test was built alongside.
+/// The binary this test was built alongside. Cargo builds it before the test
+/// and gives its path, so this does not depend on how `target/` is laid out.
 fn vein() -> PathBuf {
-    let mut dir = std::env::current_exe().expect("current exe");
-    dir.pop(); // deps/
-    dir.pop(); // debug/ or release/
-    let path = dir.join("tendrix-vein");
-    assert!(
-        path.exists(),
-        "{} is not built; run `cargo build --workspace` first",
-        path.display()
-    );
-    path
+    PathBuf::from(env!("CARGO_BIN_EXE_tendrix-vein"))
 }
 
 fn site_toml(dir: &Path) {

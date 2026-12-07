@@ -18,15 +18,21 @@ package tendrix.v1;
 
 // ---- identifiers -----------------------------------------------------------
 
-message ZoneId   { uint32 value = 1; }
-message ValveId  { uint32 value = 1; }
-message SensorId { uint32 value = 1; }
+message ZoneId {
+  uint32 value = 1;
+}
+message ValveId {
+  uint32 value = 1;
+}
+message SensorId {
+  uint32 value = 1;
+}
 
 // ---- telemetry: devices -> hub (MQTT topic: tendrix/<site>/telemetry/<device>) ----
 
 message Telemetry {
   uint64 at = 1;
-  string device_id = 2;           // e.g. "root-3f9a"
+  string device_id = 2; // e.g. "root-3f9a"
   uint32 battery_mv = 3;
   int32 rssi_dbm = 4;
   oneof reading {
@@ -54,9 +60,17 @@ message ClimateReading {
   optional float co2_ppm = 5;
 }
 
-message LeakReading  { SensorId sensor = 1; bool wet = 2; }
-message FlowReading  { float lpm = 1; double total_l = 2; }
-message TankReading  { float level_pct = 1; }
+message LeakReading {
+  SensorId sensor = 1;
+  bool wet = 2;
+}
+message FlowReading {
+  float lpm = 1;
+  double total_l = 2;
+}
+message TankReading {
+  float level_pct = 1;
+}
 message WeatherReading {
   float rain_mm_since_last = 1;
   float wind_ms = 2;
@@ -150,8 +164,10 @@ message OpenValve {
   uint64 duration_s = 2;
   CommandSource source = 3;
 }
-message CloseValve   { ValveId valve = 1; }
-message CloseAll     {}
+message CloseValve {
+  ValveId valve = 1;
+}
+message CloseAll {}
 message ResetLockout {}
 
 // ---- Heartwood -> drivers, Cambium, Canopy ---------------------------------
@@ -215,9 +231,19 @@ message Action {
   }
 }
 
-message ValveOpened { ValveId valve = 1; uint64 until = 2; }
-message ValveClosed { ValveId valve = 1; CloseReason reason = 2; uint64 ran_s = 3; }
-message Rejected    { optional ValveId valve = 1; RejectReason reason = 2; }
+message ValveOpened {
+  ValveId valve = 1;
+  uint64 until = 2;
+}
+message ValveClosed {
+  ValveId valve = 1;
+  CloseReason reason = 2;
+  uint64 ran_s = 3;
+}
+message Rejected {
+  optional ValveId valve = 1;
+  RejectReason reason = 2;
+}
 
 // ---- Heartwood -> Stem: valve leases (PRO-020…023) -------------------------
 

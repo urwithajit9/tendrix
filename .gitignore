@@ -6,3 +6,7 @@
 
 # Local Canopy development secrets (scripts/canopy-env.sh writes this).
 infra/canopy/.env
+
+# Session handoffs: written for the next session on this machine, not for the
+# repository. Listed so that a `git add -A` cannot sweep them in.
+/.claude-handoff/
