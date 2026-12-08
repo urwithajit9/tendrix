@@ -205,17 +205,14 @@ impl Devsim {
             );
             return None;
         };
-        // PRO-021: ignore a stale or replayed sequence number. A renewal
-        // reuses its seq, so equality is a renewal and must be honoured.
-        if cmd.seq < out.last_seq {
-            debug!(
-                seq = cmd.seq,
-                last = out.last_seq,
-                "ignoring a stale command"
-            );
+        // PRO-021: ignore a stale or replayed open; a close is carried out
+        // whatever its seq and never lowers it (DEC-029). Equality is
+        // honoured here: Heartwood retries an unacked command with its seq.
+        if cmd.open && cmd.seq < out.last_seq {
+            debug!(seq = cmd.seq, last = out.last_seq, "ignoring a stale open");
             return None;
         }
-        out.last_seq = cmd.seq;
+        out.last_seq = out.last_seq.max(cmd.seq);
         out.open = cmd.open;
         out.lease_until = if cmd.open {
             self.now + Secs::from(cmd.lease_s)

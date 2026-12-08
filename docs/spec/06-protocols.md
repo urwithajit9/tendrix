@@ -51,7 +51,7 @@ ValveAck     { at, seq, output, is_open: bool, fault: Option<OutputFault> }
 | ID | Requirement | Pri |
 |---|---|---|
 | PRO-020 | An open command is valid for `lease_s`; the Stem closes the output when the lease expires unless a newer open with the same output renews it | M |
-| PRO-021 | Commands carry a strictly increasing `seq` per Stem; the Stem ignores stale or replayed `seq` values | M |
+| PRO-021 | Commands carry a strictly increasing `seq` per Stem; the Stem ignores an open with a stale or replayed `seq`. A close is carried out whatever its `seq` and never lowers the last one accepted (DEC-029) | M |
 | PRO-022 | The Stem acknowledges every command within 500 ms with its actual output state | M |
 | PRO-023 | Heartwood renews leases every 30 s with `lease_s = 90`, so two missed renewals are tolerated before the valve closes | M |
 
