@@ -102,6 +102,36 @@ fn the_example_defaults_are_the_safe_ones() {
     );
 }
 
+/// Site 1 (docs/plan/site-1-india.md) is installed by hand and then run from
+/// another country, so a config that fails to load there cannot be fixed by
+/// anyone on site. Each limit below is one the plan relies on; loosening it
+/// should fail here and be seen in review.
+#[test]
+fn the_site_1_configs_load_and_keep_their_limits() {
+    let site =
+        tendrix_hub_common::config::parse_site(&read("packaging/config/site-1-india/site.toml"))
+            .expect("site-1 site.toml does not load");
+    assert_eq!(site.utc_offset_s, 19_800, "site 1 is not on IST");
+
+    let text = read("packaging/config/site-1-india/heartwood.toml");
+    let setup = tendrix_hub_common::config::parse_heartwood(&text)
+        .expect("site-1 heartwood.toml does not load");
+    let c = &setup.config;
+    assert_eq!(c.supply, tendrix_heartwood::Supply::Pump);
+    assert!(setup.master.is_some(), "a pump supply with no pump output");
+    assert_eq!(c.max_concurrent, 1, "one small pump cannot feed two groups");
+    assert!(c.max_run_s <= 300 && c.max_daily_s <= 600, "limits widened");
+    assert!(c.max_daily_s >= c.max_run_s, "no run could ever complete");
+    // Without guards SAF-026 passes vacuously: the Stem's pads are the guards.
+    assert_eq!(
+        c.guards,
+        [tendrix_seed::SensorId(50), tendrix_seed::SensorId(51)]
+    );
+    // A frost guard with no air sensor refuses every run, indoors, forever.
+    assert!(c.frost_guard_c.is_none());
+    assert_eq!(setup.valves.len(), 2);
+}
+
 // ---------------------------------------------------------------------------
 // The package
 // ---------------------------------------------------------------------------

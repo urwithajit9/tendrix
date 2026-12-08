@@ -238,6 +238,9 @@ fn pair_cmd(cli: &Cli, list: bool, revoke: Option<&str>) -> anyhow::Result<()> {
         for f in listed {
             println!("{f}");
         }
+        if let Some(f) = pair::hub_fingerprint(&cli.var)? {
+            println!("hub certificate (SHA-256): {f}");
+        }
         return Ok(());
     }
 
@@ -250,6 +253,12 @@ fn pair_cmd(cli: &Cli, list: bool, revoke: Option<&str>) -> anyhow::Result<()> {
         "Revoke with: trowel pair --revoke {}",
         pair::fingerprint(&token)
     );
+    // Home Assistant and the Console pin the hub by this, since its
+    // certificate is self-signed.
+    match pair::hub_fingerprint(&cli.var)? {
+        Some(f) => println!("\nHub certificate (SHA-256), to pin in the client:\n\n    {f}"),
+        None => println!("\nhub-api has not created its certificate yet; start it, then run `trowel pair --list`"),
+    }
     Ok(())
 }
 

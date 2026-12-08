@@ -112,3 +112,36 @@ fn revoking_something_that_is_not_there_is_an_error() {
         "revoking an unknown fingerprint reported success"
     );
 }
+
+/// Home Assistant and the Console pin the hub's self-signed certificate by
+/// its SHA-256 (tendrix-ha `parse_fingerprint`). The one printed at pairing
+/// must be of the certificate hub-api actually serves, or the client refuses
+/// a hub that is exactly what it should be.
+#[test]
+fn the_hub_fingerprint_is_of_the_certificate_hub_api_serves() {
+    use sha2::{Digest, Sha256};
+    use tendrix_hub_api::serve::{load_or_create_identity, CertPaths};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert_eq!(
+        pair::hub_fingerprint(dir.path()).expect("reads"),
+        None,
+        "a hub with no certificate yet claimed a fingerprint"
+    );
+
+    let (chain, _) = load_or_create_identity(&CertPaths::under(dir.path()), "home-1")
+        .expect("hub-api creates its identity");
+    let served: String = Sha256::digest(chain[0].as_ref())
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(":");
+
+    let printed = pair::hub_fingerprint(dir.path())
+        .expect("reads")
+        .expect("a fingerprint once the certificate exists");
+    assert_eq!(printed, served);
+    // The form `openssl x509 -fingerprint -sha256` prints, which every
+    // client's parser accepts.
+    assert_eq!(printed.len(), 32 * 3 - 1);
+}
