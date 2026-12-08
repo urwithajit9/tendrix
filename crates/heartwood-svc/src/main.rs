@@ -91,6 +91,9 @@ async fn run() -> anyhow::Result<()> {
         .await
         .context("subscribing")?;
 
+    // Whatever a previous instance left open is closed before anything new
+    // is opened (DEVELOPMENT.md finding 56).
+    service.start_outputs(&bus, now).await;
     service
         .announce_restore(&bus, now, &restore_actions)
         .await?;

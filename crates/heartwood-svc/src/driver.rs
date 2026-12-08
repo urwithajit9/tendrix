@@ -83,6 +83,11 @@ pub struct StemDriver {
     awaiting: Vec<Pending>,
     /// Stems we have given up on, so recovery can be reported once.
     unreachable: BTreeMap<String, bool>,
+    /// Until this, no open goes to a Stem still in `closing`; see
+    /// [`Self::start`].
+    quiet_until: Ts,
+    /// Per Stem, the startup closes it has not yet acknowledged.
+    closing: BTreeMap<String, Vec<u64>>,
 }
 
 impl StemDriver {
@@ -108,17 +113,26 @@ impl StemDriver {
             held: BTreeMap::new(),
             awaiting: Vec::new(),
             unreachable: BTreeMap::new(),
+            quiet_until: Ts(0),
+            closing: BTreeMap::new(),
         }
     }
 
-    fn seq_for(&mut self, stem: &str) -> u64 {
+    /// Strictly increasing per Stem, and across hub restarts too: the Stem
+    /// keeps the last seq it accepted while it is powered, so a hub that
+    /// counted from 1 again would be refused as stale (PRO-021) until someone
+    /// power-cycled it. Floored at the clock × 1 000, which a restart cannot
+    /// go back past unless the clock itself does (shortcut: a Pi without an
+    /// RTC battery boots on fake-hwclock until NTP syncs; commands sent in
+    /// that window may be refused, closed-safe, until the clock catches up).
+    fn seq_for(&mut self, now: Ts, stem: &str) -> u64 {
         let n = self.next_seq.entry(stem.to_owned()).or_insert(0);
-        *n += 1;
+        *n = (*n + 1).max(now.0.saturating_mul(1_000));
         *n
     }
 
     fn command(&mut self, now: Ts, target: &OutputRef, open: bool, driving: Driving) -> Outgoing {
-        let seq = self.seq_for(&target.stem);
+        let seq = self.seq_for(now, &target.stem);
         let out = Outgoing {
             stem: target.stem.clone(),
             command: v1::ValveCommand {
@@ -143,6 +157,59 @@ impl StemDriver {
         out
     }
 
+    /// Call once when the service starts. Closes every output this hub
+    /// drives, and sends a Stem no open until it has acknowledged those
+    /// closes, or for one lease if it never does.
+    ///
+    /// A restarted Heartwood believes nothing is open, but an open sent
+    /// before the crash may still be running on its lease. The close makes
+    /// the Stem match that belief; waiting for its ack covers a close that is
+    /// lost, so a new run can never join the old one into one open longer
+    /// than max_run_s (SAF-002). After a lease the old open has ended by
+    /// itself (FW-050). DEVELOPMENT.md finding 56.
+    #[must_use]
+    pub fn start(&mut self, now: Ts) -> Vec<Outgoing> {
+        self.quiet_until = Ts(now.0.saturating_add(LEASE_S));
+        let targets: Vec<(OutputRef, Driving)> = self
+            .wiring
+            .iter()
+            .map(|(v, t)| (t.clone(), Driving::Valve(*v)))
+            .chain(self.supply.clone().map(|t| (t, Driving::Supply)))
+            .collect();
+        let out: Vec<Outgoing> = targets
+            .into_iter()
+            .map(|(t, driving)| self.command(now, &t, false, driving))
+            .collect();
+        for o in &out {
+            self.closing
+                .entry(o.stem.clone())
+                .or_default()
+                .push(o.command.seq);
+        }
+        out
+    }
+
+    /// Records an open to hold. Sent now, or once the start-up wait is over
+    /// (`poll` sends it as the first renewal).
+    fn hold(&mut self, now: Ts, target: OutputRef, driving: Driving) -> Vec<Outgoing> {
+        let quiet = now < self.quiet_until && self.closing.contains_key(&target.stem);
+        let renewed_at = if quiet {
+            Ts(self.quiet_until.0.saturating_sub(RENEW_EVERY_S))
+        } else {
+            now
+        };
+        let out = (!quiet).then(|| self.command(now, &target, true, driving));
+        self.held.insert(
+            driving,
+            Held {
+                stem: target.stem,
+                output: target.output,
+                renewed_at,
+            },
+        );
+        out.into_iter().collect()
+    }
+
     /// Turns one of Heartwood's actions into the commands it implies.
     ///
     /// Actions that are not about hardware — alarms, rejections, lockout
@@ -158,16 +225,7 @@ impl StemDriver {
                     tracing::error!(%valve, "no wiring for this valve; not driving anything");
                     return Vec::new();
                 };
-                let cmd = self.command(now, &target, true, Driving::Valve(*valve));
-                self.held.insert(
-                    Driving::Valve(*valve),
-                    Held {
-                        stem: target.stem,
-                        output: target.output,
-                        renewed_at: now,
-                    },
-                );
-                vec![cmd]
+                self.hold(now, target, Driving::Valve(*valve))
             }
             Action::CloseValve { valve, .. } => {
                 let Some(target) = self.wiring.get(valve).cloned() else {
@@ -184,16 +242,7 @@ impl StemDriver {
                     // Plain mains with no master valve has nothing to switch.
                     return Vec::new();
                 };
-                let cmd = self.command(now, &target, true, Driving::Supply);
-                self.held.insert(
-                    Driving::Supply,
-                    Held {
-                        stem: target.stem,
-                        output: target.output,
-                        renewed_at: now,
-                    },
-                );
-                vec![cmd]
+                self.hold(now, target, Driving::Supply)
             }
             Action::SupplyOff => {
                 let Some(target) = self.supply.clone() else {
@@ -293,6 +342,17 @@ impl StemDriver {
     #[must_use]
     pub fn on_ack(&mut self, stem: &str, seq: u64) -> Vec<Event> {
         self.awaiting.retain(|p| !(p.stem == stem && p.seq == seq));
+        if let Some(pending) = self.closing.get_mut(stem) {
+            pending.retain(|&s| s != seq);
+            if pending.is_empty() {
+                // Every startup close confirmed: what waited goes at the
+                // next poll, as a renewal that is due.
+                self.closing.remove(stem);
+                for h in self.held.values_mut().filter(|h| h.stem == stem) {
+                    h.renewed_at = Ts(0);
+                }
+            }
+        }
         if self.unreachable.get(stem).copied().unwrap_or(false) {
             self.unreachable.insert(stem.to_owned(), false);
             tracing::info!(%stem, "stem is answering again");
