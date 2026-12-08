@@ -13,7 +13,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tendrix_canopy_db::{api, auth};
 use tendrix_wire as wire;
@@ -55,6 +55,16 @@ pub struct NewZone {
 pub struct NewMember {
     pub email: String,
     /// `owner`, `member` or `guest`.
+    pub role: String,
+    pub expires_at: Option<i64>,
+}
+
+/// One row of `GET /v1/sites/{id}/members`. `expires_at` is Unix seconds,
+/// as `NewMember` takes it; a past one is shown, not hidden.
+#[derive(Debug, Serialize)]
+pub struct Member {
+    pub account_id: Uuid,
+    pub email: String,
     pub role: String,
     pub expires_at: Option<i64>,
 }
@@ -404,6 +414,63 @@ pub async fn invite(
     )
     .await;
     Ok(StatusCode::CREATED)
+}
+
+/// `GET /v1/sites/{id}/members` — owner, since it lists addresses.
+pub async fn members(
+    State(state): State<AppState>,
+    site: SiteRole,
+) -> Result<Json<Vec<Member>>, Problem> {
+    let site = site.require_owner()?;
+    let rows = api::members(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read the members", &e))?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|m| Member {
+                account_id: m.account_id,
+                email: m.email,
+                role: m.role,
+                expires_at: m.expires_at.map(time::OffsetDateTime::unix_timestamp),
+            })
+            .collect(),
+    ))
+}
+
+/// `DELETE /v1/sites/{id}/members/{account}` — owner. Never the last one.
+pub async fn remove_member(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Path((_, account)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, Problem> {
+    let site = site.require_owner()?;
+    match api::remove_member(&state.pool, site.site, account, state.now())
+        .await
+        .map_err(|e| failed("cannot remove a member", &e))?
+    {
+        api::Removal::NotAMember => Err(Problem::new(
+            StatusCode::NOT_FOUND,
+            "no-such-member",
+            "No such member",
+        )),
+        api::Removal::LastOwner => Err(Problem::new(
+            StatusCode::CONFLICT,
+            "last-owner",
+            "The last owner cannot be removed",
+        )
+        .with_detail("Make somebody else an owner first.")),
+        api::Removal::Removed => {
+            audit(
+                &state,
+                site.site,
+                site.caller.account,
+                "member_removed",
+                &json!({ "account": account }),
+            )
+            .await;
+            Ok(StatusCode::NO_CONTENT)
+        }
+    }
 }
 
 /// `GET /v1/almanac` — anybody signed in.

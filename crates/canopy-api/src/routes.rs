@@ -18,7 +18,7 @@ use std::sync::Arc;
 use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -132,7 +132,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sites/{id}/readings", get(history::readings))
         .route("/v1/sites/{id}/events", get(history::events))
         .route("/v1/sites/{id}/profiles", post(sites::upsert_profile))
-        .route("/v1/sites/{id}/members", post(sites::invite))
+        .route(
+            "/v1/sites/{id}/members",
+            get(sites::members).post(sites::invite),
+        )
+        .route(
+            "/v1/sites/{id}/members/{account}",
+            delete(sites::remove_member),
+        )
         .route("/v1/almanac", get(sites::almanac))
         .route("/v1/commands/{id}", get(commands::result))
         // CLD-030. Unauthenticated on purpose: a client that cannot read

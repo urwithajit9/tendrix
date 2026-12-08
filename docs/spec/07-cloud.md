@@ -133,6 +133,7 @@ token; site access is checked against `site_member`.
 | `GET /sites/{id}/events?from=&to=&kind=` | Watering, alarms, notifications | guest+ |
 | `GET /almanac`, `POST /sites/{id}/profiles` | Plant profiles | any / owner |
 | `POST /sites/{id}/members` `{email, role, expires_at?}` | Invite | owner |
+| `GET /sites/{id}/members`, `DELETE /sites/{id}/members/{account}` | List / remove; the last owner cannot be removed (`409`) | owner |
 | `GET /commands/{id}` | Result of a remote command | issuer |
 
 | ID | Requirement | Pri |

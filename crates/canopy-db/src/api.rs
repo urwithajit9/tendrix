@@ -203,6 +203,87 @@ pub async fn add_member(
     Ok(())
 }
 
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MemberRow {
+    pub account_id: Uuid,
+    pub email: String,
+    pub role: String,
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+/// Everybody with a row at the site, expired ones included, so the owner
+/// can see and tidy them. Bounded by the site, like every list here.
+///
+/// # Errors
+/// If the query fails.
+pub async fn members(pool: &PgPool, site: Uuid) -> Result<Vec<MemberRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select m.account_id, a.email, m.role, m.expires_at
+         from site_member m join account a on a.id = m.account_id
+         where m.site_id = $1 order by a.email limit 500",
+    )
+    .bind(site)
+    .fetch_all(pool)
+    .await?)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    NotAMember,
+    /// It would leave the site with no live owner, and then nobody could
+    /// configure it or invite one back.
+    LastOwner,
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn remove_member(
+    pool: &PgPool,
+    site: Uuid,
+    account: Uuid,
+    now: OffsetDateTime,
+) -> Result<Removal, DbError> {
+    let mut tx = pool.begin().await?;
+    // Serialises removals at this site: two owners removing each other at
+    // once would otherwise each see the other and both succeed.
+    sqlx::query("select 1 from site where id = $1 for update")
+        .bind(site)
+        .execute(&mut *tx)
+        .await?;
+    let role: Option<String> =
+        sqlx::query_scalar("select role from site_member where site_id = $1 and account_id = $2")
+            .bind(site)
+            .bind(account)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(role) = role else {
+        return Ok(Removal::NotAMember);
+    };
+    if role == "owner" {
+        let others: i64 = sqlx::query_scalar(
+            "select count(*) from site_member
+             where site_id = $1 and account_id <> $2 and role = 'owner'
+               and (expires_at is null or expires_at > $3)",
+        )
+        .bind(site)
+        .bind(account)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+        if others == 0 {
+            return Ok(Removal::LastOwner);
+        }
+    }
+    sqlx::query("delete from site_member where site_id = $1 and account_id = $2")
+        .bind(site)
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Removal::Removed)
+}
+
 // --- zones ----------------------------------------------------------------
 
 /// # Errors

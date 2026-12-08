@@ -53,6 +53,7 @@ All app work runs against devsim + local Canopy until real devices exist.
 ### P4-T10 — Tendrix Console (repository `tendrix-console`) 🔄
 - **Spec:** APP-040…044 · **Depends on:** P3-T06, P4-T01 · **Size:** XL · 🤖
 - **Done when:** [ ] overview, history explorer with CSV export, members; [ ] Playwright tests
+- **Progress (8 Dec):** overview, history with CSV export, and members (list, invite with an optional end date, remove) are built, with 40 unit tests and one Playwright flow. Canopy gained `GET /sites/{id}/members` and `DELETE /sites/{id}/members/{account}` for this (spec 07 §7.4, owner only; the last owner cannot be removed). Open: the Playwright box, which needs a run against a live Canopy.
 
 ### P4-T11 — Home Assistant integration (repository `tendrix-ha`) 🔄
 - **Spec:** APP-060…062, PRD-023 · **Depends on:** P1-T12 · **Size:** M · 🤖
