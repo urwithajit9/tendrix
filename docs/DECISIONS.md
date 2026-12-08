@@ -33,6 +33,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-026 | 2026-10-16 | **Tendrix competes on capability and local-first operation, not on price against timer kits.** A $25 programmable drip timer waters on a clock with no sensing, no feedback and no safety; Tendrix cannot beat it on price and should not try. The honest position is a grow-room controller's capability (TrolMaster, Growlink, $300–4,600) at a consumer price, with offline operation nobody in that bracket offers. For somebody who genuinely wants pots watered and no data, the right recommendation is Blumat at $93 — saying so is cheaper than a refund | Accepted |
 | DEC-027 | 2026-10-16 | **Every Tendrix TLS client is built on the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26, never on an MQTT crate's bundled stack.** `rumqttc` 0.24 and 0.25 both pin a `rustls` old enough to carry five open advisories, two of them a TLS downgrade and a CRL-validation failure, and `cargo deny` refuses them. Pollen therefore uses `mqtt-protocol-core`, a sans-I/O codec, over the TLS stack the hub API already uses | Accepted |
 | DEC-028 | 2026-12-08 | **Site 1 (India) is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
+| DEC-029 | 2026-12-08 | **A Stem carries out a close whatever its `seq`; only opens must be newer than the last command (PRO-021 amended).** A close can only stop water. Refusing a stale one bought nothing and cost a valve held open until its lease ran out when the hub retried an unacked close (same `seq`) or startup closes arrived out of order. A stale close never lowers the Stem's last `seq`, so replayed opens stay refused | Accepted (owner) |
 
 ## Interactive session record — 2026-09-26
 
@@ -303,3 +304,27 @@ So site 1 uses what is already proven elsewhere:
 DEC-016 is not decided by this: the battery devices still need the
 `esp-hal` spike. If ESP-IDF proves itself here, that is evidence for the
 fallback, not a decision.
+
+### DEC-029 — a stale close still closes
+
+PRO-021 said the Stem ignores any stale or replayed `seq`. For an open that
+is the point: a delayed or replayed "open" must never water. Applied to a
+close it protects nothing — the worst a replayed close can do is stop water
+early, which every other rule already treats as the safe outcome — and it
+had a cost that the P1-T08 restart fix made likely:
+
+* Heartwood retries an unacknowledged command with the **same** `seq`. If
+  the first close arrived and only its ack was lost, the retry was refused.
+* At startup Heartwood sends a close for every output in one burst; if two
+  arrive out of order, the lower `seq` was refused.
+
+The ack still told the truth (PRO-022), and the lease still closed the
+valve within 90 s, so nothing unsafe followed. But "within 90 s" is 90 s of
+water that Heartwood had already decided to stop.
+
+So a close is carried out whatever its `seq`, and **`last_seq` only ever
+moves forward** — `max(last_seq, seq)` — because a stale close that moved it
+back would readmit the replayed opens PRO-021 exists to refuse. Tests in
+`tendrix-firmware/fw-common/tests/lease.rs`: `a_stale_close_still_closes`,
+`a_repeated_close_is_not_refused`, `a_stale_close_does_not_let_old_opens_back_in`
+(the last fails if `last_seq` is set rather than raised).
