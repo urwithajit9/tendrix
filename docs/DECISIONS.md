@@ -32,6 +32,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-025 | 2026-10-14 | **The REST wire types are defined once, in `tendrix-wire`, and both the hub and Canopy depend on them rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out. *(Amended 2026-10-16, P3-T06: the types were in `tendrix-hub-api::dto` and moved to a crate of their own; `hub-api` re-exports them as `dto`.)* | Accepted |
 | DEC-026 | 2026-10-16 | **Tendrix competes on capability and local-first operation, not on price against timer kits.** A $25 programmable drip timer waters on a clock with no sensing, no feedback and no safety; Tendrix cannot beat it on price and should not try. The honest position is a grow-room controller's capability (TrolMaster, Growlink, $300–4,600) at a consumer price, with offline operation nobody in that bracket offers. For somebody who genuinely wants pots watered and no data, the right recommendation is Blumat at $93 — saying so is cheaper than a refund | Accepted |
 | DEC-027 | 2026-10-16 | **Every Tendrix TLS client is built on the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26, never on an MQTT crate's bundled stack.** `rumqttc` 0.24 and 0.25 both pin a `rustls` old enough to carry five open advisories, two of them a TLS downgrade and a CRL-validation failure, and `cargo deny` refuses them. Pollen therefore uses `mqtt-protocol-core`, a sans-I/O codec, over the TLS stack the hub API already uses | Accepted |
+| DEC-028 | 2026-12-08 | **Site 1 (India) is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
 
 ## Interactive session record — 2026-09-26
 
@@ -276,3 +277,29 @@ Two consequences worth stating, because they are the cost of the decision:
 The contract tests in `crates/hub-api/tests/api.rs` are what makes this
 enforceable rather than aspirational: they assert the field names the spec
 lists, so a rename fails here rather than in the field.
+
+### DEC-028 — site 1 runs on Wi-Fi boards and ESP-IDF
+
+The first real site is the owner's home in India, and after 2026-12-25 nobody
+who can repair hardware will be there (docs/plan/site-1-india.md). The Phase 2
+device set — battery Roots on ESP-NOW, a separate Guard, a hub radio — needs
+deep sleep, a radio link and its pairing, none of which has run on a board.
+Seventeen days is not enough to make all of that trustworthy, and an
+untrustworthy device in a house nobody can visit is worse than no device.
+
+So site 1 uses what is already proven elsewhere:
+
+* **`esp-idf-svc`** for Wi-Fi, MQTT and TLS 1.3 — Espressif's own, used in
+  production for years — in `tendrix-firmware/fw-idf`, outside the no_std
+  workspace (another target, nightly, ESP-IDF's C).
+* **The rules stay in `fw-common`, tested on the host**: the lease table,
+  debounce, soil calibration, the wire format (checked against
+  `tendrix-genome`'s prost types). `fw-idf` only wires them to pins.
+* **The same topics** (`dev/<id>/telemetry|ack|cmd`) and the same Genome
+  messages, so nothing on the hub knows these boards are different.
+* **Leak pads on the Stem**, reported as Guards 50 and 51 (SAF-026), so the
+  pump stops locally on wet without waiting for the hub.
+
+DEC-016 is not decided by this: the battery devices still need the
+`esp-hal` spike. If ESP-IDF proves itself here, that is evidence for the
+fallback, not a decision.

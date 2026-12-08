@@ -1,0 +1,19 @@
+# /etc/tendrix/site.toml for site 1, the owner's home in India
+# (docs/plan/site-1-india.md). Copy over the example on the Pi.
+
+site_id = "india-1"
+name = "Home, India"
+
+# PLACEHOLDER: 0, 0 is not the site. Put the real latitude and longitude here,
+# rounded to two decimals (~1 km, SEC-020). Only the weather outlook uses
+# them, and only once the hub is enrolled with Canopy, so a placeholder is
+# harmless for watering but must not survive into January.
+lat = 0.0
+lon = 0.0
+
+# India Standard Time, UTC+5:30. heartwood.toml repeats it, because its
+# daily limits reset at local midnight.
+utc_offset_s = 19800
+
+# No Canopy until January (plan §7). Watering does not need it.
+# cloud_endpoint = "https://canopy.example"

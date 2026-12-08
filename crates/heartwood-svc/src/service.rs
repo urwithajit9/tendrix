@@ -203,6 +203,14 @@ impl Service {
         Ok(())
     }
 
+    /// Closes every output this hub drives, and holds back opens for one
+    /// lease ([`StemDriver::start`]). Call once, before anything else is sent.
+    pub async fn start_outputs(&mut self, bus: &Bus, now: Ts) {
+        for out in self.driver.start(now) {
+            self.send(bus, &out).await;
+        }
+    }
+
     /// The one-second tick (HUB-008), plus lease renewals and ACK chasing.
     ///
     /// # Errors

@@ -434,8 +434,17 @@ async fn the_backfill_lookup_is_keyed_by_stream() {
 }
 
 async fn explain(db: &Rings, query: &str) -> String {
+    // EXPLAIN plans against the connection's cached schema without checking
+    // it is current; a real read does check. A pool connection that cached
+    // the schema before migrate() created reading_ts would otherwise plan
+    // as if the index did not exist (failed CI 2026-12-08, passed locally).
+    let mut conn = db.pool().acquire().await.expect("acquire");
+    sqlx::query("SELECT count(*) FROM reading")
+        .fetch_one(&mut *conn)
+        .await
+        .expect("refresh schema");
     sqlx::query(&format!("EXPLAIN QUERY PLAN {query}"))
-        .fetch_all(db.pool())
+        .fetch_all(&mut *conn)
         .await
         .expect("explain")
         .iter()

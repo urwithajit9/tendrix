@@ -686,6 +686,30 @@ choices:
     * `buf format`: `buf-action` installs the latest buf, and 1.76 no longer
       accepts one-line messages. `hub.proto` was reformatted, with no
       change to the wire.
+56. **A hub restart would have stopped all watering until someone
+    power-cycled the Stem.** (2026-12-08, writing the site-1 Stem.) The
+    `StemDriver` counted each Stem's `seq` from 1 in memory, while a Stem
+    keeps the last `seq` it accepted for as long as it is powered and refuses
+    anything not newer (PRO-021). Every `deploy-hub.sh`, crash or reboot of
+    the Pi would therefore have had every command refused as stale. It fails
+    closed, so it was invisible to every test: the fake Stems in `devsim` and
+    `fake_stem.rs` start fresh with the hub, which is the one case where the
+    bug cannot happen. `seq` is now floored at the clock × 1 000
+    (`a_restarted_hub_sends_seqs_above_any_it_sent_before`). It holds unless
+    the Pi's clock itself goes backwards, which is why the Pi needs NTP or an
+    RTC battery before it waters.
+
+    **Fixing it exposed what the bug had been hiding.** Once a restarted hub
+    was heard again, the chaos test failed with output 1 open for 170 s
+    against a 60 s `max_run_s` (SAF-002). Heartwood restores believing
+    nothing is open, but the previous instance's open was still running on
+    its lease, and the new run joined it. Before, the stale seqs had made the
+    Stem ignore the new run, so the lease closed the old one, by accident.
+    `StemDriver::start` now closes every output at startup and sends a Stem
+    no open until it acknowledges those closes, or for one lease if it never
+    does. A first attempt simply waited a lease after every start; the chaos
+    test failed again, because every restart then stopped watering for 90 s.
+    Waiting for the ack costs a round trip instead.
 
 ### Known simplifications
 

@@ -64,3 +64,26 @@ pub fn revoke(path: &Path, fingerprint: &str) -> anyhow::Result<()> {
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
+
+/// The SHA-256 of the hub's API certificate, as `AB:CD:…`, or `None` if
+/// hub-api has not created one yet.
+///
+/// # Errors
+/// If the certificate exists but cannot be read.
+pub fn hub_fingerprint(var: &Path) -> anyhow::Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    // The same path hub-api serves from (`CertPaths::under`).
+    let path = tendrix_hub_common::paths::api_cert(var);
+    let der = match std::fs::read(&path) {
+        Ok(der) => der,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    Ok(Some(
+        Sha256::digest(&der)
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(":"),
+    ))
+}

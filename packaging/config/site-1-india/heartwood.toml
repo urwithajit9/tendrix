@@ -1,0 +1,66 @@
+# /etc/tendrix/heartwood.toml for site 1 (docs/plan/site-1-india.md §2, §3).
+#
+# A 20 L reservoir and a 12 V pump, two normally-closed valves on one Stem,
+# no flow meter, leak pads wired to the Stem. Every limit here is tighter
+# than packaging/config/heartwood.toml.example; none may be loosened from
+# Korea without re-running drills 1-3 by camera (plan §7).
+
+# The pump is the supply. Heartwood starts it before the first valve opens
+# and stops it after the last one closes.
+supply = "pump"
+
+# IST. Without this the daily budget resets at 05:30 local, not midnight.
+utc_offset_s = 19800
+
+# Per valve. A dry-group pot needs a few hundred ml every week or two;
+# overwatering is the realistic harm (plan §3, layer 6). 5 min a run and
+# 10 min a day per valve are generous for 2 L/h drippers. Tighten after the
+# bench measures each group's L/min (14-17 Dec); never widen to make a run fit.
+max_run_s = 300
+max_daily_s = 600
+
+# A small diaphragm pump cannot feed both groups at drip pressure (SAF-004).
+max_concurrent = 1
+
+# No flow meter on this site. SAF-022..025 are therefore blind here; the
+# reservoir's volume is what bounds a burst or a stuck valve (plan §3, layer 1).
+has_flow_meter = false
+
+# The pump refuses to run without a fresh tank reading at or above
+# tank_min_pct (dry-run protection). The Stem has a float switch, not a level
+# sensor, so its firmware must publish a TankReading from it: 100 while the
+# float is up, 0 when it drops, and at least every tank_stale_s (default
+# 3600 s). Until it does, every run is refused with TankUnknown: water off.
+# tank_min_pct = 10.0
+
+# The two leak pads on the Stem's inputs, as Guards (SAF-020, SAF-026).
+# The Stem publishes a LeakReading for each on its own telemetry topic, on
+# every change and at least every 15 min while dry: those dry frames are the
+# Guards' heartbeats. If both go quiet for 3 h 10 min, new runs are refused.
+# Sensor ids 50 and 51 must not be used by any soil probe.
+guards = [50, 51]
+
+# No frost guard: indoors in India, and there is no air temperature sensor.
+# With frost_guard_c set and no ClimateReading, Heartwood refuses every run.
+# frost_guard_c = 2.0
+
+# stem = the Stem's device id, as in its certificate and its MQTT topics.
+# "stem-a" is a placeholder until the board's certificate is issued.
+
+# Group A, dry: ZZ, snake, aloe, ponytail palm, adenium.
+[[valve]]
+id = 1
+stem = "stem-a"
+output = 1
+# expected_lpm: unused without a flow meter; leave it out.
+
+# Group B, moderate: aglaonema, pothos, rubber, palms, dracaena, croton.
+[[valve]]
+id = 2
+stem = "stem-a"
+output = 2
+
+# The pump, through a logic-level MOSFET with a gate pull-down (HW-033).
+[master]
+stem = "stem-a"
+output = 3

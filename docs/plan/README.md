@@ -17,6 +17,8 @@ time, by a person or by Claude.
 | **P6** | [phase-6-hardening-release.md](phase-6-hardening-release.md) | Security, reliability, release candidate | 6 wk | 20–26 | ⬜ |
 | **P7** | [phase-7-later.md](phase-7-later.md) | Plant Check, Terrace pilot, Matter, reports | — | after v1 | ⬜ |
 
+**Overriding until 25 Dec 2026:** [site-1-india.md](site-1-india.md) — the first real site, installed before the owner leaves.
+
 \* Elapsed time for a small team (2–4 engineers). Phases overlap; see the dependencies below.
 
 ## Dependencies

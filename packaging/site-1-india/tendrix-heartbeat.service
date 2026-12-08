@@ -1,0 +1,19 @@
+# Dead-man heartbeat for site 1 (docs/plan/site-1-india.md §3, layer 7).
+# Pings the checker only when the hub is healthy; see scripts/site/heartbeat.sh.
+# Installed by hand, per docs/site-1/RUNBOOK.md: not part of the .deb.
+
+[Unit]
+Description=Tendrix site heartbeat (dead-man ping)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Holds TENDRIX_HEARTBEAT_URL. Root-only: the URL can fake a healthy hub.
+EnvironmentFile=/etc/tendrix-site/heartbeat.env
+# Root because `trowel status` reads the broker token and cambium.db.
+ExecStart=/usr/local/lib/tendrix-site/heartbeat.sh
+TimeoutStartSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

@@ -176,6 +176,132 @@ fn sequence_numbers_increase_strictly_per_stem() {
     }
 }
 
+/// The Stem remembers the last seq it accepted for as long as it is powered,
+/// and the hub restarts far more often than that: every deploy, every crash.
+/// A hub that counted from 1 again would have every command refused as stale
+/// (PRO-021) until someone power-cycled the Stem — fail-safe, but on a site
+/// nobody can visit it means no watering after the first update.
+#[test]
+fn a_restarted_hub_sends_seqs_above_any_it_sent_before() {
+    let open = Action::OpenValve {
+        valve: ValveId(1),
+        until: Ts(1_000_000),
+    };
+    let mut before = driver(MAINS);
+    let mut last = 0;
+    for i in 0..50_u64 {
+        for c in before.on_action(Ts(1_000 + i), &open) {
+            last = last.max(c.command.seq);
+        }
+    }
+    // A restart one second after the last command, a fresh driver.
+    let mut after = driver(MAINS);
+    let first = after.on_action(Ts(1_050), &open);
+    assert!(
+        first.iter().all(|c| c.command.seq > last),
+        "a restarted hub reused seq {} after sending {last}",
+        first[0].command.seq
+    );
+}
+
+/// A restarted hub believes every valve is closed (Heartwood restores with
+/// nothing open), but an open from before the crash may still be running on
+/// its lease. Starting closes everything it drives, so the world matches what
+/// Heartwood believes. Found by the chaos test once restarted hubs were
+/// heard again (DEVELOPMENT.md finding 56).
+#[test]
+fn starting_closes_every_output_it_drives() {
+    let mut d = driver(MAINS);
+    let mut closed: Vec<(String, u32)> = d
+        .start(Ts(5_000))
+        .into_iter()
+        .map(|o| {
+            assert!(
+                !o.command.open,
+                "starting opened {}:{}",
+                o.stem, o.command.output
+            );
+            (o.stem, o.command.output)
+        })
+        .collect();
+    closed.sort();
+    assert_eq!(
+        closed,
+        [
+            ("stem-a".into(), 1),
+            ("stem-a".into(), 7),
+            ("stem-b".into(), 4)
+        ]
+    );
+}
+
+/// Until the Stem confirms that startup close, no open is sent to it. A
+/// close can be lost; if it were, a new run opened at once would join the old
+/// one into a single open longer than max_run_s (SAF-002). If the Stem never
+/// confirms, the wait ends after a lease, by which time the old open has
+/// closed by itself (FW-050).
+#[test]
+fn no_open_reaches_a_stem_before_it_confirms_the_startup_close() {
+    let mut d = driver(MAINS);
+    let t = Ts(5_000);
+    let _ = d.start(t);
+    let open = Action::OpenValve {
+        valve: ValveId(1),
+        until: Ts(t.0 + 600),
+    };
+    let mut sent = d.on_action(Ts(t.0 + 1), &open);
+    for s in 2..LEASE_S {
+        sent.extend(d.poll(Ts(t.0 + s)).0);
+    }
+    assert!(
+        sent.iter().all(|o| !o.command.open),
+        "an open reached a Stem that never confirmed its startup close"
+    );
+}
+
+/// A healthy restart costs a round trip, not a lease: once the Stem has
+/// acknowledged the close, the open that was waiting goes at the next poll.
+#[test]
+fn an_open_waits_only_for_the_startup_close_to_be_acknowledged() {
+    let mut d = driver(MAINS);
+    let t = Ts(5_000);
+    let closes = d.start(t);
+    let open = Action::OpenValve {
+        valve: ValveId(1),
+        until: Ts(t.0 + 600),
+    };
+    assert!(d
+        .on_action(Ts(t.0 + 1), &open)
+        .iter()
+        .all(|o| !o.command.open));
+    for o in closes {
+        let _ = d.on_ack(&o.stem, o.command.seq);
+    }
+    let (send, _) = d.poll(Ts(t.0 + 2));
+    assert!(
+        send.iter().any(|o| o.command.open && o.command.output == 1),
+        "the open still waited after the close was confirmed: {send:?}"
+    );
+}
+
+#[test]
+fn a_close_is_sent_at_once_even_while_starting() {
+    let mut d = driver(MAINS);
+    let t = Ts(5_000);
+    let _ = d.start(t);
+    let sent = d.on_action(
+        Ts(t.0 + 5),
+        &Action::CloseValve {
+            valve: ValveId(1),
+            reason: CloseReason::Completed,
+            ran_s: 0,
+        },
+    );
+    assert!(sent
+        .iter()
+        .any(|o| !o.command.open && o.command.output == 1));
+}
+
 // ---------------------------------------------------------------------------
 // HUB-007 — no ACK within 3 s: retry twice, then report the Stem unreachable
 // ---------------------------------------------------------------------------
