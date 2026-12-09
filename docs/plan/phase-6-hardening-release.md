@@ -35,11 +35,12 @@
 - **Spec:** NFR-001…007 · **Size:** M
 - **Done when:** [ ] all NFRs measured on target hardware and recorded
 
-### P6-T07 — Supply-chain hygiene ⬜
+### P6-T07 — Supply-chain hygiene 🔄
 - **Spec:** SEC-007, SEC-009 · **Size:** S · 🤖
-- **Done when:** [ ] SBOMs generated per release; `SECURITY.md` published
+- **Done when:** [ ] SBOMs generated per release; [x] `SECURITY.md` published
+- **Progress (9 Dec):** `SECURITY.md` (private reporting through GitHub security advisories, supported versions, scope, Heartwood as the only path to a valve). A `sbom` job in `ci.yml` builds a CycloneDX SBOM of the workspace on every CI run and uploads it beside the `.deb`. Open: there is no release workflow, so nothing attaches it to a release; and the job's first run on GitHub is unchecked.
 
-### P6-T09 — Per-tenant device CA and command key ⬜
+### P6-T09 — Per-tenant device CA and command key ✅
 - **Spec:** CLD-002, CLD-003 · **Depends on:** P3-T04 · **Size:** M · 🤖
 - **Why now and not later:** one intermediate signs every device Canopy has
   ever enrolled, and one Ed25519 key signs every command. Self-hosted that
@@ -51,8 +52,32 @@
 - **Do:** issue a per-tenant intermediate and a per-tenant command key at
   site creation; hand the right command key to each device at enrolment;
   write the rotation procedure down.
-- **Done when:** [ ] two sites cannot verify each other's commands (test);
-  [ ] a documented, tested rotation that does not require touching a hub
+- **Done when:** [x] two sites cannot verify each other's commands (test);
+  [x] a documented, tested rotation that does not require touching a hub
+- **Notes (9 Dec):**
+  - Tenant = site. The per-site command key and site CA (pathlen 0) live under
+    `/canopy-ca/sites/<id>/`; the root is now pathlen 2, the intermediate pathlen 1.
+  - Box 1: `canopy-workers/tests/site_keys.rs::two_sites_cannot_verify_each_others_commands`
+    (Canopy's real signing path against Pollen's real `Downlink`), and
+    `enrol_api::two_sites_hand_their_hubs_different_command_keys`.
+  - Box 2: `docs/operations/command-key-rotation.md`;
+    `canopy-api rotate-command-key <site>` sends a `RotateCommandKey` to Pollen,
+    signed with the key the hub pins now. Canopy switches on the hub's ok, or on
+    a `signature` refusal (the hub moved and its ok was lost). Tests:
+    `site_keys::a_rotation_moves_a_hub_to_a_new_key_without_touching_it`,
+    `tests/rotation.rs` (7, real Postgres), `pollen/tests/downlink.rs` (+6),
+    `pollen-svc/tests/pin.rs` (4).
+  - Migration: legacy sites keep the shared key until rotated; a pathlen-0
+    intermediate keeps issuing devices directly, and canopy-api warns.
+  - `make canopy-check` 75/75: EMQX accepts the leaf → site CA → intermediate →
+    root chain. Its first run found the site chain's PEM joined without a
+    newline; `ca::a_stored_site_authoritys_chain_is_well_formed_pem` now covers it.
+  - Changed on purpose: `the_intermediate_is_a_constrained_authority` now expects
+    pathlen 1; the no-delegation property moved to `a_site_authority_cannot_delegate`.
+  - Open: Genome gained `TARGET_POLLEN` and `RotateCommandKey`, so a core tag is
+    needed; Solo Stem firmware does not handle `TARGET_POLLEN`; no rotation round
+    trip through EMQX in `canopy-check`; owner questions on re-issuing old
+    intermediates, auto-migration and multi-device rotation.
 
 ### P6-T08 — User documentation ⬜
 - **Size:** M · 🤖

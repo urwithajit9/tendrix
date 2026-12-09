@@ -408,9 +408,10 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **Do:** 🤖 FCM + APNs sender, token registration, quiet-hours aware; 👤 create Firebase project and Apple developer keys.
 - **Done when:** [ ] test push reaches an Android and an iOS device
 
-### P3-T11 — Backups and monitoring ⬜
+### P3-T11 — Backups and monitoring ✅
 - **Spec:** 07 §7.1 · **Depends on:** P3-T01 · **Size:** M · 🤖
-- **Done when:** [ ] daily off-site backup + automated restore test; [ ] Prometheus + Grafana (optional compose profile) with a basic dashboard
+- **Done when:** [x] daily off-site backup + automated restore test; [x] Prometheus + Grafana (optional compose profile) with a basic dashboard
+- **Notes (9 Dec):** a `backup` compose service takes a daily `pg_dump` plus the CA directory (`root.key` excluded: it is meant to live off the machine), encrypts both with `BACKUP_PASSPHRASE`, copies them to any rclone destination (`BACKUP_OFFSITE`, vendor-neutral) and keeps 30 days; its healthcheck fails after 25 h without a backup. `make canopy-restore-test` restores the newest backup, from off-site when set, into a throwaway database and compares table and hypertable counts with the live one; it is also a phase of `make canopy-check` (77/77). The optional `monitoring` profile (`make canopy-monitoring`) runs Prometheus and Grafana, bound to 127.0.0.1, with an overview dashboard. Off-site was tested with rclone to a local directory only; the real target (S3/SFTP) is the owner's choice in P3-T12. An existing `.env` needs `BACKUP_PASSPHRASE` and `GRAFANA_ADMIN_PASSWORD` added. `openssl enc` catches corruption but not tampering (`shortcut:` in `backup.sh`, move to `age`).
 
 ### P3-T12 — Deploy to a VPS 👤 ⬜
 - **Also:** SMTP delivery, deferred from P3-T03 — `canopy-api` refuses to

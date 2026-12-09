@@ -13,10 +13,11 @@ All app work runs against devsim + local Canopy until real devices exist.
 
 ---
 
-### P4-T01 — `seed-flutter` and `seed-wasm` bindings ⬜
+### P4-T01 — `seed-flutter` and `seed-wasm` bindings 🔄
 - **Spec:** 08 §8.1–8.2 · **Depends on:** P1-T01, P1-T05 · **Size:** L · 🤖
 - **Do:** in `tendrix-app/rust/`: a `flutter_rust_bridge` crate exposing zone validation, rule preview (run `decide_watering` over a history slice), Genome decode; in `tendrix-console/wasm/`: a `wasm-bindgen` crate with the same API. Both depend on `tendrix-seed` via git tag (DEC-021).
 - **Done when:** [ ] identical results from Rust, Dart and JS for a shared fixture set
+- **Progress (9 Dec):** `tendrix-app/rust` (seed-flutter) and `tendrix-console/wasm` (seed-wasm) expose the same three calls, `validate_zones`, `preview_rules` and `decode_genome`, over Seed, Cambium and Genome at `core-v0.1.0`; validation is `Cambium::new`, so they refuse exactly what the hub refuses. 25 shared fixtures give identical results from Rust in both crates and from JS against the built wasm (`node --test`). Open: the Dart leg, which needs Flutter, `flutter_rust_bridge_codegen` and the P4-T02 project. `api.rs` and `fixtures.json` are duplicated across the two repos (`shortcut:`). Notification is not decodable, because it has no Seed type.
 
 ### P4-T02 — App skeleton and auth ⬜
 - **Spec:** APP-001, PRD-026 · **Depends on:** P3-T03 · **Size:** M · 🤖
@@ -50,14 +51,16 @@ All app work runs against devsim + local Canopy until real devices exist.
 - **Spec:** APP-023, APP-024 · **Depends on:** P4-T04…T07 · **Size:** M · 🤖
 - **Done when:** [ ] screen-reader pass on both platforms; [ ] 200 % text scaling without clipping
 
-### P4-T10 — Tendrix Console (repository `tendrix-console`) 🔄
+### P4-T10 — Tendrix Console (repository `tendrix-console`) ✅
 - **Spec:** APP-040…044 · **Depends on:** P3-T06, P4-T01 · **Size:** XL · 🤖
-- **Done when:** [ ] overview, history explorer with CSV export, members; [ ] Playwright tests
+- **Done when:** [x] overview, history explorer with CSV export, members; [x] Playwright tests
 - **Progress (8 Dec):** overview, history with CSV export, and members (list, invite with an optional end date, remove) are built, with 40 unit tests and one Playwright flow. Canopy gained `GET /sites/{id}/members` and `DELETE /sites/{id}/members/{account}` for this (spec 07 §7.4, owner only; the last owner cannot be removed). Open: the Playwright box, which needs a run against a live Canopy.
+- **Progress (9 Dec):** APP-041 / HUB-023 — a zone created or edited in Canopy is sent to the hub as a `set_zone_config` command (a deleted one is sent in Watch mode, since the hub has no delete command and Watch never opens a valve), and Cambium applies it while running (`Cambium::set_zone_config`) instead of only after a restart. A config Cambium would refuse is not stored, so a bad edit cannot stop Cambium starting. Known gap, marked `shortcut:` in `canopy-api/src/sites.rs`: an edit made while the hub is offline is lost until the retained `down/config` of spec 06 §6.7 exists. Playwright box: `tests/console.live.e2e.ts` runs the console against a real Canopy from `make canopy-dev` (`CANOPY_URL=http://localhost:8080 npx playwright test`; skipped when unset). It verifies two accounts through the link in canopy-api's log, creates a site, then drives sign-in, overview, history CSV export, invite, member list, removal and sign-out, backing off when the auth rate limit answers 429. The live CSV step covers an empty site (header only); real rows are covered by the mocked flow.
 
 ### P4-T11 — Home Assistant integration (repository `tendrix-ha`) 🔄
 - **Spec:** APP-060…062, PRD-023 · **Depends on:** P1-T12 · **Size:** M · 🤖
-- **Done when:** [ ] entities appear in a test HA instance (`pytest-homeassistant-custom-component`); [ ] HACS-ready repo layout
+- **Done when:** [x] entities appear in a test HA instance (`pytest-homeassistant-custom-component`); [ ] HACS-ready repo layout
+- **Progress (9 Dec):** 35 tests pass, loading the integration into a test HA and reading moisture, leak and lockout entity states. The layout (`hacs.json`, one integration under `custom_components/`, every manifest key HACS requires) is in place; `.github/workflows/validate.yml` runs HACS's validator and hassfest, and the second box is ticked on its first green run. Brand icons (`home-assistant/brands`) and the GitHub repo description and topics are 👤.
 
 ### P4-T12 — Usability test 👤 ⬜
 - **Depends on:** P4-T03…T07 · **Size:** M · 👤 3–5 people
