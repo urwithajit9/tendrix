@@ -128,6 +128,35 @@ struct Zone {
     last_notified: BTreeMap<u8, Ts>,
 }
 
+impl Zone {
+    fn new(cfg: ZoneConfig) -> Self {
+        Self {
+            cfg,
+            state: ZoneState::default(),
+            awaiting_heartwood: None,
+            pending_fallback: false,
+            last_notified: BTreeMap::new(),
+        }
+    }
+}
+
+/// What one zone's config must satisfy on its own.
+fn check_zone(almanac: &Almanac, z: &ZoneConfig) -> Result<(), String> {
+    if almanac.get(&z.profile_key).is_none() {
+        return Err(format!(
+            "{}: unknown plant profile '{}'",
+            z.id, z.profile_key
+        ));
+    }
+    if z.pulse_s == 0 || z.max_daily_s == 0 {
+        return Err(format!(
+            "{}: pulse and daily limit must be above zero",
+            z.id
+        ));
+    }
+    Ok(())
+}
+
 /// The rules engine for one site.
 #[derive(Debug, Clone)]
 pub struct Cambium {
@@ -146,12 +175,7 @@ impl Cambium {
         let mut seen_zones = BTreeSet::new();
         let mut seen_valves = BTreeSet::new();
         for z in &zones {
-            if almanac.get(&z.profile_key).is_none() {
-                return Err(format!(
-                    "{}: unknown plant profile '{}'",
-                    z.id, z.profile_key
-                ));
-            }
+            check_zone(&almanac, z)?;
             if !seen_zones.insert(z.id) {
                 return Err(format!("{}: duplicate zone id", z.id));
             }
@@ -161,28 +185,42 @@ impl Cambium {
                     z.id, z.valve
                 ));
             }
-            if z.pulse_s == 0 || z.max_daily_s == 0 {
-                return Err(format!(
-                    "{}: pulse and daily limit must be above zero",
-                    z.id
-                ));
-            }
         }
-        let zones = zones
-            .into_iter()
-            .map(|cfg| Zone {
-                cfg,
-                state: ZoneState::default(),
-                awaiting_heartwood: None,
-                pending_fallback: false,
-                last_notified: BTreeMap::new(),
-            })
-            .collect();
+        let zones = zones.into_iter().map(Zone::new).collect();
         Ok(Self {
             site,
             almanac,
             zones,
         })
+    }
+
+    /// Replaces a zone's configuration, or adds the zone, while running
+    /// (HUB-023). Checked as [`Cambium::new`] checks it; a refused config
+    /// changes nothing. The zone keeps its readings and today's usage, but
+    /// an approval was given for the old settings and is withdrawn.
+    ///
+    /// # Errors
+    /// The same problems [`Cambium::new`] rejects.
+    pub fn set_zone_config(&mut self, cfg: ZoneConfig) -> Result<(), String> {
+        check_zone(&self.almanac, &cfg)?;
+        if self
+            .zones
+            .iter()
+            .any(|z| z.cfg.valve == cfg.valve && z.cfg.id != cfg.id)
+        {
+            return Err(format!(
+                "{}: {} is already used by another zone",
+                cfg.id, cfg.valve
+            ));
+        }
+        match self.zone_mut(cfg.id) {
+            Some(z) => {
+                z.cfg = cfg;
+                z.state.approved = false;
+            }
+            None => self.zones.push(Zone::new(cfg)),
+        }
+        Ok(())
     }
 
     /// Records a soil moisture reading (VWC %) for a zone.
@@ -445,6 +483,75 @@ mod tests {
             ZoneConfig::new(Z2, "b", "basil", V1),
         ];
         assert!(Cambium::new(SiteConfig::default(), Almanac::builtin(), dup_valve).is_err());
+    }
+
+    fn first_pulse(c: &mut Cambium, zone: ZoneId, at: Ts) -> Secs {
+        c.record_moisture(zone, 10.0, at);
+        let out = c.tick(at, &WeatherOutlook::default());
+        match out.commands.as_slice() {
+            [Command::OpenValve { duration_s, .. }] => *duration_s,
+            other => panic!("expected one open, got {other:?}"),
+        }
+    }
+
+    // HUB-023: a config sent to the running hub is the one it decides with,
+    // not only the one it loads after a restart.
+    #[test]
+    fn a_changed_zone_config_takes_effect_without_a_restart() {
+        let mut c = engine(Mode::Auto);
+        let mut cfg = c.zone_configs().find(|z| z.id == Z1).unwrap().clone();
+        cfg.pulse_s += 60;
+        c.set_zone_config(cfg.clone()).unwrap();
+        assert_eq!(first_pulse(&mut c, Z1, Ts(HOUR)), cfg.pulse_s);
+    }
+
+    #[test]
+    fn a_new_zone_can_be_added_while_running() {
+        let mut c = engine(Mode::Auto);
+        let z3 = ZoneConfig::new(ZoneId(3), "Aloe", "basil", ValveId(3)).with_mode(Mode::Auto);
+        c.set_zone_config(z3.clone()).unwrap();
+        assert_eq!(first_pulse(&mut c, ZoneId(3), Ts(HOUR)), z3.pulse_s);
+    }
+
+    // A config the engine would refuse at startup must not be half-applied
+    // either: the old one keeps deciding.
+    #[test]
+    fn an_invalid_zone_config_is_refused_and_the_old_one_kept() {
+        let mut c = engine(Mode::Auto);
+        let before = c.zone_configs().find(|z| z.id == Z1).unwrap().clone();
+        let mut zero = before.clone();
+        zero.pulse_s = 0;
+        let mut no_daily = before.clone();
+        no_daily.max_daily_s = 0;
+        let mut unknown = before.clone();
+        unknown.profile_key = "no_such_plant".into();
+        let mut taken = before.clone();
+        taken.valve = V2;
+        for bad in [zero, no_daily, unknown, taken] {
+            assert!(c.set_zone_config(bad.clone()).is_err(), "accepted {bad:?}");
+            assert_eq!(c.zone_configs().find(|z| z.id == Z1), Some(&before));
+        }
+    }
+
+    #[test]
+    fn a_zone_keeps_its_own_valve_when_reconfigured() {
+        let mut c = engine(Mode::Auto);
+        let mut cfg = c.zone_configs().find(|z| z.id == Z1).unwrap().clone();
+        cfg.name = "Renamed".into();
+        assert!(
+            c.set_zone_config(cfg).is_ok(),
+            "its own valve counted as taken"
+        );
+    }
+
+    // An approval was given for the old settings; fail closed and ask again.
+    #[test]
+    fn a_config_change_withdraws_an_approval() {
+        let mut c = engine(Mode::Ask);
+        c.approve(Z1);
+        let cfg = c.zone_configs().find(|z| z.id == Z1).unwrap().clone();
+        c.set_zone_config(cfg).unwrap();
+        assert!(!c.zone_state(Z1).unwrap().approved);
     }
 
     #[test]

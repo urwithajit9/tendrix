@@ -161,6 +161,107 @@ async fn only_the_owner_may_change_a_zone() {
     assert_eq!(body["name"], json!("Renamed"));
 }
 
+/// The command bodies recorded for a site, oldest first.
+async fn commands_sent(api: &Api, site: Uuid) -> Vec<serde_json::Value> {
+    sqlx::query_scalar("select body from command where site_id = $1 order by created_at")
+        .bind(site)
+        .fetch_all(&api.pool)
+        .await
+        .expect("commands")
+}
+
+// APP-041 / HUB-023: Canopy's zone config is the one the hub decides with,
+// so a change is sent down as a `set_zone_config` command. Heartwood's
+// limits in heartwood.toml still bound whatever it says.
+#[tokio::test]
+async fn a_zone_change_is_sent_to_the_hub() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+
+    let (status, body, _) = api
+        .patch_as(&path, json!({ "pulse_s": 120, "mode": "ask" }), &g.owner)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let sent = commands_sent(&api, g.site).await;
+    let [cmd] = sent.as_slice() else {
+        panic!("expected one command, got {sent:?}")
+    };
+    assert_eq!(cmd["kind"], json!("set_zone_config"));
+    let d = &cmd["detail"];
+    assert_eq!(
+        (d["id"].clone(), d["name"].clone()),
+        (json!(zone), json!("Tomatoes"))
+    );
+    assert_eq!(
+        (d["pulse_s"].clone(), d["mode"].clone()),
+        (json!(120), json!("ask"))
+    );
+}
+
+#[tokio::test]
+async fn a_new_zone_is_sent_to_the_hub() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let (status, body, _) = api
+        .post_as(
+            &format!("/v1/sites/{}/zones", g.site),
+            json!({ "id": 3, "name": "Aloe", "profile_key": "basil", "valve": 2 }),
+            &g.owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let sent = commands_sent(&api, g.site).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["detail"]["id"], json!(3));
+}
+
+/// Refused where the owner sees it, rather than by Cambium three hops away
+/// with nobody told — or by a database constraint as a 500.
+#[tokio::test]
+async fn an_out_of_range_zone_change_is_refused_and_nothing_is_sent() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+
+    for bad in [
+        json!({ "pulse_s": 0 }),
+        json!({ "max_daily_s": 0 }),
+        json!({ "soak_s": -1 }),
+    ] {
+        let (status, body, _) = api.patch_as(&path, bad.clone(), &g.owner).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} → {body}");
+    }
+    assert!(commands_sent(&api, g.site).await.is_empty());
+}
+
+/// The hub has no "delete zone" command. Leaving it watering a zone the
+/// owner has deleted is the unsafe direction, so it is put in Watch mode:
+/// it notifies and never opens a valve by itself.
+#[tokio::test]
+async fn deleting_a_zone_stops_the_hub_watering_it() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+
+    let (status, body, _) = api
+        .delete_as(&format!("/v1/sites/{}/zones/{zone}", g.site), &g.owner)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let sent = commands_sent(&api, g.site).await;
+    let [cmd] = sent.as_slice() else {
+        panic!("expected one command, got {sent:?}")
+    };
+    assert_eq!(cmd["kind"], json!("set_zone_config"));
+    assert_eq!(
+        (cmd["detail"]["id"].clone(), cmd["detail"]["mode"].clone()),
+        (json!(zone), json!("watch"))
+    );
+}
+
 #[tokio::test]
 async fn a_guest_may_read_the_zones() {
     let api = Api::new().await;

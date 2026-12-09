@@ -270,10 +270,16 @@ impl Service {
     pub async fn apply(&mut self, bus: &Bus, now: Ts, command: SiteCommand) -> anyhow::Result<()> {
         match command {
             SiteCommand::SetZoneConfig(cfg) => {
-                info!(zone = %cfg.id, "zone configuration changed");
+                // Checked before stored: a stored config the engine refuses
+                // would stop Cambium starting at all.
+                let zone = cfg.id;
+                if let Err(why) = self.cambium.set_zone_config((*cfg).clone()) {
+                    warn!(%zone, %why, "zone configuration refused");
+                    return Ok(());
+                }
+                info!(%zone, "zone configuration changed");
                 self.store.save_zone(&cfg).await?;
-                self.cambium.set_mode(cfg.id, cfg.mode);
-                self.publish_zone_state(bus, cfg.id).await;
+                self.publish_zone_state(bus, zone).await;
             }
             SiteCommand::SetMode { zone, mode } => {
                 info!(%zone, ?mode, "mode changed");
