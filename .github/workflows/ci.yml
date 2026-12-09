@@ -38,12 +38,12 @@ jobs:
           POSTGRES_PASSWORD: canopy-test
           POSTGRES_DB: canopy_test
         ports:
-          - 55432:5432
+          - 15432:5432
         options: >-
           --health-cmd "pg_isready -U canopy -d canopy_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      CANOPY_TEST_DATABASE_URL: postgres://canopy:canopy-test@127.0.0.1:55432/canopy_test
+      CANOPY_TEST_DATABASE_URL: postgres://canopy:canopy-test@127.0.0.1:15432/canopy_test
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -99,9 +99,9 @@ jobs:
         run: cargo test --release -p tendrix-rings --test capacity -- --ignored --nocapture
       - name: CLD-032 — sustained ingest rate
         env:
-          CANOPY_TEST_DATABASE_URL: postgres://canopy:canopy-test@127.0.0.1:55432/canopy_test
+          CANOPY_TEST_DATABASE_URL: postgres://canopy:canopy-test@127.0.0.1:15432/canopy_test
         run: |
-          docker run -d --name ingest-db -p 127.0.0.1:55432:5432 \
+          docker run -d --name ingest-db -p 127.0.0.1:15432:5432 \
             -e POSTGRES_USER=canopy -e POSTGRES_PASSWORD=canopy-test \
             -e POSTGRES_DB=canopy_test timescale/timescaledb:2.18.2-pg16
           for _ in $(seq 1 60); do
