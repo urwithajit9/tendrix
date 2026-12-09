@@ -289,7 +289,9 @@ pub async fn create_zone(
         .await
         .map_err(|e| failed("cannot read back the zone", &e))?
         .ok_or_else(Problem::internal)?;
-    Ok((StatusCode::CREATED, Json(zone_view(&row))))
+    let zone = zone_view(&row);
+    send_zone_config(&state, &site, &zone).await?;
+    Ok((StatusCode::CREATED, Json(zone)))
 }
 
 /// `PATCH /v1/sites/{id}/zones/{zid}` — owner.
@@ -300,6 +302,14 @@ pub async fn patch_zone(
     Json(body): Json<ZonePatch>,
 ) -> Result<Json<wire::Zone>, Problem> {
     let site = site.require_owner()?;
+    if body.pulse_s.is_some_and(|v| v <= 0) || body.max_daily_s.is_some_and(|v| v <= 0) {
+        return Err(Problem::bad_request(
+            "pulse_s and max_daily_s are above zero",
+        ));
+    }
+    if body.soak_s.is_some_and(|v| v < 0) {
+        return Err(Problem::bad_request("soak_s is not negative"));
+    }
     let mode = body.mode.map(mode_name);
 
     let changed = api::update_zone(
@@ -332,7 +342,9 @@ pub async fn patch_zone(
         .await
         .map_err(|e| failed("cannot read back the zone", &e))?
         .ok_or_else(no_such_zone)?;
-    Ok(Json(zone_view(&row)))
+    let zone = zone_view(&row);
+    send_zone_config(&state, &site, &zone).await?;
+    Ok(Json(zone))
 }
 
 /// `DELETE /v1/sites/{id}/zones/{zid}` — owner.
@@ -342,12 +354,21 @@ pub async fn delete_zone(
     Path((_, zid)): Path<(Uuid, i32)>,
 ) -> Result<StatusCode, Problem> {
     let site = site.require_owner()?;
+    let row = api::zone(&state.pool, site.site, zid)
+        .await
+        .map_err(|e| failed("cannot read a zone", &e))?
+        .ok_or_else(no_such_zone)?;
     let gone = api::delete_zone(&state.pool, site.site, zid)
         .await
         .map_err(|e| failed("cannot delete a zone", &e))?;
     if !gone {
         return Err(no_such_zone());
     }
+    // The hub has no "delete zone" command; Watch notifies and never opens
+    // a valve by itself, which is the safe thing to leave behind.
+    let mut zone = zone_view(&row);
+    zone.mode = wire::ZoneMode::Watch;
+    send_zone_config(&state, &site, &zone).await?;
     audit(
         &state,
         site.site,
@@ -366,6 +387,24 @@ pub fn mode_name(mode: wire::ZoneMode) -> &'static str {
         wire::ZoneMode::Ask => "ask",
         wire::ZoneMode::Auto => "auto",
     }
+}
+
+/// APP-041 / HUB-023: the hub decides with Canopy's zone config, so every
+/// change is sent down as a `set_zone_config` command. The hub still checks
+/// it (Cambium) and Heartwood's own limits still bound it.
+// shortcut: a one-off command, so an edit made while the hub is offline is
+// lost and the two disagree until the next edit; move to the retained
+// `down/config` SiteConfigUpdate of spec 06 §6.7 when that is built.
+async fn send_zone_config(
+    state: &AppState,
+    site: &SiteRole,
+    zone: &wire::Zone,
+) -> Result<(), Problem> {
+    let body = json!({ "kind": "set_zone_config", "detail": zone });
+    api::create_command(&state.pool, site.site, site.caller.account, &body)
+        .await
+        .map_err(|e| failed("cannot send the zone to the hub", &e))?;
+    Ok(())
 }
 
 fn no_such_zone() -> Problem {

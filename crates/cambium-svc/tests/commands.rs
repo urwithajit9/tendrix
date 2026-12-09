@@ -194,6 +194,42 @@ async fn a_new_zone_config_is_stored() {
     let one = stored.iter().find(|z| z.id == ZoneId(1)).expect("zone 1");
     assert_eq!(one.name, "Renamed basil");
     assert!(one.outdoor);
+    let running = svc
+        .cambium
+        .zone_configs()
+        .find(|z| z.id == ZoneId(1))
+        .expect("zone 1");
+    assert_eq!(
+        running.name, "Renamed basil",
+        "stored but not running until a restart"
+    );
+}
+
+/// Stored first and checked at the next start, a bad config would stop
+/// Cambium starting at all. It is refused before it reaches the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_cambium_refuses_is_not_stored() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-4b").await;
+    let mut svc = service(dir.path(), &topics).await;
+    let good = ZoneConfig::new(ZoneId(1), "Basil", "basil", ValveId(1)).with_mode(Mode::Ask);
+    svc.apply(&b, Ts(0), SiteCommand::SetZoneConfig(Box::new(good)))
+        .await
+        .expect("set config");
+
+    let bad = ZoneConfig::new(ZoneId(1), "Basil", "no_such_plant", ValveId(1));
+    svc.apply(&b, Ts(1), SiteCommand::SetZoneConfig(Box::new(bad)))
+        .await
+        .expect("a refused config is not a store failure");
+
+    let stored = svc.store.zones().await.expect("zones");
+    let one = stored.iter().find(|z| z.id == ZoneId(1)).expect("zone 1");
+    assert_eq!(one.profile_key, "basil", "the refused config was stored");
+    let zones = svc.store.zones().await.expect("zones");
+    Cambium::new(SiteConfig::default(), Almanac::builtin(), zones)
+        .expect("what is stored must still start Cambium");
 }
 
 /// PRD-012: Hold stops watering now, and does it the only way Cambium can —
