@@ -215,6 +215,23 @@ jobs:
           path: target/aarch64-unknown-linux-gnu/debian/*.deb
           if-no-files-found: error
 
+  sbom:
+    # SEC-007: a CycloneDX SBOM of the Rust workspace, attached next to the
+    # .deb above. There is no release workflow yet, so it is built with the
+    # same artefacts on every run; a tag-only trigger is the follow-up once
+    # releases are cut. Reads Cargo.lock, so it needs no toolchain.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: tendrix-workspace.cdx.json
+          artifact-name: tendrix-workspace-sbom-cyclonedx
+          upload-release-assets: false
+
   deny:
     # Supply-chain gate (SEC-007, P1-T01): licences, advisories, banned crates
     # and dependency sources. Configuration is in deny.toml.
