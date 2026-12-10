@@ -1,0 +1,46 @@
+{
+  "uid": "canopy-overview",
+  "title": "Canopy overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Services up",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "up{job=\"canopy\"}", "legendFormat": "{{instance}}" }]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Uptime (s)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "canopy_uptime_seconds", "legendFormat": "{{instance}}" }]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Ingest: messages/s",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "rate(canopy_ingest_messages_total[5m])", "legendFormat": "messages" }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Ingest: readings and events /s",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "rate(canopy_ingest_readings_total[5m])", "legendFormat": "readings" },
+        { "refId": "B", "expr": "rate(canopy_ingest_events_total[5m])", "legendFormat": "events" }
+      ]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Ingest: rejected and dropped /s",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "rate(canopy_ingest_rejected_total[5m])", "legendFormat": "rejected" },
+        { "refId": "B", "expr": "rate(canopy_ingest_dropped_readings_total[5m])", "legendFormat": "dropped readings" }
+      ]
+    }
+  ]
+}

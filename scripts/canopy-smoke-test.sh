@@ -1097,6 +1097,20 @@ if [ "$OPEN_METEO" = "1" ]; then
     fi
 fi
 
+phase "Backup and restore (P3-T11)"
+# A backup nobody has restored is a hope. Take one now, then restore the newest
+# into a throwaway database and let the script compare it with the live one.
+if contains "backup: wrote" "${COMPOSE[@]}" run --rm -T --no-deps backup backup.sh once; then
+    ok "a backup is taken"
+else
+    no "a backup is taken"
+fi
+if contains "restore-test: PASS" "${COMPOSE[@]}" run --rm -T backup restore-test.sh; then
+    ok "the newest backup restores into a throwaway database and matches the live one"
+else
+    no "the newest backup restores into a throwaway database and matches the live one"
+fi
+
 phase "Secrets stay out of the logs (SEC-008)"
 # Gated for the same reason as the one above: an empty answer from
 # `compose logs` would otherwise read as every secret being safe.

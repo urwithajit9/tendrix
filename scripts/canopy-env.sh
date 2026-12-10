@@ -21,7 +21,7 @@ secret() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 awk -v p="$(secret)" -v e="$(secret)" '
     /^[A-Z_]+=$/ {
         split($0, kv, "=")
-        if (kv[1] ~ /PASSWORD|SECRET|KEY|COOKIE/) {
+        if (kv[1] ~ /PASSWORD|PASSPHRASE|SECRET|KEY|COOKIE/) {
             print kv[1] "=" (kv[1] == "POSTGRES_PASSWORD" ? p : e)
             next
         }
@@ -37,7 +37,7 @@ echo "wrote $ENV_FILE with generated secrets"
 #
 #   CANOPY_SMTP_URL — empty means "write the mail to the log", which is what
 #   local development wants. P3-T12 gives it a value.
-OPTIONAL='CANOPY_SMTP_URL'
+OPTIONAL='CANOPY_SMTP_URL BACKUP_OFFSITE'
 
 # Anything else still blank would have Compose refuse to start with
 # `${VAR:?...}`, which is the right failure but a confusing one here: it
