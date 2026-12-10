@@ -615,6 +615,43 @@ pub async fn command_for(
     .await?)
 }
 
+/// A command Canopy issues itself — a command-key rotation (P6-T09) — with
+/// no account behind it, so it appears in nobody's history.
+///
+/// # Errors
+/// If the write fails.
+pub async fn create_system_command(
+    pool: &PgPool,
+    site: Uuid,
+    body: &Value,
+) -> Result<Uuid, DbError> {
+    Ok(
+        sqlx::query_scalar("insert into command (site_id, body) values ($1,$2) returning id")
+            .bind(site)
+            .bind(body)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// Where a command stands, for the workers that follow one through.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CommandState {
+    pub sent_at: Option<OffsetDateTime>,
+    pub result: Option<Value>,
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn command_state(pool: &PgPool, id: Uuid) -> Result<Option<CommandState>, DbError> {
+    Ok(
+        sqlx::query_as("select sent_at, result from command where id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 // --- the downlink (P3-T07) ------------------------------------------------
 
 /// A command waiting to be signed and sent.

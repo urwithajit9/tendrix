@@ -92,6 +92,14 @@ pub fn pollen_canopy_root(var: &Path) -> PathBuf {
     state_dir(var, "pollen").join("canopy-root.crt")
 }
 
+/// The command key Canopy rotated this hub to (CLD-003, P6-T09). Absent
+/// until the first rotation; while present, it is the key the hub pins,
+/// and `canopy.toml`'s is the one it enrolled with.
+#[must_use]
+pub fn pollen_command_key(var: &Path) -> PathBuf {
+    state_dir(var, "pollen").join("command.key")
+}
+
 /// Vein's service credentials: usernames, tokens and hashes (PRO-033).
 #[must_use]
 pub fn vein_credentials(var: &Path) -> PathBuf {
@@ -117,7 +125,12 @@ pub fn writes(var: &Path, service: &str) -> Vec<PathBuf> {
         // Written by enrolment rather than by the running service, but
         // listed because `ReadWritePaths` is about the directory and
         // enrolment happens as this user.
-        "pollen" => vec![pollen_cert(var), pollen_key(var), pollen_canopy_root(var)],
+        "pollen" => vec![
+            pollen_cert(var),
+            pollen_key(var),
+            pollen_canopy_root(var),
+            pollen_command_key(var),
+        ],
         "api" => vec![api_tokens(var), api_cert(var), api_key(var)],
         _ => Vec::new(),
     }

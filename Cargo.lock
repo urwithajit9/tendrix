@@ -3565,6 +3565,7 @@ dependencies = [
  "http-body-util",
  "rand 0.8.8",
  "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3588,11 +3589,15 @@ name = "tendrix-canopy-common"
 version = "0.1.0"
 dependencies = [
  "axum 0.8.9",
+ "rand 0.8.8",
  "saphyr",
+ "tempfile",
+ "tendrix-command",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3645,10 +3650,12 @@ dependencies = [
  "reqwest",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tendrix-canopy-common",
  "tendrix-canopy-db",
  "tendrix-command",
  "tendrix-genome",
+ "tendrix-pollen",
  "thiserror 2.0.21",
  "time",
  "tokio",

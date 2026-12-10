@@ -10,8 +10,9 @@
 //! | `intermediate.crt` | sent to each device as its chain |
 //! | `intermediate.key` | `canopy-api`, to sign with |
 //! | `chain.pem` | EMQX's `cacertfile`: intermediate, then root |
-//! | `command.key` | CLD-003's Ed25519 seed |
+//! | `command.key` | CLD-003's Ed25519 seed, shared by sites from before P6-T09 |
 //! | `emqx.crt` / `emqx.key` | EMQX's own server certificate |
+//! | `sites/<id>/` | each site's own command key and authority (P6-T09, `sitekeys`) |
 //!
 //! `root.key` is written here because a program cannot take a key offline
 //! for you. `ca-init` says so, in those words, on the way out. Canopy never
@@ -19,7 +20,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::ca::{Ca, CaError, CaMaterial, CommandKey};
+use tendrix_canopy_common::sitekeys::{write_new, KeyError, SiteKeys};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::ca::{Ca, CaError, CaMaterial, CommandKey, SiteCa};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -167,6 +172,53 @@ pub fn load(dir: &Path) -> Result<Loaded, StoreError> {
         ca: Ca::load(&intermediate_cert, &intermediate_key, &root_cert)?,
         command_key: CommandKey::from_hex(&command)?,
     })
+}
+
+/// The site's own certificate authority, made on first use (P6-T09).
+///
+/// `None` when the intermediate predates site authorities: devices are
+/// then issued from it directly, as they always were, and `canopy-api`
+/// says so at startup. Kept as one file, certificate then key, so two
+/// enrolments racing for a new site cannot pair one's certificate with
+/// the other's key.
+///
+/// # Errors
+/// If the authority cannot be made, written or read.
+pub fn site_ca(
+    dir: &Path,
+    ca: &Ca,
+    site: Uuid,
+    now: OffsetDateTime,
+) -> Result<Option<SiteCa>, StoreError> {
+    if !ca.can_delegate() {
+        return Ok(None);
+    }
+    let path = SiteKeys::new(dir).site_dir(site).join("ca.pem");
+    if !path.is_file() {
+        let made = ca.site_authority(site, now)?;
+        match write_new(&path, &format!("{}{}", made.cert_pem, made.key_pem)) {
+            Ok(()) => {}
+            // Somebody else made it first; theirs is the one.
+            Err(KeyError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(KeyError::Io { path, source }) => return Err(StoreError::Io { path, source }),
+            Err(e) => {
+                return Err(StoreError::Io {
+                    path,
+                    source: std::io::Error::other(e.to_string()),
+                })
+            }
+        }
+    }
+    let pem = std::fs::read_to_string(&path).map_err(|source| StoreError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let split = pem
+        .find("-----END CERTIFICATE-----")
+        .map_or(0, |i| i + "-----END CERTIFICATE-----".len());
+    let (cert, key) = pem.split_at(split);
+    Ok(Some(SiteCa::load(cert, key.trim_start(), ca)?))
 }
 
 /// Is the root key still here? `canopy-api` says so at every startup, since

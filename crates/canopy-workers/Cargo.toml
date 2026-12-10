@@ -35,5 +35,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 tracing = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 
+[dev-dependencies]
+# The hub's real downlink, for the tests that a command signed for one site
+# is refused by another's hub and that a rotation re-pins without a visit
+# (P6-T09). The hub half of the system under test, not a stand-in for it.
+tendrix-pollen = { path = "../pollen" }
+tempfile = "3"
+
 [lints]
 workspace = true

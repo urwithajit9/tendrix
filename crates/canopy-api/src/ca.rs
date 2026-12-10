@@ -81,7 +81,9 @@ impl CaMaterial {
 
         let mut root_params = CertificateParams::default();
         root_params.distinguished_name = dn(&format!("Tendrix Device Root CA ({name})"), None);
-        root_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
+        // Constrained(2): root, intermediate, site authority, device
+        // (P6-T09). It was 1 before per-site authorities.
+        root_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(2));
         root_params.key_usages = vec![
             KeyUsagePurpose::KeyCertSign,
             KeyUsagePurpose::CrlSign,
@@ -97,9 +99,11 @@ impl CaMaterial {
 
         let mut inter_params = CertificateParams::default();
         inter_params.distinguished_name = dn(&format!("Tendrix Device Issuing CA ({name})"), None);
-        // Constrained(0): the intermediate signs devices and nothing that
-        // can sign in turn.
-        inter_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        // Constrained(1): the intermediate signs one authority per site
+        // (P6-T09), and those sign devices and nothing that can sign in
+        // turn. An intermediate from before P6-T09 is Constrained(0) and
+        // keeps signing devices directly; see `Ca::can_delegate`.
+        inter_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
         inter_params.key_usages = vec![
             KeyUsagePurpose::KeyCertSign,
             KeyUsagePurpose::CrlSign,
@@ -186,6 +190,8 @@ pub struct Ca {
     intermediate_key: KeyPair,
     intermediate_pem: String,
     root_pem: String,
+    /// Whether the intermediate may sign site authorities (P6-T09).
+    can_delegate: bool,
 }
 
 impl std::fmt::Debug for Ca {
@@ -224,6 +230,13 @@ impl Ca {
             KeyPair::from_pem(intermediate_key_pem).map_err(|e| CaError::Load(e.to_string()))?;
         let params = CertificateParams::from_ca_cert_pem(intermediate_cert_pem)
             .map_err(|e| CaError::Load(e.to_string()))?;
+        // Path length 0 (or none at all) is an authority from before
+        // P6-T09: a site authority under it would be rejected by any
+        // validator, so it keeps signing devices directly.
+        let can_delegate = matches!(
+            params.is_ca,
+            IsCa::Ca(BasicConstraints::Constrained(n)) if n >= 1
+        );
         let cert = params
             .self_signed(&key)
             .map_err(|e| CaError::Load(e.to_string()))?;
@@ -232,6 +245,50 @@ impl Ca {
             intermediate_key: key,
             intermediate_pem: intermediate_cert_pem.to_owned(),
             root_pem: root_cert_pem.to_owned(),
+            can_delegate,
+        })
+    }
+
+    /// Can this intermediate make site authorities (P6-T09)? Not if it
+    /// was made before them.
+    #[must_use]
+    pub fn can_delegate(&self) -> bool {
+        self.can_delegate
+    }
+
+    /// A new certificate authority for one site, signed by the
+    /// intermediate (P6-T09). It signs that site's devices and nothing
+    /// that can sign in turn.
+    ///
+    /// # Errors
+    /// If this intermediate cannot delegate, or signing fails.
+    pub fn site_authority(&self, site: Uuid, now: OffsetDateTime) -> Result<SitePem, CaError> {
+        if !self.can_delegate {
+            return Err(CaError::Issue(
+                "this intermediate predates site authorities (path length 0); \
+                 devices are issued from it directly"
+                    .to_owned(),
+            ));
+        }
+        let mut params = CertificateParams::default();
+        params.distinguished_name = dn("Tendrix Site CA", Some(&site.to_string()));
+        params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        params.key_usages = vec![
+            KeyUsagePurpose::KeyCertSign,
+            KeyUsagePurpose::CrlSign,
+            KeyUsagePurpose::DigitalSignature,
+        ];
+        params.not_before = now;
+        // No longer than the intermediate above it, and longer than any
+        // device below it.
+        params.not_after = now + time::Duration::days(INTERMEDIATE_LIFETIME_DAYS);
+        let key = KeyPair::generate().map_err(|e| CaError::Issue(e.to_string()))?;
+        let cert = params
+            .signed_by(&key, &self.intermediate, &self.intermediate_key)
+            .map_err(|e| CaError::Issue(e.to_string()))?;
+        Ok(SitePem {
+            cert_pem: cert.pem(),
+            key_pem: key.serialize_pem(),
         })
     }
 
@@ -258,42 +315,130 @@ impl Ca {
         site: Uuid,
         now: OffsetDateTime,
     ) -> Result<Issued, CaError> {
-        // `from_pem` verifies the self-signature; a CSR that fails here is
-        // somebody asking for a certificate over a key they do not hold.
-        let request = CertificateSigningRequestParams::from_pem(csr_pem)
-            .map_err(|e| CaError::Csr(e.to_string()))?;
+        issue_leaf(
+            csr_pem,
+            device,
+            site,
+            now,
+            (&self.intermediate, &self.intermediate_key),
+            self.intermediate_pem.clone(),
+        )
+    }
+}
 
-        let mut params = CertificateParams::default();
-        params.distinguished_name = dn(&device.to_string(), Some(&site.to_string()));
-        params.is_ca = IsCa::ExplicitNoCa;
-        params.key_usages = vec![
-            KeyUsagePurpose::DigitalSignature,
-            KeyUsagePurpose::KeyEncipherment,
-        ];
-        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-        params.not_before = now;
-        let not_after = now + time::Duration::days(LEAF_LIFETIME_DAYS);
-        params.not_after = not_after;
+/// A site authority as PEM, for storing (P6-T09).
+#[derive(Clone)]
+pub struct SitePem {
+    pub cert_pem: String,
+    pub key_pem: String,
+}
 
-        let certificate = params
-            .signed_by(
-                &request.public_key,
-                &self.intermediate,
-                &self.intermediate_key,
-            )
-            .map_err(|e| CaError::Issue(e.to_string()))?;
+impl std::fmt::Debug for SitePem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SitePem(<redacted>)")
+    }
+}
 
-        let fingerprint = fingerprint(certificate.der());
+/// One site's certificate authority, loaded and ready to issue (P6-T09).
+pub struct SiteCa {
+    cert: Certificate,
+    key: KeyPair,
+    /// The site authority, then the intermediate: what a device presents.
+    chain_pem: String,
+}
 
-        Ok(Issued {
-            certificate_pem: certificate.pem(),
-            chain_pem: self.intermediate_pem.clone(),
-            subject: format!("CN={device},OU={site}"),
-            common_name: device.to_string(),
-            fingerprint,
-            not_after,
+impl std::fmt::Debug for SiteCa {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SiteCa(<site authority>)")
+    }
+}
+
+impl SiteCa {
+    /// # Errors
+    /// If the PEM is not a certificate and key that belong together.
+    pub fn load(cert_pem: &str, key_pem: &str, platform: &Ca) -> Result<Self, CaError> {
+        let key = KeyPair::from_pem(key_pem).map_err(|e| CaError::Load(e.to_string()))?;
+        let cert = CertificateParams::from_ca_cert_pem(cert_pem)
+            .map_err(|e| CaError::Load(e.to_string()))?
+            .self_signed(&key)
+            .map_err(|e| CaError::Load(e.to_string()))?;
+        Ok(Self {
+            cert,
+            key,
+            // One newline between, whatever each arrived with: a PEM whose
+            // END line runs into the next BEGIN is refused by OpenSSL, so by
+            // every device and by the broker (found by `make canopy-check`).
+            chain_pem: format!(
+                "{}\n{}\n",
+                cert_pem.trim_end(),
+                platform.intermediate_pem.trim_end()
+            ),
         })
     }
+
+    /// Issue a device certificate under this site's authority, by the same
+    /// rules as [`Ca::issue`].
+    ///
+    /// # Errors
+    /// If the CSR is unparseable or not properly self-signed, or signing
+    /// fails.
+    pub fn issue(
+        &self,
+        csr_pem: &str,
+        device: Uuid,
+        site: Uuid,
+        now: OffsetDateTime,
+    ) -> Result<Issued, CaError> {
+        issue_leaf(
+            csr_pem,
+            device,
+            site,
+            now,
+            (&self.cert, &self.key),
+            self.chain_pem.clone(),
+        )
+    }
+}
+
+fn issue_leaf(
+    csr_pem: &str,
+    device: Uuid,
+    site: Uuid,
+    now: OffsetDateTime,
+    (issuer, issuer_key): (&Certificate, &KeyPair),
+    chain_pem: String,
+) -> Result<Issued, CaError> {
+    // `from_pem` verifies the self-signature; a CSR that fails here is
+    // somebody asking for a certificate over a key they do not hold.
+    let request = CertificateSigningRequestParams::from_pem(csr_pem)
+        .map_err(|e| CaError::Csr(e.to_string()))?;
+
+    let mut params = CertificateParams::default();
+    params.distinguished_name = dn(&device.to_string(), Some(&site.to_string()));
+    params.is_ca = IsCa::ExplicitNoCa;
+    params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyEncipherment,
+    ];
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    params.not_before = now;
+    let not_after = now + time::Duration::days(LEAF_LIFETIME_DAYS);
+    params.not_after = not_after;
+
+    let certificate = params
+        .signed_by(&request.public_key, issuer, issuer_key)
+        .map_err(|e| CaError::Issue(e.to_string()))?;
+
+    let fingerprint = fingerprint(certificate.der());
+
+    Ok(Issued {
+        certificate_pem: certificate.pem(),
+        chain_pem,
+        subject: format!("CN={device},OU={site}"),
+        common_name: device.to_string(),
+        fingerprint,
+        not_after,
+    })
 }
 
 /// SHA-256 of a certificate's DER, in lower-case hex. The same string EMQX

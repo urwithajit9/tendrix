@@ -19,6 +19,7 @@ pub mod admin;
 pub mod config;
 pub mod metrics;
 pub mod service;
+pub mod sitekeys;
 pub mod telemetry;
 
 pub use config::{Config, ConfigError};

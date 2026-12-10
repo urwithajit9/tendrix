@@ -28,8 +28,28 @@ const SEED: &str = "seed-demo";
 /// with rather than quietly inventing one on a machine that may be live.
 const CA_INIT: &str = "ca-init";
 
+/// `canopy-api rotate-command-key <site-id>` starts moving a site's hubs to
+/// a new command key (CLD-003, P6-T09). `canopy-workers` carries it to the
+/// hubs and finishes it; see `docs/operations/command-key-rotation.md`.
+const ROTATE: &str = "rotate-command-key";
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some(ROTATE) {
+        tendrix_canopy_common::telemetry::init("canopy-api");
+        let site: uuid::Uuid = std::env::args()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("usage: canopy-api {ROTATE} <site-id>"))?
+            .parse()?;
+        let ca_dir = std::env::var("CANOPY_CA_DIR")?;
+        let keys = tendrix_canopy_common::sitekeys::SiteKeys::new(std::path::Path::new(&ca_dir));
+        let from = keys.current(site)?.public_key_hex();
+        let to = keys.begin_rotation(site)?.public_key_hex();
+        // Public halves only: the private ones never leave the CA volume.
+        tracing::info!(%site, %from, %to, "rotation started; canopy-workers sends it to the site's hubs");
+        return Ok(());
+    }
+
     if std::env::args().nth(1).as_deref() == Some(SEED) {
         tendrix_canopy_common::telemetry::init("canopy-api");
         let config = tendrix_canopy_common::Config::from_env("canopy-api")?;
@@ -93,6 +113,15 @@ async fn main() -> anyhow::Result<()> {
                     api_config.ca_dir.display()
                 );
             }
+            if !loaded.ca.can_delegate() {
+                tracing::warn!(
+                    "this intermediate predates per-site authorities (P6-T09), so \
+                     every site's devices are still issued from it. Per-site \
+                     command keys work regardless; see \
+                     docs/operations/command-key-rotation.md."
+                );
+            }
+            // The shared key: what sites from before P6-T09 still sign with.
             let command_public_key = loaded.command_key.public_key_hex();
             tracing::info!(%command_public_key, "the device CA is loaded");
 

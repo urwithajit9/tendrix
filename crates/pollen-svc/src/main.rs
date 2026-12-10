@@ -27,10 +27,10 @@ use rustls::pki_types::ServerName;
 use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, paths, shutdown, telemetry, watchdog, Topics};
-use tendrix_pollen::downlink::Downlink;
+use tendrix_pollen::downlink::{Accepted, Downlink};
 use tendrix_pollen::link::{Link, ToHub, Upload};
 use tendrix_pollen::tls;
-use tendrix_pollen_svc::relay;
+use tendrix_pollen_svc::{pin, relay};
 use tendrix_rings::Rings;
 use tokio::sync::mpsc;
 use tokio_rustls::TlsConnector;
@@ -107,7 +107,8 @@ async fn run() -> anyhow::Result<()> {
         .await
         .context("subscribing")?;
 
-    let downlink = Downlink::new(&canopy.command_key)
+    let pinned = pin::pinned(&var, &canopy.command_key).context("the rotated command key")?;
+    let downlink = Downlink::new(&pinned)
         .map_err(|e| anyhow::anyhow!("{e:?}"))
         .context("pinning Canopy's command key (CLD-003)")?;
 
@@ -117,7 +118,13 @@ async fn run() -> anyhow::Result<()> {
     watchdog::ready();
     tokio::spawn(watchdog::run());
     tokio::spawn(hub_side(
-        bus, topics, inbox, downlink, uploads_tx, to_hub_rx,
+        bus,
+        topics,
+        inbox,
+        downlink,
+        uploads_tx,
+        to_hub_rx,
+        var.clone(),
     ));
 
     info!(
@@ -198,6 +205,7 @@ async fn hub_side(
     mut downlink: Downlink,
     uploads: mpsc::Sender<Upload>,
     mut to_hub: mpsc::Receiver<ToHub>,
+    var: PathBuf,
 ) {
     let clock = SystemClock;
     loop {
@@ -215,7 +223,7 @@ async fn hub_side(
             }
             Some(item) = to_hub.recv() => match item {
                 ToHub::Command(bytes) => {
-                    act_on(&bus, &mut downlink, &uploads, &bytes, clock.now().0).await;
+                    act_on(&bus, &mut downlink, &uploads, &var, &bytes, clock.now().0).await;
                 }
                 ToHub::Outlook(bytes) => {
                     // `publish_raw`, not `publish_weather`: the bytes
@@ -241,11 +249,34 @@ async fn act_on(
     bus: &Bus,
     downlink: &mut Downlink,
     uploads: &mpsc::Sender<Upload>,
+    var: &std::path::Path,
     raw: &[u8],
     now: u64,
 ) {
     let (id, event) = match downlink.accept(raw, now) {
-        Ok(routed) => {
+        Ok(Accepted::Repin(repin)) => {
+            let id = repin.command_id;
+            // Written down before it is obeyed, and acknowledged only once
+            // it is both: Canopy switches keys on this answer.
+            let result = pin::persist(var, &repin.command_key)
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    downlink
+                        .repin(&repin.command_key)
+                        .map_err(|_| "not a key".to_owned())
+                });
+            match result {
+                Ok(()) => {
+                    info!(command = %id, "Canopy rotated this hub's command key");
+                    (id.clone(), relay::outcome(&id, now, Ok(())))
+                }
+                Err(e) => {
+                    error!(command = %id, error = %e, "cannot keep the rotated command key");
+                    (id.clone(), relay::outcome(&id, now, Err("not_persisted")))
+                }
+            }
+        }
+        Ok(Accepted::Forward(routed)) => {
             let id = routed.command_id.clone();
             match bus
                 .publish_raw(routed.topic, routed.payload, Qos::AtLeastOnce, false)

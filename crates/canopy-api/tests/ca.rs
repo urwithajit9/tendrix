@@ -8,7 +8,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use tendrix_canopy_api::ca::{Ca, CaError, CaMaterial, LEAF_LIFETIME_DAYS};
+use tendrix_canopy_api::ca::{Ca, CaError, CaMaterial, SiteCa, LEAF_LIFETIME_DAYS};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -219,24 +219,188 @@ fn a_device_certificate_cannot_sign_anything() {
     );
 }
 
-/// And the intermediate must be a CA, with a path length that stops it
-/// delegating further.
-#[test]
-fn the_intermediate_is_a_constrained_authority() {
-    let material = CaMaterial::generate("canopy.test").expect("generate");
-    let der = pem_body(&material.intermediate_cert_pem);
+/// The basic constraints a certificate actually carries: (is a CA, path
+/// length).
+fn constraints(pem: &str) -> (bool, Option<u32>) {
+    let der = pem_body(pem);
     let (_, cert) = x509_parser::parse_x509_certificate(&der).expect("parse");
-
     let basic = cert
         .basic_constraints()
         .expect("parse")
-        .expect("an intermediate must carry basic constraints");
-    assert!(basic.value.ca, "the intermediate is not a CA");
+        .expect("an authority must carry basic constraints");
+    (basic.value.ca, basic.value.path_len_constraint)
+}
+
+/// The platform intermediate must be a CA that can delegate exactly once —
+/// to a site's own authority (P6-T09) — and no further.
+///
+/// This was `Some(0)` before P6-T09: the intermediate signed devices
+/// directly. The property it protected — that nothing a device's issuer
+/// signs can itself sign — now belongs to the site authority, and the next
+/// test holds it there.
+#[test]
+fn the_intermediate_is_a_constrained_authority() {
+    let material = CaMaterial::generate("canopy.test").expect("generate");
     assert_eq!(
-        basic.value.path_len_constraint,
-        Some(0),
-        "the intermediate may delegate to a further CA"
+        constraints(&material.intermediate_cert_pem),
+        (true, Some(1)),
+        "the intermediate may delegate further than one site authority"
     );
+}
+
+/// A site's authority signs that site's devices and nothing that can sign
+/// in turn.
+#[test]
+fn a_site_authority_cannot_delegate() {
+    let site = ca()
+        .site_authority(Uuid::new_v4(), OffsetDateTime::now_utc())
+        .expect("a site authority");
+    assert_eq!(
+        constraints(&site.cert_pem),
+        (true, Some(0)),
+        "a site authority may delegate to a further CA"
+    );
+}
+
+/// P6-T09: one intermediate signed every device Canopy ever enrolled. Each
+/// site now has its own, so one site's issuing key is not every site's.
+#[test]
+fn every_site_gets_an_authority_of_its_own() {
+    let ca = ca();
+    let now = OffsetDateTime::now_utc();
+    let a = ca.site_authority(Uuid::new_v4(), now).expect("a");
+    let b = ca.site_authority(Uuid::new_v4(), now).expect("b");
+    assert_ne!(a.cert_pem, b.cert_pem);
+    assert_ne!(a.key_pem, b.key_pem);
+}
+
+/// A device issued under its site's authority presents a chain that leads
+/// to the root its hub pins — site authority, then the intermediate. Checked
+/// by a real path validator rather than by comparing names.
+#[test]
+fn a_device_under_a_site_authority_chains_to_the_root() {
+    use rustls::pki_types::{CertificateDer, UnixTime};
+    use std::sync::Arc;
+
+    let material = CaMaterial::generate("canopy.test").expect("generate");
+    let ca = Ca::load(
+        &material.intermediate_cert_pem,
+        &material.intermediate_key_pem,
+        &material.root_cert_pem,
+    )
+    .expect("load");
+    let now = OffsetDateTime::now_utc();
+    let site = Uuid::new_v4();
+    let authority = ca.site_authority(site, now).expect("site authority");
+    let site_ca = SiteCa::load(&authority.cert_pem, &authority.key_pem, &ca).expect("load site");
+    let issued = site_ca
+        .issue(&csr("leaf"), Uuid::new_v4(), site, now)
+        .expect("issue");
+
+    assert_eq!(
+        issued
+            .chain_pem
+            .matches("-----BEGIN CERTIFICATE-----")
+            .count(),
+        2,
+        "the chain should be the site authority, then the intermediate"
+    );
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(pem_body(&material.root_cert_pem)))
+        .expect("root");
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+            .build()
+            .expect("verifier");
+
+    let leaf = CertificateDer::from(pem_body(&issued.certificate_pem));
+    let chain: Vec<CertificateDer<'static>> = issued
+        .chain_pem
+        .split_inclusive("-----END CERTIFICATE-----")
+        .filter(|p| p.contains("BEGIN"))
+        .map(|p| CertificateDer::from(pem_body(p)))
+        .collect();
+    verifier
+        .verify_client_cert(&leaf, &chain, UnixTime::now())
+        .expect("the device's chain does not lead to the root");
+
+    // And without the site authority in the chain, it does not: the
+    // intermediate alone is not the device's issuer.
+    assert!(verifier
+        .verify_client_cert(&leaf, &chain[1..], UnixTime::now())
+        .is_err());
+}
+
+/// The chain a device presents is written straight after its leaf into one
+/// file, and OpenSSL — mosquitto, and EMQX's own reading of it — refuses a
+/// PEM whose `END` line runs into the next `BEGIN`. That is how the first
+/// version failed `make canopy-check`: the site authority read back from
+/// `ca.pem` lost its trailing newline, and every device under it got a
+/// chain no TLS client could load. Checked through the stored path, as
+/// enrolment uses it.
+#[test]
+fn a_stored_site_authoritys_chain_is_well_formed_pem() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ca = ca();
+    let site = Uuid::new_v4();
+    let now = OffsetDateTime::now_utc();
+    // Twice: the first call makes `ca.pem`, the second reads it back.
+    for _ in 0..2 {
+        let site_ca = tendrix_canopy_api::castore::site_ca(dir.path(), &ca, site, now)
+            .expect("site authority")
+            .expect("this intermediate can delegate");
+        let issued = site_ca
+            .issue(&csr("leaf"), Uuid::new_v4(), site, now)
+            .expect("issue");
+        let file = format!("{}{}", issued.certificate_pem, issued.chain_pem);
+        for line in file.lines() {
+            assert!(
+                matches!(
+                    line,
+                    "-----BEGIN CERTIFICATE-----" | "-----END CERTIFICATE-----"
+                ) || !line.starts_with("-----"),
+                "a PEM boundary runs into another: {line:?}"
+            );
+        }
+        assert_eq!(file.matches("-----BEGIN CERTIFICATE-----").count(), 3);
+    }
+}
+
+/// Migration: an authority made before P6-T09 has an intermediate with path
+/// length 0, which cannot sign a site authority — a validator would reject
+/// every device under one. Canopy must say so rather than mint them, and
+/// keep issuing from the intermediate as it always did.
+#[test]
+fn an_intermediate_from_before_site_authorities_cannot_make_one() {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+    let root_key = KeyPair::generate().expect("key");
+    let mut root = CertificateParams::default();
+    root.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
+    let root = root.self_signed(&root_key).expect("root");
+    let inter_key = KeyPair::generate().expect("key");
+    let mut inter = CertificateParams::default();
+    inter.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    let inter = inter
+        .signed_by(&inter_key, &root, &root_key)
+        .expect("intermediate");
+
+    let legacy = Ca::load(&inter.pem(), &inter_key.serialize_pem(), &root.pem()).expect("load");
+    assert!(!legacy.can_delegate());
+    assert!(legacy
+        .site_authority(Uuid::new_v4(), OffsetDateTime::now_utc())
+        .is_err());
+    // It still enrols devices the way it always did.
+    assert!(legacy
+        .issue(
+            &csr("legacy"),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            OffsetDateTime::now_utc()
+        )
+        .is_ok());
 }
 
 #[test]

@@ -124,7 +124,8 @@ message CommandOutcome {
 // valid for a year.
 message SignedCommand {
   string command_id = 1;
-  // An encoded CambiumCommand, or a Command when `target` is Heartwood.
+  // An encoded CambiumCommand, a Command when `target` is Heartwood, or a
+  // RotateCommandKey when `target` is Pollen.
   bytes command = 2;
   // Unix seconds.
   uint64 not_after = 3;
@@ -137,7 +138,17 @@ message SignedCommand {
     TARGET_UNSPECIFIED = 0;
     TARGET_CAMBIUM = 1;
     TARGET_HEARTWOOD = 2;
+    // Pollen itself: the hub's link to Canopy, for RotateCommandKey.
+    TARGET_POLLEN = 3;
   }
+}
+
+// Re-pin the command key (CLD-003, P6-T09). Signed, like every command, by
+// the key the hub pins now, so a hub moves to a new key without anybody
+// visiting it — and a key it has moved away from can never move it again.
+message RotateCommandKey {
+  // Ed25519 public key, 32 bytes.
+  bytes public_key = 1;
 }
 
 // ---- Cambium -> Heartwood --------------------------------------------------

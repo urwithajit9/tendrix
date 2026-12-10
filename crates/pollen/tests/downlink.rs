@@ -12,7 +12,7 @@
 use prost::Message as _;
 use tendrix_command::{Signer, WINDOW_S};
 use tendrix_genome::v1 as pb;
-use tendrix_pollen::downlink::{Downlink, Refused, Routed};
+use tendrix_pollen::downlink::{Accepted, Downlink, Refused, Routed};
 
 const NOW: u64 = 1_792_000_000;
 
@@ -54,7 +54,9 @@ fn a_good_command_is_forwarded_to_cambium() {
     let mut hub = hub();
     let raw = signed(&canopy(), "a1", NOW + WINDOW_S);
 
-    let routed = hub.accept(&raw, NOW).expect("a good command");
+    let Ok(Accepted::Forward(routed)) = hub.accept(&raw, NOW) else {
+        panic!("a good command was not forwarded");
+    };
     assert_eq!(routed.topic, "hub/cambium/cmd");
     assert_eq!(routed.command_id, "a1");
     assert!(!routed.payload.is_empty());
@@ -82,7 +84,9 @@ fn a_safety_reset_goes_to_heartwood_instead() {
     }
     .encode_to_vec();
 
-    let routed = hub.accept(&raw, NOW).expect("a good command");
+    let Ok(Accepted::Forward(routed)) = hub.accept(&raw, NOW) else {
+        panic!("a good command was not forwarded");
+    };
     assert_eq!(routed.topic, "hub/cmd");
 }
 
@@ -367,4 +371,143 @@ fn bytes_that_are_not_a_command_have_no_id() {
 fn a_command_with_an_empty_id_has_no_id() {
     let raw = signed(&canopy(), "", NOW + WINDOW_S);
     assert_eq!(Downlink::command_id(&raw), None);
+}
+
+// --- re-pinning the command key without visiting the hub (P6-T09) --------
+//
+// CLD-003: the hub pins Canopy's command key at enrolment. P6-T09 makes
+// that key per site, and a key nobody can rotate without visiting every
+// hub is one nobody will rotate. The hub moves to a new key when the key
+// it already trusts says so — and only then.
+
+fn rotation(signer: &Signer, id: &str, new_key: &[u8]) -> Vec<u8> {
+    let command = pb::RotateCommandKey {
+        public_key: new_key.to_vec(),
+    }
+    .encode_to_vec();
+    pb::SignedCommand {
+        command_id: id.to_owned(),
+        command: command.clone(),
+        not_after: NOW + WINDOW_S,
+        sig: signer.sign(id, &command, NOW + WINDOW_S).to_vec(),
+        target: pb::signed_command::Target::Pollen as i32,
+    }
+    .encode_to_vec()
+}
+
+fn public_bytes(signer: &Signer) -> Vec<u8> {
+    let hex = signer.public_key_hex();
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+#[test]
+fn a_rotation_signed_by_the_pinned_key_asks_the_hub_to_repin() {
+    let mut hub = hub();
+    let next = Signer::from_seed(&[7; 32]);
+
+    let accepted = hub.accept(&rotation(&canopy(), "k1", &public_bytes(&next)), NOW);
+    let Ok(Accepted::Repin(repin)) = accepted else {
+        panic!("a rotation from the pinned key was not accepted: {accepted:?}");
+    };
+    assert_eq!(repin.command_id, "k1");
+    assert_eq!(repin.command_key, next.public_key_hex());
+}
+
+/// The whole rotation, as the hub sees it: after re-pinning, the new key is
+/// the only one it acts on. The old key — the one being rotated *away*
+/// from, possibly because it leaked — cannot command it, and cannot move it
+/// again either.
+#[test]
+fn after_repinning_only_the_new_key_is_obeyed() {
+    let mut hub = hub();
+    let next = Signer::from_seed(&[7; 32]);
+    let Ok(Accepted::Repin(repin)) =
+        hub.accept(&rotation(&canopy(), "k1", &public_bytes(&next)), NOW)
+    else {
+        panic!("the rotation was refused");
+    };
+    hub.repin(&repin.command_key).expect("a valid key");
+
+    assert!(matches!(
+        hub.accept(&signed(&next, "after", NOW + WINDOW_S), NOW),
+        Ok(Accepted::Forward(_))
+    ));
+    assert_eq!(
+        hub.accept(&signed(&canopy(), "old", NOW + WINDOW_S), NOW),
+        Err(Refused::Signature),
+        "the key the hub rotated away from still commands it"
+    );
+    let thief = Signer::from_seed(&[9; 32]);
+    assert_eq!(
+        hub.accept(&rotation(&canopy(), "back", &public_bytes(&thief)), NOW),
+        Err(Refused::Signature),
+        "the old key could move the hub to a key of its choosing"
+    );
+}
+
+/// Somebody who can publish on the broker but does not hold the pinned key
+/// must not be able to choose the hub's next key — that would make every
+/// later command theirs.
+#[test]
+fn a_rotation_signed_by_any_other_key_is_refused() {
+    let mut hub = hub();
+    let stranger = Signer::from_seed(&[9; 32]);
+    assert_eq!(
+        hub.accept(&rotation(&stranger, "k2", &public_bytes(&stranger)), NOW),
+        Err(Refused::Signature)
+    );
+}
+
+/// A rotation to something that is not a key would leave the hub pinned to
+/// nothing: a hub nobody can command again without a visit.
+#[test]
+fn a_rotation_to_something_that_is_not_a_key_is_refused() {
+    let mut hub = hub();
+    for (n, bad) in [Vec::new(), vec![1; 31], vec![1; 33]].iter().enumerate() {
+        assert_eq!(
+            hub.accept(&rotation(&canopy(), &format!("k3-{n}"), bad), NOW),
+            Err(Refused::Malformed),
+            "{} bytes were accepted as a key",
+            bad.len()
+        );
+    }
+}
+
+/// Thirty-two bytes are not necessarily a key: most values are not a point
+/// on the curve, and pinning one would leave the hub obeying nothing.
+#[test]
+fn a_rotation_to_32_bytes_that_are_not_a_point_is_refused() {
+    let not_a_point = (0_u8..=255)
+        .map(|b| {
+            let mut k = vec![0_u8; 32];
+            k[0] = b;
+            k
+        })
+        .find(|k| {
+            let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
+            tendrix_command::Verifier::from_hex(&hex).is_err()
+        })
+        .expect("some 32-byte value is not a point on the curve");
+    let mut hub = hub();
+    assert_eq!(
+        hub.accept(&rotation(&canopy(), "k5", &not_a_point), NOW),
+        Err(Refused::Malformed)
+    );
+}
+
+/// Re-pinning is the caller's move, after it has written the key down.
+/// Until then the hub still obeys the key it had: a rotation it could not
+/// persist must not leave it trusting a key it forgets at the next restart.
+#[test]
+fn accepting_a_rotation_does_not_repin_by_itself() {
+    let mut hub = hub();
+    let next = Signer::from_seed(&[7; 32]);
+    let _ = hub.accept(&rotation(&canopy(), "k4", &public_bytes(&next)), NOW);
+    assert!(matches!(
+        hub.accept(&signed(&canopy(), "still", NOW + WINDOW_S), NOW),
+        Ok(Accepted::Forward(_))
+    ));
 }

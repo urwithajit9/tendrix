@@ -21,11 +21,13 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use tendrix_canopy_db::auth;
+use tendrix_canopy_common::sitekeys::SiteKeys;
+use tendrix_canopy_db::{api, auth};
 use time::Duration;
 use uuid::Uuid;
 
 use crate::caller::SiteRole;
+use crate::castore;
 use crate::problem::Problem;
 use crate::routes::AppState;
 
@@ -156,14 +158,23 @@ pub async fn enroll(
             )
         })?;
 
+    let command_signing_key = site_command_key(&state, claim.site_id).await?;
+
     let device = Uuid::new_v4();
-    let issued = state
-        .ca
-        .issue(&body.csr, device, claim.site_id, now)
-        .map_err(|e| {
-            tracing::error!(error = %e, "cannot issue a device certificate");
-            Problem::internal()
-        })?;
+    let issued = match castore::site_ca(&state.config.ca_dir, &state.ca, claim.site_id, now) {
+        Ok(Some(site_ca)) => site_ca.issue(&body.csr, device, claim.site_id, now),
+        // An intermediate from before site authorities: issued from it
+        // directly, as before P6-T09.
+        Ok(None) => state.ca.issue(&body.csr, device, claim.site_id, now),
+        Err(e) => {
+            tracing::error!(error = %e, site = %claim.site_id, "cannot load the site's authority");
+            return Err(Problem::internal());
+        }
+    }
+    .map_err(|e| {
+        tracing::error!(error = %e, "cannot issue a device certificate");
+        Problem::internal()
+    })?;
 
     // The certificate names a device id, so the row has to carry that id
     // rather than one the database chooses.
@@ -193,9 +204,43 @@ pub async fn enroll(
             certificate: issued.certificate_pem,
             chain: issued.chain_pem,
             root: state.ca.root_pem().to_owned(),
-            command_signing_key: state.command_public_key.clone(),
+            command_signing_key,
         }),
     ))
+}
+
+/// The command key a device at this site pins (CLD-003, P6-T09).
+///
+/// The site's own, made now if the site has none and no device yet — so
+/// nothing has pinned anything else. A site that has devices and no key of
+/// its own is from before P6-T09: its hubs pinned the shared key, and a
+/// new device must pin the same one, or Canopy could command one and not
+/// the other. Such a site moves to its own key by rotation.
+///
+/// Fails closed: a key that cannot be made or read is a failed enrolment,
+/// never a quiet fall back to the shared key.
+async fn site_command_key(state: &AppState, site: Uuid) -> Result<String, Problem> {
+    let keys = SiteKeys::new(&state.config.ca_dir);
+    let failed = |e: &dyn std::fmt::Display| {
+        tracing::error!(error = %e, %site, "cannot settle the site's command key");
+        Problem::internal()
+    };
+    if keys.has_own(site) {
+        return keys
+            .current(site)
+            .map(|k| k.public_key_hex())
+            .map_err(|e| failed(&e));
+    }
+    let devices = api::devices(&state.pool, site)
+        .await
+        .map_err(|e| failed(&e))?;
+    if devices.is_empty() {
+        keys.create(site)
+            .map(|k| k.public_key_hex())
+            .map_err(|e| failed(&e))
+    } else {
+        Ok(state.command_public_key.clone())
+    }
 }
 
 // --- what EMQX asks (spec 06 §6.7) ---------------------------------------
