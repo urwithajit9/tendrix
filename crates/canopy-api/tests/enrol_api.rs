@@ -428,3 +428,122 @@ async fn the_emqx_endpoints_are_not_under_the_public_prefix() {
         assert_eq!(status, StatusCode::NOT_FOUND, "`{path}` answered");
     }
 }
+
+// --- per-site keys and authorities (P6-T09, CLD-002, CLD-003) -------------
+
+/// Enrol one hub at a site and return the whole answer.
+async fn enrolled(api: &Api, site: Uuid) -> serde_json::Value {
+    let token = api.claim_token(site).await;
+    let (status, body, _) = api
+        .post(
+            "/v1/devices/enroll",
+            json!({ "claim_token": token, "csr": csr(), "kind": "hub", "name": "Hub" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body
+}
+
+fn text(body: &serde_json::Value, field: &str) -> String {
+    body[field].as_str().unwrap_or_default().to_owned()
+}
+
+fn first_cert(chain: &str) -> String {
+    chain
+        .split_inclusive("-----END CERTIFICATE-----")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Hosted, two sites are two customers. The key each hub pins is its own
+/// site's — not the other's, and not one key shared by every garden.
+#[tokio::test]
+async fn two_sites_hand_their_hubs_different_command_keys() {
+    let api = Api::new().await;
+    let a = api.a_site("a@example.com").await;
+    let b = api.a_site("b@example.com").await;
+
+    let pin_a = text(&enrolled(&api, a).await, "command_signing_key");
+    let pin_b = text(&enrolled(&api, b).await, "command_signing_key");
+
+    assert_eq!(pin_a.len(), 64);
+    assert_ne!(pin_a, pin_b, "two sites were handed the same command key");
+    assert_ne!(pin_a, api.global_command_key, "site A got the shared key");
+    assert_ne!(pin_b, api.global_command_key, "site B got the shared key");
+}
+
+/// Every device at one site pins the same key — the downlink signs one
+/// command per site, not per device.
+#[tokio::test]
+async fn devices_at_one_site_pin_the_same_key() {
+    let api = Api::new().await;
+    let site = api.a_site("owner@example.com").await;
+    let first = text(&enrolled(&api, site).await, "command_signing_key");
+    let second = text(&enrolled(&api, site).await, "command_signing_key");
+    assert_eq!(first, second);
+}
+
+/// Migration. A site whose devices enrolled before P6-T09 has hubs that
+/// pinned the shared key, and Canopy keeps signing that site's commands
+/// with it. A device joining such a site must pin the same key, or Canopy
+/// could command one of the two and not the other.
+#[tokio::test]
+async fn a_site_from_before_per_site_keys_keeps_handing_out_the_shared_key() {
+    let api = Api::new().await;
+    let site = api.a_site("owner@example.com").await;
+    // A hub enrolled the old way: a device row, and no key of the site's own.
+    sqlx::query("insert into device (site_id, kind, name) values ($1, 'hub', 'Old hub')")
+        .bind(site)
+        .execute(&api.pool)
+        .await
+        .expect("a legacy device");
+
+    let pin = text(&enrolled(&api, site).await, "command_signing_key");
+    assert_eq!(pin, api.global_command_key);
+}
+
+/// A device's chain runs through its own site's authority, so two sites'
+/// devices are not issued by one key.
+#[tokio::test]
+async fn each_site_issues_its_devices_from_its_own_authority() {
+    let api = Api::new().await;
+    let a = api.a_site("a@example.com").await;
+    let b = api.a_site("b@example.com").await;
+
+    let chain_a = text(&enrolled(&api, a).await, "chain");
+    let chain_b = text(&enrolled(&api, b).await, "chain");
+    for chain in [&chain_a, &chain_b] {
+        assert_eq!(
+            chain.matches("BEGIN CERTIFICATE").count(),
+            2,
+            "site authority then intermediate: {chain}"
+        );
+    }
+    assert_ne!(
+        first_cert(&chain_a),
+        first_cert(&chain_b),
+        "one authority issued for two sites"
+    );
+}
+
+/// The plan says "at site creation": a site made through the API has its
+/// key and authority before any device asks for them.
+#[tokio::test]
+async fn creating_a_site_issues_its_key_and_authority() {
+    let api = Api::new().await;
+    let session = api.account("owner@example.com", PW).await;
+    let (status, body, _) = api
+        .post_as(
+            "/v1/sites",
+            json!({ "name": "Roof", "lat": 1.0, "lon": 2.0, "tz": "UTC", "topology": "hub" }),
+            &session,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = text(&body, "id");
+    let dir = api.ca_dir.path().join("sites").join(&id);
+    for name in ["command.key", "ca.pem"] {
+        assert!(dir.join(name).is_file(), "{name} was not created for {id}");
+    }
+}

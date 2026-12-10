@@ -66,6 +66,11 @@ pub struct Api {
     pub pool: PgPool,
     pub mailer: Arc<RecordingMailer>,
     pub clock: TestClock,
+    /// The CA directory, where per-site keys and authorities land.
+    pub ca_dir: tempfile::TempDir,
+    /// The one key every site used before P6-T09, still the key of a site
+    /// whose hubs pinned it.
+    pub global_command_key: String,
 }
 
 impl Api {
@@ -98,12 +103,16 @@ impl Api {
         tendrix_canopy_db::migrate(&pool).await.expect("migrate");
 
         let signing_key = "ab".repeat(32);
+        // Per-site keys and authorities are files under the CA directory
+        // (P6-T09), so each test gets a directory of its own.
+        let ca_dir = tempfile::tempdir().expect("a CA directory");
+        let ca_path = ca_dir.path().display().to_string();
         let config = ApiConfig::from_vars(|k| match k {
             "CANOPY_API_ADDR" => Some("127.0.0.1:0".to_owned()),
             "CANOPY_JWT_SIGNING_KEY" => Some(signing_key.clone()),
             "CANOPY_SITE_ADDRESS" => Some("https://canopy.test".to_owned()),
             "CANOPY_MAIL_FROM" => Some("tendrix@canopy.test".to_owned()),
-            "CANOPY_CA_DIR" => Some("/nonexistent".to_owned()),
+            "CANOPY_CA_DIR" => Some(ca_path.clone()),
             "CANOPY_MQTT_HOSTS" => Some("localhost".to_owned()),
             _ => None,
         })
@@ -120,6 +129,9 @@ impl Api {
         )
         .expect("load the CA");
         let command_key = CommandKey::from_hex(&material.command_key_hex).expect("command key");
+        std::fs::write(ca_dir.path().join("command.key"), &material.command_key_hex)
+            .expect("the shared command key");
+        let global_command_key = command_key.public_key_hex();
 
         let mailer = Arc::new(RecordingMailer::default());
         let clock = TestClock::new();
@@ -128,7 +140,7 @@ impl Api {
             config,
             mailer.clone(),
             Arc::new(ca),
-            command_key.public_key_hex(),
+            global_command_key.clone(),
         );
         let for_state = clock.clone();
         state.now = Arc::new(move || for_state.now());
@@ -138,6 +150,8 @@ impl Api {
             pool,
             mailer,
             clock,
+            ca_dir,
+            global_command_key,
         }
     }
 

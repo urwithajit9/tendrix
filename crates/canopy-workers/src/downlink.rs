@@ -22,6 +22,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sqlx::PgPool;
 use tendrix_canopy_common::admin::http_post_json;
+use tendrix_canopy_common::sitekeys::SiteKeys;
 use tendrix_canopy_db::api::{self, PendingCommand};
 use tendrix_command::Signer;
 use tendrix_genome::v1 as pb;
@@ -127,14 +128,26 @@ impl Broker {
 pub async fn send_pending(
     pool: &PgPool,
     broker: &Broker,
-    signer: &Signer,
+    keys: &SiteKeys,
     now: OffsetDateTime,
 ) -> Result<u64, DownlinkError> {
     let waiting = api::pending_commands(pool, BATCH).await?;
     let mut sent = 0;
 
     for command in waiting {
-        match sign_one(&command, signer, now) {
+        // The site's own key, or the shared one for a site whose hubs
+        // enrolled before P6-T09 (CLD-003). Never another site's.
+        let signer = match keys.current(command.site_id) {
+            Ok(s) => s,
+            Err(e) => {
+                // Left unsent: a command signed with any other key is one
+                // the hub refuses anyway, and this is an operator's problem.
+                tracing::error!(id = %command.id, site = %command.site_id, error = %e,
+                    "no usable command key for this site");
+                continue;
+            }
+        };
+        match sign_one(&command, &signer, now) {
             Some((topic, bytes)) => match broker.publish(&topic, &bytes).await {
                 Ok(()) => {
                     api::mark_sent(pool, command.id, now).await?;
@@ -166,7 +179,9 @@ pub async fn send_pending(
 }
 
 /// Turn a stored command into a signed message and the topic it goes to.
-fn sign_one(
+/// `None` for a command this build does not know how to encode.
+#[must_use]
+pub fn sign_one(
     command: &PendingCommand,
     signer: &Signer,
     now: OffsetDateTime,
@@ -223,6 +238,13 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
             until: detail.get("until").and_then(Value::as_u64),
         }),
         "resume" => Kind::Resume(pb::cambium_command::Resume {}),
+        // Pollen's own (P6-T09): re-pin the command key. Not a
+        // CambiumCommand, and never opens anything.
+        crate::rotation::KIND => {
+            let public_key = hex_bytes(detail.get("public_key")?.as_str()?)?;
+            let command = pb::RotateCommandKey { public_key };
+            return Some((pb::signed_command::Target::Pollen, command.encode_to_vec()));
+        }
         // Clearing a lockout is Heartwood's, not Cambium's (HUB-053 names
         // both destinations). It is the one command that does not become a
         // CambiumCommand.
@@ -244,6 +266,17 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
         kind: Some(kind),
     };
     Some((pb::signed_command::Target::Cambium, command.encode_to_vec()))
+}
+
+/// Thirty-two bytes from sixty-four hexadecimal characters.
+fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() != 64 {
+        return None;
+    }
+    (0..64)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 /// Parse a command id out of what a hub echoed back.

@@ -112,6 +112,19 @@ pub async fn create(
     .await
     .map_err(|e| failed("cannot create a site", &e))?;
 
+    // P6-T09: the site's own command key and certificate authority, made
+    // now. Logged rather than failing the request: the site exists either
+    // way, and enrolment makes whatever is missing before any device pins
+    // anything — and fails if it cannot.
+    let now = state.now();
+    if let Err(e) = tendrix_canopy_common::sitekeys::SiteKeys::new(&state.config.ca_dir).create(id)
+    {
+        tracing::error!(site = %id, error = %e, "cannot make the site's command key yet");
+    }
+    if let Err(e) = crate::castore::site_ca(&state.config.ca_dir, &state.ca, id, now) {
+        tracing::error!(site = %id, error = %e, "cannot make the site's authority yet");
+    }
+
     let row = api::site(&state.pool, id)
         .await
         .map_err(|e| failed("cannot read back the site", &e))?

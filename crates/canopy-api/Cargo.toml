@@ -54,6 +54,9 @@ http-body-util = "0.1"
 # For the tests that read what the CA actually put in a certificate, rather
 # than trusting the parameters it was given.
 x509-parser = "0.16"
+# A real path validator, for the test that a device under its site's
+# authority chains to the root (P6-T09). The workspace's own TLS stack.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tower = { version = "0.5", features = ["util"] }

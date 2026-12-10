@@ -12,4 +12,5 @@
 //! service a device topic (HUB-055), and the rule is not restated here
 //! because a second copy of it is a second thing to get wrong.
 
+pub mod pin;
 pub mod relay;

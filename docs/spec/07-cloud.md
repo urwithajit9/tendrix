@@ -20,8 +20,8 @@ and portable to any provider (DEC-015).
 | ID | Requirement | Pri |
 |---|---|---|
 | CLD-001 | `infra/canopy/docker-compose.yml` brings up the full stack on a fresh VPS with one command plus an `.env` file | M |
-| CLD-002 | Private **Tendrix device CA** (offline root, online intermediate in `canopy-api`) issues device client certificates at enrolment | M |
-| CLD-003 | Canopy holds an Ed25519 command-signing key; hubs pin its public key at enrolment | M |
+| CLD-002 | Private **Tendrix device CA** (offline root, online intermediate in `canopy-api`, and **one site authority per site** under it — P6-T09) issues device client certificates at enrolment | M |
+| CLD-003 | Canopy holds an Ed25519 command-signing key **per site**; hubs pin their site's public key at enrolment, and are moved to a new one by a rotation command signed with the key they pin, without a visit (P6-T09; `docs/operations/command-key-rotation.md`) | M |
 | CLD-004 | Weather from **Open-Meteo** (no API key) per site location, cached hourly; outlook = rain next 12 h, max temperature next 24 h | M |
 | CLD-005 | Push notifications via Firebase Cloud Messaging (Android) and APNs (iOS) | M |
 | CLD-006 | Healthchecks for every container; `docker compose ps` shows healthy; Prometheus metrics endpoint on each Rust service | M |

@@ -12,12 +12,18 @@ axum = { version = "0.8", default-features = false, features = [
   "http1",
   "tokio",
 ] }
+# Per-site command keys (P6-T09): generated here, used by canopy-api
+# (enrolment) and canopy-workers (signing).
+tendrix-command = { path = "../command" }
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
 thiserror = "2.0"
 tokio = { version = "1", features = ["rt", "net", "time", "signal", "macros", "sync", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 # The Compose stack is configuration that only ever runs on a VPS, which is
 # the worst place to find out it is wrong (the same reasoning as

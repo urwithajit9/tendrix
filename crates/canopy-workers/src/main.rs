@@ -7,10 +7,10 @@
 use std::time::Duration;
 
 use tendrix_canopy_common::service;
+use tendrix_canopy_common::sitekeys::SiteKeys;
 use tendrix_canopy_db as db;
 use tendrix_canopy_workers::downlink::{self, Broker};
-use tendrix_canopy_workers::weather;
-use tendrix_command::Signer;
+use tendrix_canopy_workers::{rotation, weather};
 use time::OffsetDateTime;
 
 /// How often to look for commands to send.
@@ -39,15 +39,17 @@ async fn main() -> anyhow::Result<()> {
             });
 
             let ca_dir = std::env::var("CANOPY_CA_DIR").map_err(|_| "CANOPY_CA_DIR is not set")?;
-            // The same key `canopy-api` handed every hub at enrolment
-            // (CLD-003). Read from the shared CA volume rather than passed
-            // through the environment, so there is one copy of it.
-            let seed = std::fs::read_to_string(std::path::Path::new(&ca_dir).join("command.key"))?;
-            let signer = Signer::from_hex(seed.trim())
-                .map_err(|_| "command.key is not a 32-byte hexadecimal seed")?;
+            // The keys `canopy-api` handed each site's hubs at enrolment
+            // (CLD-003, P6-T09). Read from the shared CA volume rather than
+            // passed through the environment, so there is one copy of each.
+            let keys = SiteKeys::new(std::path::Path::new(&ca_dir));
+            // The shared key is checked now: a site from before per-site
+            // keys signs with it, and finding it missing on the first such
+            // command is finding it out in somebody's kitchen.
+            let shared = keys.global()?;
             tracing::info!(
-                public_key = %signer.public_key_hex(),
-                "signing commands with the key hubs pinned at enrolment"
+                shared_public_key = %shared.public_key_hex(),
+                "signing commands with each site's pinned key"
             );
 
             let broker = Broker::new(
@@ -81,8 +83,13 @@ async fn main() -> anyhow::Result<()> {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
+                        // Before the send, so a rotation issued now goes
+                        // out on this same pass.
+                        if let Err(e) = rotation::advance(&pool, &keys, OffsetDateTime::now_utc()).await {
+                            tracing::error!(error = %e, "the key-rotation pass failed");
+                        }
                         match downlink::send_pending(
-                            &pool, &broker, &signer, OffsetDateTime::now_utc(),
+                            &pool, &broker, &keys, OffsetDateTime::now_utc(),
                         )
                         .await
                         {
