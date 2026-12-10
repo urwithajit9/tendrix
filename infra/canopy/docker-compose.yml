@@ -146,9 +146,82 @@ services:
       retries: 6
       start_period: 10s
 
+  # Daily encrypted pg_dump + CA files (never root.key), shipped off-site with
+  # rclone (P3-T11). `make canopy-restore-test` restores the newest one.
+  backup:
+    build:
+      context: ./backup
+    image: tendrix/canopy-backup:0.1.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      # rclone's own settings for the off-site target (RCLONE_CONFIG_<NAME>_*),
+      # kept out of .env so credentials are not interpolated anywhere else.
+      - path: ./backup.env
+        required: false
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE in .env}
+      BACKUP_OFFSITE: ${BACKUP_OFFSITE}
+    volumes:
+      - backup-data:/backups
+      - canopy-ca:/canopy-ca:ro
+    healthcheck:
+      # Healthy while the last successful backup is under 25 h old.
+      test: ["CMD-SHELL", "find /tmp/last-ok -mmin -1500 | grep -q ."]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 10m
+
+  # --- optional: `docker compose --profile monitoring up -d` ---------------
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.2.0
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+    ports:
+      # Loopback only: reach it over an SSH tunnel, never the public internet.
+      - "127.0.0.1:${GRAFANA_PORT}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
 volumes:
   postgres-data:
   emqx-data:
   caddy-data:
   # The device CA (CLD-002). canopy-api writes it, EMQX reads it.
   canopy-ca:
+  backup-data:
+  prometheus-data:
+  grafana-data:

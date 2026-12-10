@@ -1,0 +1,7 @@
+# Scrapes the three Canopy services' admin ports (CLD-006). Compose network only.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: canopy
+    static_configs:
+      - targets: ["canopy-api:9100", "canopy-ingest:9100", "canopy-workers:9100"]

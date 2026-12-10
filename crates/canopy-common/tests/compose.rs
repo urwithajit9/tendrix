@@ -25,17 +25,20 @@ use saphyr::{LoadableYamlNode, Yaml};
 
 /// Spec 07 §7.1, restricted to what exists at P3-T01.
 ///
-/// `console` (a static React build, Phase 4) and `backup` (P3-T11) are in the
-/// spec's table and not here: a container for software nobody has written is
-/// a container nobody has run. They are added by the tasks that build them,
-/// and this list is what says so.
+/// `console` (a static React build, Phase 4) is in the spec's table and not
+/// here: a container for software nobody has written is a container nobody
+/// has run. `prometheus` and `grafana` are the optional `monitoring` profile
+/// (P3-T11).
 const SERVICES: &[&str] = &[
+    "backup",
     "caddy",
     "canopy-api",
     "canopy-ingest",
     "canopy-workers",
     "emqx",
+    "grafana",
     "postgres",
+    "prometheus",
 ];
 
 /// The three Tendrix binaries. CLD-006 asks each of them for a Prometheus
@@ -54,6 +57,8 @@ const PUBLISHED: &[(&str, &[&str])] = &[
     // The device listener (mTLS, CLD-002). The 1883 plaintext listener and the
     // 18083 dashboard stay inside.
     ("emqx", &["8883"]),
+    // Grafana, bound to 127.0.0.1 in the compose file (reach it by SSH tunnel).
+    ("grafana", &["3000"]),
 ];
 
 fn repo_root() -> PathBuf {
@@ -145,7 +150,7 @@ fn interpolated(text: &str) -> BTreeSet<String> {
 /// What counts as a secret, by the name alone. Crude, and that is the point:
 /// it has to classify a variable nobody has thought about yet.
 fn is_secret_name(name: &str) -> bool {
-    ["PASSWORD", "SECRET", "KEY", "COOKIE", "TOKEN"]
+    ["PASSWORD", "PASSPHRASE", "SECRET", "KEY", "COOKIE", "TOKEN"]
         .iter()
         .any(|needle| name.contains(needle))
 }

@@ -108,6 +108,18 @@ canopy-test-db: ## Print the export line for the canopy-db tests' database
 canopy-check: ## Build the stack and prove every container comes up healthy
 	./scripts/canopy-smoke-test.sh
 
+.PHONY: canopy-backup
+canopy-backup: ## Take an encrypted database + CA backup now (the service also does it daily)
+	$(CANOPY) run --rm --no-deps backup backup.sh once
+
+.PHONY: canopy-restore-test
+canopy-restore-test: ## Restore the newest backup into a throwaway database and check it
+	$(CANOPY) run --rm backup restore-test.sh
+
+.PHONY: canopy-monitoring
+canopy-monitoring: ## Start Prometheus + Grafana (127.0.0.1:$GRAFANA_PORT)
+	$(CANOPY) --profile monitoring up -d --wait prometheus grafana
+
 .PHONY: canopy-logs
 canopy-logs: ## Follow the Canopy logs
 	$(CANOPY) logs -f
