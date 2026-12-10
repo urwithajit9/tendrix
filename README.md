@@ -2,6 +2,9 @@
 
 Smart care for every garden, from windowsill to rooftop.
 
+**New here?** Read [`docs/OVERVIEW.md`](docs/OVERVIEW.md) first: what Tendrix is,
+how the five repositories fit together, with diagrams.
+
 This repository is the Tendrix monorepo. Development has started with the
 **hardware-independent core**: the logic that decides when to water and keeps
 water from ever running unsafely. It is pure Rust with no external
@@ -88,6 +91,8 @@ for a real garden.
 
 | Where | What |
 |---|---|
+| [`docs/OVERVIEW.md`](docs/OVERVIEW.md) | Start here: the project, its repositories and diagrams |
+| [`docs/HARDWARE_REQUIREMENTS.md`](docs/HARDWARE_REQUIREMENTS.md) | What hardware an install needs, what it costs, and when it is worth it |
 | [`docs/spec/`](docs/spec/README.md) | Technical specification (requirement IDs) |
 | [`docs/plan/`](docs/plan/README.md) | Development phases and tasks |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Decision log |
