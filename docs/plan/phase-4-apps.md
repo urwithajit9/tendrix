@@ -61,6 +61,7 @@ All app work runs against devsim + local Canopy until real devices exist.
 - **Spec:** APP-060…062, PRD-023 · **Depends on:** P1-T12 · **Size:** M · 🤖
 - **Done when:** [x] entities appear in a test HA instance (`pytest-homeassistant-custom-component`); [ ] HACS-ready repo layout
 - **Progress (9 Dec):** 35 tests pass, loading the integration into a test HA and reading moisture, leak and lockout entity states. The layout (`hacs.json`, one integration under `custom_components/`, every manifest key HACS requires) is in place; `.github/workflows/validate.yml` runs HACS's validator and hassfest, and the second box is ticked on its first green run. Brand icons (`home-assistant/brands`) and the GitHub repo description and topics are 👤.
+- **Progress (11 Dec):** merged. hassfest and the tests run in CI on every push. The HACS validator refuses private repositories, so its job is skipped (`if: !github.event.repository.private`) and the HACS-ready box stays open until the repository is public (👤).
 
 ### P4-T12 — Usability test 👤 ⬜
 - **Depends on:** P4-T03…T07 · **Size:** M · 👤 3–5 people

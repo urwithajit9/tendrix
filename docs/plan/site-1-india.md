@@ -3,6 +3,10 @@
 The first real Tendrix site, and the plan that overrides the phase order
 until it is installed. Written 2026-12-07.
 
+> **Shelved 2026-12-09.** No hardware could be bought and set up before
+> 25 Dec, so this plan no longer overrides the phase order. The design
+> guidance below still holds when site 1 resumes.
+
 **The constraint that shapes everything:** the owner leaves on **25 Dec
 2026**. After that nobody skilled is on site. A helper can follow a clear,
 illustrated instruction — refill a tank, move a pot, press a button,

@@ -9,15 +9,15 @@ time, by a person or by Claude.
 | Phase | File | Goal | Duration* | Weeks | Status |
 |---|---|---|---|---|---|
 | **P0** | [phase-0-core.md](phase-0-core.md) | Pure core logic + simulator | 1 sprint | — | ✅ done |
-| **P1** | [phase-1-hub.md](phase-1-hub.md) | Grove Hub services running against simulated devices | 6 wk | 1–6 | ⬜ next |
-| **P2** | [phase-2-firmware.md](phase-2-firmware.md) | ESP32-C6 firmware on dev boards; Sprout Solo | 10 wk | 3–12 | ⬜ |
-| **P3** | [phase-3-cloud.md](phase-3-cloud.md) | Self-hosted Canopy + Pollen | 7 wk | 4–10 | ⬜ |
-| **P4** | [phase-4-apps.md](phase-4-apps.md) | Tendrix app, Console, Home Assistant | 9 wk | 8–16 | ⬜ |
+| **P1** | [phase-1-hub.md](phase-1-hub.md) | Grove Hub services running against simulated devices | 6 wk | 1–6 | ✅ done except P1-T16b (needs the target hardware) |
+| **P2** | [phase-2-firmware.md](phase-2-firmware.md) | ESP32-C6 firmware on dev boards; Sprout Solo | 10 wk | 3–12 | 🔄 logic host-tested; boards needed |
+| **P3** | [phase-3-cloud.md](phase-3-cloud.md) | Self-hosted Canopy + Pollen | 7 wk | 4–10 | 🔄 open: P3-T10, P3-T12 |
+| **P4** | [phase-4-apps.md](phase-4-apps.md) | Tendrix app, Console, Home Assistant | 9 wk | 8–16 | 🔄 Console done; app waits for Flutter (P4-T02) |
 | **P5** | [phase-5-integration-pilot.md](phase-5-integration-pilot.md) | Nursery HIL rig, prototypes, home pilot | 9 wk | 14–22 | ⬜ |
-| **P6** | [phase-6-hardening-release.md](phase-6-hardening-release.md) | Security, reliability, release candidate | 6 wk | 20–26 | ⬜ |
+| **P6** | [phase-6-hardening-release.md](phase-6-hardening-release.md) | Security, reliability, release candidate | 6 wk | 20–26 | 🔄 P6-T09 done, P6-T07 open |
 | **P7** | [phase-7-later.md](phase-7-later.md) | Plant Check, Terrace pilot, Matter, reports | — | after v1 | ⬜ |
 
-**Overriding until 25 Dec 2026:** [site-1-india.md](site-1-india.md) — the first real site, installed before the owner leaves.
+**Site 1:** [site-1-india.md](site-1-india.md) — the first real site. Shelved on 9 Dec 2026 (no hardware before 25 Dec); work follows the phase order above.
 
 \* Elapsed time for a small team (2–4 engineers). Phases overlap; see the dependencies below.
 
