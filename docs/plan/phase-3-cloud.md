@@ -174,9 +174,23 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - 32 new tests; `make canopy-check` is 61 checks and drives site
     creation, a zone, a water command and the audit trail through Caddy.
 
-### P3-T07 — Signed commands and downlink 🔄 (cloud half done; the hub half is P3-T08)
+### P3-T07 — Signed commands and downlink ✅
 - **Spec:** CLD-003, SEC-005, HUB-053 · **Depends on:** P3-T06 · **Size:** M · 🤖
-- **Done when:** [ ] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
+- **Done when:** [x] hub rejects unsigned, tampered and expired commands (tests); [x] command results linked back to `command` rows
+- **Progress (11 Dec):** box 1 ticked against a running hub. `make canopy-check`
+  now starts `tendrix-vein` and `tendrix-pollen` with the identity `trowel enrol`
+  wrote, and watches the hub's `hub/cmd` and `hub/cambium/cmd` as Heartwood and
+  Cambium would. A real "water now" reaches Cambium's topic and Pollen's outcome
+  closes the row; an unsigned, a tampered (deadline rewritten under Canopy's
+  signature) and an expired (genuine, past its deadline) command reach neither
+  topic, and Pollen logs `signature`, `signature` and `expired`. The forgeries
+  carry a live deadline, because the verifier checks expiry first. Mutation:
+  ignoring the verifier's result fails all three refusals and not the control.
+  **Running it found that no command had ever reached Cambium** (DEVELOPMENT.md
+  finding 57): Pollen published to the site-relative topic, Vein's ACL dropped
+  it, MQTT 3.1.1 acknowledged it anyway, and Canopy showed `done`.
+  `relay::command_topic` fixes it. The CI `canopy-check` job now installs
+  `mosquitto` and builds the two services.
 - **The first box is still not ticked, and is closer than it was.**
   P3-T08 added `tendrix-pollen::downlink`, which is hub code: it calls the
   verifier, refuses replays, decides between `hub/cambium/cmd` and

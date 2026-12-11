@@ -913,6 +913,196 @@ for line in sys.stdin:
     else
         ok "a client with no certificate CANNOT connect"
     fi
+
+    # --- P3-T07: a running hub refuses bad commands (HUB-053, SEC-005) --
+    #
+    # `downlink` has unit tests for every refusal, which prove the
+    # function and not the hub. This runs the service a hub runs —
+    # `tendrix-pollen` with the identity `trowel enrol` wrote, against a
+    # real Vein — and sends it commands down EMQX the way Canopy does.
+    # Evidence of a refusal is two things together: nothing reaches the
+    # hub's command topics, and Pollen names the reason. The good
+    # command first, because a refusal from a hub that refuses
+    # everything proves nothing.
+    VEIN_BIN="$(built tendrix-vein -p tendrix-vein --bin tendrix-vein)"
+    POLLEN_SVC_BIN="$(built tendrix-pollen -p tendrix-pollen-svc --bin tendrix-pollen)"
+    free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+    HUB_SITE="smoke-hub"
+    HUB_MQTT_PORT="$(free_port)"
+    HUB_LIVE=0
+    if [ -x "${VEIN_BIN:-}" ] && [ -x "${POLLEN_SVC_BIN:-}" ] && [ -s "$HUB_ETC/canopy.toml" ]; then
+        sed "s/^site_id = .*/site_id = \"${HUB_SITE}\"/" \
+            packaging/config/site.toml.example > "$HUB_ETC/site.toml"
+        cp packaging/config/heartwood.toml.example "$HUB_ETC/heartwood.toml"
+        mkdir -p "$DEV/hub-broker/etc" "$DEV/hub-broker/var" "$DEV/hub-bin"
+        # An unconfined copy: AppArmor confines /usr/sbin/mosquitto to
+        # /etc/mosquitto (DEVELOPMENT.md finding 22), as in scripts/dev.sh.
+        for candidate in /usr/sbin/mosquitto /usr/bin/mosquitto; do
+            [ -x "$candidate" ] && cp -f "$candidate" "$DEV/hub-bin/mosquitto" && break
+        done
+        # `env -u JOURNAL_STREAM`: run from a systemd session, the services
+        # would log to the journal, and the log below is the evidence.
+        hub_env=(env -u JOURNAL_STREAM PATH="$DEV/hub-bin:$PATH"
+            TENDRIX_ETC="$HUB_ETC" TENDRIX_VAR="$HUB_VAR"
+            TENDRIX_BROKER_ETC="$DEV/hub-broker/etc" TENDRIX_BROKER_VAR="$DEV/hub-broker/var"
+            TENDRIX_MQTT_PORT="$HUB_MQTT_PORT" TENDRIX_DEVICE_PORT="$(free_port)"
+            TENDRIX_DEVICE_BIND=127.0.0.1 RUST_LOG=info)
+        "${hub_env[@]}" "$VEIN_BIN" > "$DEV/vein.log" 2>&1 &
+        VEIN_PID=$!
+        tok() { cat "$HUB_VAR/vein/tokens/$1" 2>/dev/null; }
+        for _ in $(seq 1 20); do [ -n "$(tok pollen)" ] && break; sleep 1; done
+        sleep 1
+        "${hub_env[@]}" TENDRIX_MQTT_TOKEN="$(tok pollen)" "$POLLEN_SVC_BIN" > "$DEV/pollen.log" 2>&1 &
+        POLLEN_PID=$!
+        for _ in $(seq 1 30); do
+            grep -q "connected to Canopy" "$DEV/pollen.log" && HUB_LIVE=1 && break
+            sleep 1
+        done
+    fi
+    if [ "$HUB_LIVE" = "1" ]; then
+        ok "tendrix-pollen runs on an enrolled hub and reaches Canopy (HUB-050)"
+    else
+        no "tendrix-pollen runs on an enrolled hub and reaches Canopy (HUB-050)"
+        note "vein: $(tail -2 "$DEV/vein.log" 2>/dev/null)"
+        note "pollen: $(tail -3 "$DEV/pollen.log" 2>/dev/null)"
+    fi
+
+    # Watches both of the hub's command topics, as the services that
+    # read them would, for <seconds>. Prints one topic per message.
+    # Waited for by pid: a bare `wait` would wait for Vein and Pollen too.
+    hub_watch() { # hub_watch <outfile> <seconds>
+        : > "$1"
+        timeout "$2" mosquitto_sub -h 127.0.0.1 -p "$HUB_MQTT_PORT" \
+            -u heartwood -P "$(tok heartwood)" -i smoke-watch-hw \
+            -t "tendrix/${HUB_SITE}/hub/cmd" -F '%t' >> "$1" 2>/dev/null &
+        WATCH_PIDS=($!)
+        timeout "$2" mosquitto_sub -h 127.0.0.1 -p "$HUB_MQTT_PORT" \
+            -u cambium -P "$(tok cambium)" -i smoke-watch-cb \
+            -t "tendrix/${HUB_SITE}/hub/cambium/cmd" -F '%t' >> "$1" 2>/dev/null &
+        WATCH_PIDS+=($!)
+        sleep 1
+    }
+    # Publishes a file to this site's down/cmd the way canopy-workers
+    # does: through EMQX's management API, from inside the network,
+    # since the API is not published to the host.
+    EMQX_API_USER="$(grep -E '^EMQX_API_USER=' infra/canopy/.env | cut -d= -f2)"
+    EMQX_API_SECRET="$(grep -E '^EMQX_API_SECRET=' infra/canopy/.env | cut -d= -f2)"
+    down_cmd() { # down_cmd <file>
+        python3 -c 'import base64,json,sys; print(json.dumps({"topic": sys.argv[1],
+            "payload": base64.b64encode(open(sys.argv[2],"rb").read()).decode(),
+            "payload_encoding": "base64", "qos": 1, "retain": False}))' \
+            "canopy/${SITE_ID}/down/cmd" "$1" \
+        | "${COMPOSE[@]}" exec -T emqx curl -sS -o /dev/null -w '%{http_code}' \
+            -u "${EMQX_API_USER}:${EMQX_API_SECRET}" -H 'content-type: application/json' \
+            -d @- http://127.0.0.1:18083/api/v5/publish 2>/dev/null
+    }
+    # The log is coloured when written to a file too; the escapes sit
+    # between `reason` and `=`, so they go before anything is matched.
+    plain_log() { sed 's/\x1b\[[0-9;]*m//g' "$DEV/pollen.log" 2>/dev/null; }
+    refusals() { plain_log | grep -c "refused a command from Canopy.*reason=\"$1\""; }
+
+    if [ "$HUB_LIVE" = "1" ]; then
+        # The control: a real command, signed by Canopy with this site's
+        # key, reaches Cambium's topic, and Pollen's outcome closes it.
+        hub_watch "$DEV/hub-good.txt" 20
+        curl -sS --max-time 15 -o /tmp/canopy-smoke-body \
+            -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
+            -H "Authorization: Bearer ${OWNER_ACCESS}" -d '{"duration_s":30}' \
+            "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/zones/1/water" >/dev/null 2>&1
+        GOOD_CMD="$(sed -n 's/.*"command_id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+        status=""
+        for _ in $(seq 1 25); do
+            curl -sS --max-time 10 -o /tmp/canopy-smoke-body \
+                -H "Host: ${SITE_HOST}" -H "Authorization: Bearer ${OWNER_ACCESS}" \
+                "http://127.0.0.1:${HTTP_PORT}/v1/commands/${GOOD_CMD}" >/dev/null 2>&1
+            status="$(sed -n 's/.*"status":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
+            [ "$status" = "done" ] && break
+            sleep 1
+        done
+        wait "${WATCH_PIDS[@]}" 2>/dev/null
+        if grep -qx "tendrix/${HUB_SITE}/hub/cambium/cmd" "$DEV/hub-good.txt" \
+            && [ "$status" = "done" ]; then
+            ok "the running hub forwards a signed command and reports it done (HUB-053)"
+        else
+            no "the running hub forwards a signed command and reports it done (HUB-053)"
+            note "hub saw: '$(tr '\n' ' ' < "$DEV/hub-good.txt")'; API status '${status:-nothing}'"
+            note "pollen: $(plain_log | tail -2)"
+        fi
+
+        # The forgeries are built from the genuine envelope captured on
+        # down/cmd above. The verifier checks the deadline before the
+        # signature, so each carries a live one: otherwise all three
+        # would be refused as expired and the signature never tested.
+        # Prints the genuine command's own deadline, for the expired case.
+        FIRST_NOT_AFTER="$(python3 - "$SUB_LOG" "$DEV" <<'PYEOF'
+import sys, pathlib, time
+def fields(buf):
+    i, out = 0, {}
+    def varint():
+        nonlocal i
+        v = shift = 0
+        while True:
+            b = buf[i]; i += 1
+            v |= (b & 0x7F) << shift; shift += 7
+            if not b & 0x80: return v
+    while i < len(buf):
+        key = varint(); num, wire = key >> 3, key & 7
+        if wire == 2:
+            n = varint(); out[num] = buf[i:i+n]; i += n
+        elif wire == 0:
+            out[num] = varint()
+        else:
+            break
+    return out
+def enc_varint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F; n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n: return bytes(out)
+def ld(f, p): return enc_varint((f << 3) | 2) + enc_varint(len(p)) + p
+def vi(f, v): return enc_varint(f << 3) + enc_varint(v)
+def envelope(cid, cmd, not_after, sig, target):
+    return ld(1, cid) + ld(2, cmd) + vi(3, not_after) + (ld(4, sig) if sig else b"") + vi(5, target)
+f = fields(pathlib.Path(sys.argv[1]).read_bytes())
+live = int(time.time()) + 45
+d = pathlib.Path(sys.argv[2])
+# SignedCommand { command_id = 1, command = 2, not_after = 3, sig = 4, target = 5 }
+d.joinpath("unsigned.bin").write_bytes(envelope(b"smoke-unsigned", f[2], live, b"", f.get(5, 1)))
+d.joinpath("tampered.bin").write_bytes(envelope(f[1], f[2], live, f[4], f.get(5, 1)))
+print(f[3])
+PYEOF
+)"
+
+        # refused <case> <file> <reason>
+        refused() {
+            local before code
+            before="$(refusals "$3")"
+            hub_watch "$DEV/hub-$1.txt" 8
+            code="$(down_cmd "$2")"
+            wait "${WATCH_PIDS[@]}" 2>/dev/null
+            if [ "$code" = "200" ] && [ ! -s "$DEV/hub-$1.txt" ] \
+                && [ "$(refusals "$3")" -gt "${before:-0}" ]; then
+                ok "the running hub refuses $1 command ($3)"
+            else
+                no "the running hub refuses $1 command ($3)"
+                note "EMQX answered '${code}'; hub saw '$(tr '\n' ' ' < "$DEV/hub-$1.txt")'"
+                note "pollen: $(plain_log | tail -2)"
+            fi
+        }
+        refused "an unsigned" "$DEV/unsigned.bin" signature
+        refused "a tampered" "$DEV/tampered.bin" signature
+        # The genuine command, untouched, once its own deadline has passed:
+        # Canopy's signature is valid, and it is still refused.
+        now="$(date +%s)"
+        if [ -n "$FIRST_NOT_AFTER" ] && [ "$now" -le "$FIRST_NOT_AFTER" ]; then
+            sleep $((FIRST_NOT_AFTER - now + 2))
+        fi
+        refused "an expired" "$SUB_LOG" expired
+    fi
+    [ -n "${POLLEN_PID:-}" ] && kill "$POLLEN_PID" 2>/dev/null
+    [ -n "${VEIN_PID:-}" ] && kill "$VEIN_PID" 2>/dev/null
+    wait ${POLLEN_PID:-} ${VEIN_PID:-} 2>/dev/null
     fi
 fi
 

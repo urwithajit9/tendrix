@@ -710,6 +710,20 @@ choices:
     does. A first attempt simply waited a lease after every start; the chaos
     test failed again, because every restart then stopped watering for 90 s.
     Waiting for the ack costs a round trip instead.
+57. **Every command from Canopy was lost, and reported done.** (2026-12-11,
+    P3-T07, the first time `tendrix-pollen` itself ran against Canopy.)
+    `Downlink` routes to `hub/cambium/cmd` or `hub/cmd`, relative to the
+    site, because it has no site; `pollen-svc` published that string as the
+    topic. Vein's ACL allows Pollen only `tendrix/<site>/hub/…`, so Mosquitto
+    dropped every forward — and **MQTT 3.1.1 acknowledges a publish the ACL
+    refused**, so Pollen logged "forwarded", sent an `ok` outcome, and
+    Canopy marked the command `done`. Each half was tested and right:
+    `downlink`'s tests pin the relative name, `relay`'s never see a command,
+    and `main.rs`, where they meet, has none. `relay::command_topic` now
+    prefixes the site (two tests), and `make canopy-check` runs the real
+    service against a real Vein, with **subscribers on the hub's command
+    topics** as the evidence: under 3.1.1 nothing the publisher sees can
+    tell a delivered command from a dropped one.
 
 ### Known simplifications
 

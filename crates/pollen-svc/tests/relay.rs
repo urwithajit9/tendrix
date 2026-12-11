@@ -12,7 +12,7 @@ use prost::Message as _;
 use tendrix_genome::v1 as pb;
 use tendrix_hub_common::bus::Incoming;
 use tendrix_hub_common::Topics;
-use tendrix_pollen_svc::relay::{event_for_canopy, outcome};
+use tendrix_pollen_svc::relay::{command_topic, event_for_canopy, outcome};
 
 const SITE: &str = "home-1";
 
@@ -145,4 +145,23 @@ fn a_refused_command_reports_why() {
     assert_eq!(o.command_id, "cmd-2");
     assert!(!o.ok);
     assert_eq!(o.reason.as_deref(), Some("signature"));
+}
+
+// --- where an accepted command goes (HUB-053) ----------------------------
+
+/// `Downlink` names the destination relative to the site
+/// (`pollen/tests/downlink.rs` pins both). Published as it stands,
+/// Vein's ACL refuses it — and MQTT 3.1.1 still acknowledges a refused
+/// publish, so the hub reported "done" for a command Cambium never saw.
+/// Found by `make canopy-check` running the real service (P3-T07).
+#[test]
+fn a_command_for_cambium_goes_to_this_sites_cambium_topic() {
+    let t = topics();
+    assert_eq!(command_topic(&t, "hub/cambium/cmd"), t.cambium_cmd());
+}
+
+#[test]
+fn a_command_for_heartwood_goes_to_this_sites_command_topic() {
+    let t = topics();
+    assert_eq!(command_topic(&t, "hub/cmd"), t.hub_cmd());
 }

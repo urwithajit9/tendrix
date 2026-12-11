@@ -62,8 +62,10 @@ pure safety-critical core. Start with:
   (DEC-025 amended). P3-T07 🔄 did the cloud half: `crates/command`
   signs and verifies, `canopy-workers` publishes to `down/cmd` through
   EMQX's HTTP API, and a `CommandOutcome` on `up/event` closes the row
-  out. **The `Verifier` is written and tested but nothing calls it** —
-  there is no hub receiving commands yet, so HUB-053 is not satisfied.
+  out. **P3-T07 ✅ (11 Dec):** `make canopy-check` runs the real
+  `tendrix-pollen` and Vein, and the running hub refuses unsigned, tampered
+  and expired commands (DEVELOPMENT.md finding 57: until then, no command
+  had ever reached Cambium).
   P3-T08 🔄 started Pollen, which now has both pure decision halves:
   `downlink` verifies a command, refuses replays and routes to Cambium
   or Heartwood; `uplink` batches telemetry (HUB-051) and paces the

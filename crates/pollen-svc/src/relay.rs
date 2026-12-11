@@ -62,3 +62,15 @@ pub fn outcome(command_id: &str, at: u64, result: Result<(), &str>) -> pb::Cloud
 fn decode<M: prost::Message + Default>(payload: &[u8]) -> Option<M> {
     M::decode(payload).ok()
 }
+
+/// The full topic for a command `Downlink` accepted.
+///
+/// `Downlink` routes relative to the site (`hub/cambium/cmd`), because
+/// it has no site to route under; every topic on the hub's bus starts
+/// with the site's prefix, and Vein's ACL refuses anything else. A
+/// refused publish is still acknowledged under MQTT 3.1.1, so getting
+/// this wrong looks like success from here.
+#[must_use]
+pub fn command_topic(topics: &Topics, routed: &str) -> String {
+    format!("{}/{routed}", topics.prefix())
+}

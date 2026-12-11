@@ -161,22 +161,25 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install mosquitto-clients
+      - name: Install mosquitto and its clients
         # The site-boundary checks speak mTLS to EMQX with a real device
         # certificate, which needs a real MQTT client. Without it the
         # script says so and fails rather than skipping — a refusal nobody
-        # tested is not evidence of a boundary.
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto-clients
+        # tested is not evidence of a boundary. The broker is for P3-T07:
+        # Vein runs the hub's own Mosquitto, so a running hub can refuse.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mosquitto mosquitto-clients
       # The HUB-050 checks run Pollen itself against EMQX, so this job
       # compiles Rust as well as starting containers. It had neither a
       # pinned toolchain nor a cache, and the first run spent its whole
       # budget building rustls and tokio from scratch before being killed.
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build the Pollen connect example
+      - name: Build the Pollen connect example and the hub services
         # Built as its own step so a compile error reads as one, rather
         # than as a hub that could not reach the broker.
-        run: cargo build -p tendrix-pollen --example connect
+        run: |
+          cargo build -p tendrix-pollen --example connect
+          cargo build -p tendrix-vein -p tendrix-pollen-svc
       - name: make canopy-check
         run: ./scripts/canopy-smoke-test.sh --down
 
