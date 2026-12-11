@@ -223,7 +223,7 @@ async fn hub_side(
             }
             Some(item) = to_hub.recv() => match item {
                 ToHub::Command(bytes) => {
-                    act_on(&bus, &mut downlink, &uploads, &var, &bytes, clock.now().0).await;
+                    act_on(&bus, &topics, &mut downlink, &uploads, &var, &bytes, clock.now().0).await;
                 }
                 ToHub::Outlook(bytes) => {
                     // `publish_raw`, not `publish_weather`: the bytes
@@ -247,6 +247,7 @@ async fn hub_side(
 /// A command from Canopy: verified, forwarded, and reported on.
 async fn act_on(
     bus: &Bus,
+    topics: &Topics,
     downlink: &mut Downlink,
     uploads: &mpsc::Sender<Upload>,
     var: &std::path::Path,
@@ -278,12 +279,13 @@ async fn act_on(
         }
         Ok(Accepted::Forward(routed)) => {
             let id = routed.command_id.clone();
+            let topic = relay::command_topic(topics, routed.topic);
             match bus
-                .publish_raw(routed.topic, routed.payload, Qos::AtLeastOnce, false)
+                .publish_raw(&topic, routed.payload, Qos::AtLeastOnce, false)
                 .await
             {
                 Ok(()) => {
-                    info!(command = %id, topic = %routed.topic, "forwarded a command");
+                    info!(command = %id, %topic, "forwarded a command");
                     (id.clone(), relay::outcome(&id, now, Ok(())))
                 }
                 Err(e) => {
