@@ -3529,14 +3529,14 @@ dependencies = [
 
 [[package]]
 name = "tendrix-cambium"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tendrix-seed",
 ]
 
 [[package]]
 name = "tendrix-cambium-svc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3586,7 +3586,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum 0.8.9",
  "rand 0.8.8",
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-db"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3618,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-workers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3665,14 +3665,14 @@ dependencies = [
 
 [[package]]
 name = "tendrix-command"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ed25519-dalek",
 ]
 
 [[package]]
 name = "tendrix-devsim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-genome"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "prost",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-heartwood"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde",
@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-heartwood-svc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3738,11 +3738,11 @@ dependencies = [
 
 [[package]]
 name = "tendrix-hub"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tendrix-hub-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3779,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-hub-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "prost",
  "rumqttc",
@@ -3800,7 +3800,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-pollen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "mqtt-protocol-core",
@@ -3820,7 +3820,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-pollen-svc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-rings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3856,7 +3856,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-seed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-terrarium"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tendrix-cambium",
  "tendrix-heartwood",
@@ -3873,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-trowel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3902,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-vein"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-wire"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "tendrix-rings",

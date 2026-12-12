@@ -122,7 +122,7 @@ tendrix/
 
 | What | Produced in | Consumed by | How |
 |---|---|---|---|
-| `tendrix-seed`, `tendrix-heartwood`, `tendrix-cambium` | `tendrix` | firmware, app bridge, console WASM | Cargo git dependency pinned to a tag: `tendrix-seed = { git = "https://github.com/urwithajit9/tendrix", tag = "core-v0.1.0", default-features = false }` |
+| `tendrix-seed`, `tendrix-heartwood`, `tendrix-cambium` | `tendrix` | firmware, app bridge, console WASM | Cargo git dependency pinned to a tag: `tendrix-seed = { git = "https://github.com/urwithajit9/tendrix", tag = "core-v0.2.0", default-features = false }` |
 | Genome `.proto` files | `tendrix/genome/` | firmware (`micropb`), app (Dart), console (TS) | Code generated at build time from the same tag (`buf generate` with a git input, or a pinned copy updated by a script) |
 | REST API (OpenAPI) | `canopy-api`, `hub-api` | app, console, HA | Clients generated from the published `openapi.json` of a release |
 
