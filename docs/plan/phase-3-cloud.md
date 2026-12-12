@@ -129,8 +129,8 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     for the half that was chosen is written there. An MQTT client would need
     its own TLS stack and `rumqttc`'s carries five open advisories.
   - **Genome gained `TelemetryBatch` and `CloudEvent`.** `buf lint` and `buf
-    breaking` pass. **A new `core-vX.Y.Z` tag is needed before the firmware
-    or Pollen can use them** — 👤, a release decision (DEC-021).
+    breaking` pass. **The `core-v0.2.0` tag is needed before the firmware
+    can use them** — 👤, a release decision (DEC-021).
   - A batch is written with one `unnest` statement, not a row at a time;
     that is most of the throughput. Resends replace rather than duplicate
     (FW-003), which the first version of the capacity test fell over: it
@@ -225,7 +225,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
   - `make canopy-check` is 64 checks and now drives the whole loop — REST
     request, signed envelope decoded off the wire, outcome published back,
     the API reporting `done`.
-  - **Still needed before a hub can use this: a new `core-vX.Y.Z` tag**
+  - **Still needed before a hub can use this: the `core-v0.2.0` tag**
     (`SignedCommand`, `CommandOutcome`, and `tendrix-command` itself).
 
 ### P3-T08 — Pollen (hub side) ✅

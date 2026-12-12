@@ -219,10 +219,10 @@ jobs:
           if-no-files-found: error
 
   sbom:
-    # SEC-007: a CycloneDX SBOM of the Rust workspace, attached next to the
-    # .deb above. There is no release workflow yet, so it is built with the
-    # same artefacts on every run; a tag-only trigger is the follow-up once
-    # releases are cut. Reads Cargo.lock, so it needs no toolchain.
+    # SEC-007: a CycloneDX SBOM of the Rust workspace, built next to the
+    # .deb above on every run, so a break shows before a release.
+    # release.yml attaches one to each `core-v*` tag. Reads Cargo.lock, so it
+    # needs no toolchain.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -31,8 +31,8 @@ pure safety-critical core. Start with:
   **Run `make dev` or the smoke test before believing a change works on a
   hub**: five bugs that no test in the workspace could see came out of doing
   that once (DEVELOPMENT.md finding 46).
-  HUB-010 (SIGHUP reload) is done and `core-v0.1.0` points at the current
-  shared crates.
+  HUB-010 (SIGHUP reload) is done. The workspace is at 0.2.0, for the
+  `core-v0.2.0` tag (👤 pushes it; `release.yml` then publishes the release).
 * **Phase 2 has started**, in `tendrix-firmware`. P2-T01 ✅ (five device
   images build and link for the ESP32-C6; CI has its `CORE_REPO_TOKEN`).
   P2-T04 and P2-T05 🔄: `fw-common` holds the shared logic with 85 host
@@ -133,8 +133,8 @@ pure safety-critical core. Start with:
   protobuf in it, Canopy puts base64 of JSON. A client cannot decode
   both the same way. It needs a decision, not a patch.
 * **Two things are waiting on you, not on code.** Genome gained
-  `TelemetryBatch` and `CloudEvent` in P3-T05, so a new `core-vX.Y.Z`
-  tag is needed before the firmware or Pollen can use them (DEC-021).
+  `TelemetryBatch` and `CloudEvent` in P3-T05, so the `core-v0.2.0`
+  tag is needed before the firmware can use them (DEC-021).
   And P3-T05's throughput box names the *reference VPS*: measured here
   at 2,265 msg/s, but only P3-T12 can tick it.
 * **`canopy-api ca-init` runs once before the stack**, and writes

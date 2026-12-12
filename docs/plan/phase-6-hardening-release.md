@@ -38,7 +38,8 @@
 ### P6-T07 — Supply-chain hygiene 🔄
 - **Spec:** SEC-007, SEC-009 · **Size:** S · 🤖
 - **Done when:** [ ] SBOMs generated per release; [x] `SECURITY.md` published
-- **Progress (9 Dec):** `SECURITY.md` (private reporting through GitHub security advisories, supported versions, scope, Heartwood as the only path to a valve). A `sbom` job in `ci.yml` builds a CycloneDX SBOM of the workspace on every CI run and uploads it beside the `.deb`. Open: there is no release workflow, so nothing attaches it to a release; and the job's first run on GitHub is unchecked.
+- **Progress (9 Dec):** `SECURITY.md` (private reporting through GitHub security advisories, supported versions, scope, Heartwood as the only path to a valve). A `sbom` job in `ci.yml` builds a CycloneDX SBOM of the workspace on every CI run and uploads it beside the `.deb`.
+- **Progress (12 Dec):** `release.yml` runs on a `core-v*` tag: it checks the tag against the workspace version, then publishes a GitHub release with the SBOM attached. Open: no tag has run it yet; `core-v0.2.0` will be the first, and the box is ticked when that release shows the SBOM.
 
 ### P6-T09 — Per-tenant device CA and command key ✅
 - **Spec:** CLD-002, CLD-003 · **Depends on:** P3-T04 · **Size:** M · 🤖

@@ -54,7 +54,7 @@ physical access to a device the reporter already controls.
 - Dependencies are checked in CI with `cargo deny` (licences, advisories and
   sources) on every change.
 - CI produces a CycloneDX software bill of materials (SBOM) for the Rust
-  workspace alongside the build artifacts. Attaching it to tagged releases is
-  not yet automated.
+  workspace alongside the build artifacts, and attaches one to each
+  `core-vX.Y.Z` release.
 - Secrets are never logged, and `trowel bundle` redacts keys, tokens and
   Wi-Fi passwords.
