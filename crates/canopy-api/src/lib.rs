@@ -19,6 +19,7 @@ pub mod openapi;
 pub mod password;
 pub mod problem;
 pub mod ratelimit;
+pub mod reset_page;
 pub mod routes;
 pub mod sites;
 pub mod token;
