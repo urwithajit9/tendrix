@@ -129,7 +129,7 @@ message SignedCommand {
   bytes command = 2;
   // Unix seconds.
   uint64 not_after = 3;
-  // Ed25519 over a domain-separated encoding of the three fields above;
+  // Ed25519 over a domain-separated encoding of every other field here;
   // `tendrix-command` is the only thing that should build or check it.
   bytes sig = 4;
   Target target = 5;

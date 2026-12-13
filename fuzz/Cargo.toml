@@ -1,0 +1,33 @@
+[package]
+name = "tendrix-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+prost = "0.13"
+tendrix-command = { path = "../crates/command" }
+tendrix-genome = { path = "../crates/genome" }
+tendrix-pollen = { path = "../crates/pollen" }
+tendrix-seed = { path = "../crates/seed" }
+
+[[bin]]
+name = "genome"
+path = "fuzz_targets/genome.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "downlink"
+path = "fuzz_targets/downlink.rs"
+test = false
+doc = false
+bench = false
+
+# Its own workspace: it needs nightly, and the main one must not.
+[workspace]

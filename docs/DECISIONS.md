@@ -34,6 +34,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-027 | 2026-10-16 | **Every Tendrix TLS client is built on the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26, never on an MQTT crate's bundled stack.** `rumqttc` 0.24 and 0.25 both pin a `rustls` old enough to carry five open advisories, two of them a TLS downgrade and a CRL-validation failure, and `cargo deny` refuses them. Pollen therefore uses `mqtt-protocol-core`, a sans-I/O codec, over the TLS stack the hub API already uses | Accepted |
 | DEC-028 | 2026-12-08 | **Site 1 (India) is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
 | DEC-029 | 2026-12-08 | **A Stem carries out a close whatever its `seq`; only opens must be newer than the last command (PRO-021 amended).** A close can only stop water. Refusing a stale one bought nothing and cost a valve held open until its lease ran out when the hub retried an unacked close (same `seq`) or startup closes arrived out of order. A stale close never lowers the Stem's last `seq`, so replayed opens stay refused | Accepted (owner) |
+| DEC-030 | 2026-12-13 | **A command's signature also covers `target`** (signing domain `tendrix-command-v2`). The target says which service reads the command, and the same bytes mean different things to each: field 13 is `water_now` to Cambium and `reset_lockout` to Heartwood. Left unsigned, whoever controls the broker could turn a genuine "water now" into a lockout reset nobody confirmed (SAF-021, SEC-005) | **Proposed, for the owner's review** |
 
 ## Interactive session record — 2026-09-26
 
@@ -328,3 +329,22 @@ back would readmit the replayed opens PRO-021 exists to refuse. Tests in
 `tendrix-firmware/fw-common/tests/lease.rs`: `a_stale_close_still_closes`,
 `a_repeated_close_is_not_refused`, `a_stale_close_does_not_let_old_opens_back_in`
 (the last fails if `last_seq` is set rather than raised).
+
+### DEC-030 — a signed command says who it is for
+
+`SignedCommand.target` was outside the signature. The signing exists so that a
+compromised broker cannot command a hub, and a broker can change any field the
+signature does not cover. Heartwood's `Command` and Cambium's `CambiumCommand`
+number their variants from 10 independently, and protobuf skips fields it does
+not know, so a redirected command decodes without an error.
+
+Heartwood still refuses to clear a lockout while a leak sensor is wet, and no
+limit could be exceeded this way. What was lost is the person's confirmation.
+
+Renumbering the variants so that they never overlap was the alternative. It
+fixes this pair only, and the next message type would have to remember it.
+
+Both halves change together: a hub with the old code refuses commands from a
+new Canopy, and the reverse. No hub is deployed, so nothing needs a migration.
+Tests: `a_signed_command_cannot_be_redirected_to_another_service` (Pollen) and
+`changing_the_target_changes_the_signature` (`tendrix-command`).

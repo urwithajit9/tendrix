@@ -37,7 +37,14 @@ fn signed(signer: &Signer, id: &str, not_after: u64) -> Vec<u8> {
         command_id: id.to_owned(),
         command: command.clone(),
         not_after,
-        sig: signer.sign(id, &command, not_after).to_vec(),
+        sig: signer
+            .sign(
+                pb::signed_command::Target::Cambium as i32,
+                id,
+                &command,
+                not_after,
+            )
+            .to_vec(),
         target: pb::signed_command::Target::Cambium as i32,
     }
     .encode_to_vec()
@@ -79,7 +86,14 @@ fn a_safety_reset_goes_to_heartwood_instead() {
         command_id: "r1".to_owned(),
         command: command.clone(),
         not_after: NOW + WINDOW_S,
-        sig: signer.sign("r1", &command, NOW + WINDOW_S).to_vec(),
+        sig: signer
+            .sign(
+                pb::signed_command::Target::Heartwood as i32,
+                "r1",
+                &command,
+                NOW + WINDOW_S,
+            )
+            .to_vec(),
         target: pb::signed_command::Target::Heartwood as i32,
     }
     .encode_to_vec();
@@ -102,7 +116,7 @@ fn an_unknown_target_is_refused_rather_than_guessed() {
         command_id: "u1".to_owned(),
         command: command.clone(),
         not_after: NOW + WINDOW_S,
-        sig: signer.sign("u1", &command, NOW + WINDOW_S).to_vec(),
+        sig: signer.sign(99, "u1", &command, NOW + WINDOW_S).to_vec(),
         target: 99,
     }
     .encode_to_vec();
@@ -389,7 +403,14 @@ fn rotation(signer: &Signer, id: &str, new_key: &[u8]) -> Vec<u8> {
         command_id: id.to_owned(),
         command: command.clone(),
         not_after: NOW + WINDOW_S,
-        sig: signer.sign(id, &command, NOW + WINDOW_S).to_vec(),
+        sig: signer
+            .sign(
+                pb::signed_command::Target::Pollen as i32,
+                id,
+                &command,
+                NOW + WINDOW_S,
+            )
+            .to_vec(),
         target: pb::signed_command::Target::Pollen as i32,
     }
     .encode_to_vec()
@@ -510,4 +531,38 @@ fn accepting_a_rotation_does_not_repin_by_itself() {
         hub.accept(&signed(&canopy(), "still", NOW + WINDOW_S), NOW),
         Ok(Accepted::Forward(_))
     ));
+}
+
+/// Who a command is for is part of what was signed.
+///
+/// Field 13 is `water_now` in a `CambiumCommand` and `reset_lockout` in a
+/// `Command`, and protobuf ignores the fields it does not know. So a genuine
+/// "water now", redirected to Heartwood by whoever controls the broker,
+/// would clear a leak lockout nobody confirmed (SAF-021, SEC-005).
+#[test]
+fn a_signed_command_cannot_be_redirected_to_another_service() {
+    let genuine = signed(&canopy(), "redirect", NOW + WINDOW_S);
+    let mut message = pb::SignedCommand::decode(genuine.as_slice()).unwrap();
+
+    // Why it matters: Heartwood would read it as a reset.
+    let as_heartwood = pb::Command::decode(message.command.as_slice()).unwrap();
+    assert!(matches!(
+        as_heartwood.kind,
+        Some(pb::command::Kind::ResetLockout(_))
+    ));
+
+    for target in [
+        pb::signed_command::Target::Heartwood,
+        pb::signed_command::Target::Pollen,
+    ] {
+        message.target = target as i32;
+        let mut hub = hub();
+        assert_eq!(
+            hub.accept(&message.encode_to_vec(), NOW),
+            Err(Refused::Signature),
+            "{target:?}"
+        );
+        // And the attempt does not use up the real one.
+        assert!(hub.accept(&genuine, NOW).is_ok());
+    }
 }
