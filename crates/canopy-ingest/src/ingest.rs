@@ -273,17 +273,17 @@ async fn write(
         }
     }
 
-    if let Some(update) = decoded.device {
-        tendrix_canopy_db::touch_device(
-            &state.pool,
-            device,
-            state.now(),
-            update.battery_mv,
-            update.rssi,
-        )
-        .await
-        .map_err(|e| transient(&e))?;
-    }
+    // Whatever it said, it was heard from. A hub never reports a battery or
+    // a signal of its own, and those two are kept when absent.
+    tendrix_canopy_db::touch_device(
+        &state.pool,
+        device,
+        state.now(),
+        decoded.device.and_then(|d| d.battery_mv),
+        decoded.device.and_then(|d| d.rssi),
+    )
+    .await
+    .map_err(|e| transient(&e))?;
     Ok(())
 }
 

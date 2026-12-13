@@ -23,6 +23,9 @@ base64 = "0.22"
 tracing = "0.1"
 
 [dev-dependencies]
+# The other end of the uplink: what it makes of what the hub really sends.
+tendrix-canopy-ingest = { path = "../canopy-ingest" }
+time = "0.3"
 tendrix-command = { path = "../command" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util"] }
 tempfile = "3"
