@@ -47,6 +47,46 @@ async fn a_malformed_message_is_refused_and_counted_and_writes_nothing() {
     assert_eq!(ingest.counter("canopy_ingest_messages_total"), 0);
 }
 
+/// A hub's messages carry no battery and no signal of its own. Console calls
+/// a device offline by `last_seen`, so without this every hub is offline.
+#[tokio::test]
+async fn a_device_was_heard_from_whatever_it_said() {
+    use prost::Message as _;
+    use tendrix_genome::v1 as pb;
+
+    let ingest = Ingest::new().await;
+    let mut telemetry = pb::TelemetryBatch::decode(batch(1, 7).as_slice()).expect("ours");
+    for item in &mut telemetry.items {
+        item.battery_mv = 0;
+        item.rssi_dbm = 0;
+    }
+    let state = pb::ZoneState {
+        zone: Some(pb::ZoneId { value: 1 }),
+        ..pb::ZoneState::default()
+    };
+
+    for (stream, payload) in [
+        ("telemetry", telemetry.encode_to_vec()),
+        ("state", state.encode_to_vec()),
+    ] {
+        sqlx::query("update device set last_seen = null, battery_mv = 3300 where site_id = $1")
+            .bind(ingest.site)
+            .execute(&ingest.pool)
+            .await
+            .expect("reset");
+        assert!(ingest.forward(stream, &payload).await.is_success());
+        let (seen, battery): (bool, Option<i32>) = sqlx::query_as(
+            "select last_seen is not null, battery_mv from device where site_id = $1",
+        )
+        .bind(ingest.site)
+        .fetch_one(&ingest.pool)
+        .await
+        .expect("the device");
+        assert!(seen, "{stream} did not count as hearing from the device");
+        assert_eq!(battery, Some(3_300), "what it did not say was erased");
+    }
+}
+
 /// EMQX retries a 5xx. A message that will never decode must not be
 /// retried, or one corrupt payload becomes a loop that outlives the device
 /// that sent it.

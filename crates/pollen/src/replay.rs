@@ -57,7 +57,8 @@ impl Replay {
         if !self.in_flight.is_empty() {
             return Ok(0);
         }
-        let readings = rings.pending_readings(&self.stream, batch_limit()).await?;
+        let pending = rings.pending_readings(&self.stream, batch_limit()).await?;
+        let readings = whole_frames(&pending);
         let Some(last) = readings.last() else {
             return Ok(0);
         };
@@ -67,7 +68,7 @@ impl Replay {
         self.in_flight.push_back((mark, ReadingCursor::of(last)));
 
         let queued = readings.len();
-        up.batch(readings.iter().map(telemetry_of).collect(), Some(mark));
+        up.batch(frames(readings), Some(mark));
         Ok(queued)
     }
 
@@ -115,6 +116,62 @@ impl Replay {
 /// means the same thing whether the hub is catching up or keeping up.
 const fn batch_limit() -> u32 {
     MAX_READINGS as u32
+}
+
+/// A full page without the frame it may have cut in half; the next page
+/// starts with that frame. A page that is one single frame is kept whole.
+fn whole_frames(page: &[Reading]) -> &[Reading] {
+    let Some(last) = page.last().filter(|_| page.len() >= MAX_READINGS) else {
+        return page;
+    };
+    match page.iter().rposition(|r| !same_frame(r, last)) {
+        Some(end) => page.get(..=end).unwrap_or(page),
+        None => page,
+    }
+}
+
+fn same_frame(a: &Reading, b: &Reading) -> bool {
+    (a.at, a.sensor) == (b.at, b.sensor)
+}
+
+/// The frames these rows came from.
+///
+/// Rings stores one row per value. Sent one per row, the fields a row does
+/// not have go out as NaN, and Canopy refuses a frame with a NaN in it: it
+/// would drop every temperature, humidity, light and CO2 value.
+fn frames(readings: &[Reading]) -> Vec<pb::Telemetry> {
+    let mut out: Vec<pb::Telemetry> = Vec::new();
+    let mut previous: Option<&Reading> = None;
+    for r in readings {
+        let joined = previous.is_some_and(|p| same_frame(p, r))
+            && out.last_mut().is_some_and(|frame| join(frame, r));
+        if !joined {
+            out.push(telemetry_of(r));
+        }
+        previous = Some(r);
+    }
+    out
+}
+
+/// Puts `r` into `frame` if that is the kind of frame it belongs to. Rows
+/// arrive ordered by kind, so a frame's own rows are next to each other.
+fn join(frame: &mut pb::Telemetry, r: &Reading) -> bool {
+    match (&mut frame.reading, r.kind) {
+        (Some(pb::telemetry::Reading::Soil(s)), ReadingKind::SoilTemp) => {
+            s.soil_temp_c = Some(r.value);
+        }
+        (Some(pb::telemetry::Reading::Climate(c)), ReadingKind::Humidity) => {
+            c.humidity_pct = r.value;
+        }
+        (Some(pb::telemetry::Reading::Climate(c)), ReadingKind::Lux) => {
+            c.light_lux = Some(r.value);
+        }
+        (Some(pb::telemetry::Reading::Climate(c)), ReadingKind::Co2) => {
+            c.co2_ppm = Some(r.value);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// A stored reading as the telemetry Canopy expects.

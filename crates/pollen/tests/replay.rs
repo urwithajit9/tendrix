@@ -325,3 +325,65 @@ async fn a_day_offline_replays_from_rings_in_order_without_duplicates() {
         .expect("pending")
         .is_empty());
 }
+
+// --- what Canopy makes of it ---------------------------------------------
+
+/// Rings keeps one row per value, and Canopy refuses a frame with a missing
+/// value in it. So the rows of one frame have to leave as one frame, also
+/// when there are more of them than fit in one batch. Decoded with Canopy's
+/// own decoder, because each side on its own looked right.
+#[tokio::test]
+async fn every_measurement_the_hub_stored_is_one_canopy_keeps() {
+    const FRAMES: u64 = 120;
+    let (db, _dir) = rings().await;
+    let kinds = [
+        (1, ReadingKind::Moisture, 31.5),
+        (1, ReadingKind::SoilTemp, 18.5),
+        (2, ReadingKind::AirTemp, 24.0),
+        (2, ReadingKind::Humidity, 55.0),
+        (2, ReadingKind::Lux, 900.0),
+        (2, ReadingKind::Co2, 420.0),
+        (3, ReadingKind::Leak, 0.0),
+    ];
+    for n in 0..FRAMES {
+        for (sensor, kind, value) in kinds {
+            db.record_reading(Reading {
+                sensor: SensorId(sensor),
+                kind,
+                at: T0 + n,
+                value,
+            })
+            .await
+            .expect("record");
+        }
+    }
+
+    let now = time::OffsetDateTime::from_unix_timestamp(1_792_086_400).expect("a time");
+    let mut replay = Replay::new("canopy");
+    let mut up = Uplink::new();
+    let mut at = NOW_MS;
+    let mut kept = Vec::new();
+    while replay.top_up(&db, &mut up).await.expect("top up") > 0 {
+        at = at.max(up.wake_at(at).expect("a batch is waiting"));
+        let out = up.poll(at).expect("a batch");
+        let got = tendrix_canopy_ingest::decode::decode_lenient(
+            tendrix_canopy_ingest::decode::Stream::Telemetry,
+            &out.payload,
+            now,
+        )
+        .expect("Canopy reads the batch");
+        assert_eq!(got.rejected, 0, "Canopy dropped what the hub sent");
+        kept.extend(
+            got.readings
+                .iter()
+                .map(|r| (r.at.unix_timestamp(), r.sensor_id, r.kind)),
+        );
+        replay.sent(&db, out.mark).await.expect("confirm");
+    }
+
+    let all = kept.len();
+    kept.sort_unstable();
+    kept.dedup();
+    assert_eq!(kept.len(), all, "nothing twice");
+    assert_eq!(all, usize::try_from(FRAMES).unwrap_or(0) * kinds.len());
+}
