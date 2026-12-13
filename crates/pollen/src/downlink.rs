@@ -160,6 +160,7 @@ impl Downlink {
 
         self.verifier
             .verify(
+                signed.target,
                 &signed.command_id,
                 &signed.command,
                 signed.not_after,

@@ -191,7 +191,7 @@ pub fn sign_one(
 
     let id = command.id.to_string();
     let not_after = Signer::deadline(at);
-    let sig = signer.sign(&id, &encoded, not_after);
+    let sig = signer.sign(target as i32, &id, &encoded, not_after);
 
     let signed = pb::SignedCommand {
         command_id: id,

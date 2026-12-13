@@ -50,7 +50,7 @@ pub const MAX_WINDOW_S: u64 = WINDOW_S + 30;
 /// other structure that happens to serialise to the same bytes would be a
 /// valid command — the classic way two protocols sharing one key eat each
 /// other.
-const DOMAIN: &[u8] = b"tendrix-command-v1\x00";
+const DOMAIN: &[u8] = b"tendrix-command-v2\x00";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
@@ -70,11 +70,16 @@ pub struct BadKey;
 /// Length-prefixed, not concatenated. Without the lengths,
 /// `id = "ab", command = "c"` and `id = "a", command = "bc"` produce the
 /// same bytes, and a signature for one is a signature for the other.
+///
+/// `target` is `SignedCommand.target` as it is on the wire. It decides which
+/// service reads `command`, and the same bytes mean different things to
+/// different services (DEC-030).
 #[must_use]
-pub fn signing_input(command_id: &str, command: &[u8], not_after: u64) -> Vec<u8> {
+pub fn signing_input(target: i32, command_id: &str, command: &[u8], not_after: u64) -> Vec<u8> {
     let id = command_id.as_bytes();
-    let mut out = Vec::with_capacity(DOMAIN.len() + id.len() + command.len() + 16);
+    let mut out = Vec::with_capacity(DOMAIN.len() + id.len() + command.len() + 20);
     out.extend_from_slice(DOMAIN);
+    out.extend_from_slice(&target.to_be_bytes());
     out.extend_from_slice(&(id.len() as u32).to_be_bytes());
     out.extend_from_slice(id);
     out.extend_from_slice(&(command.len() as u32).to_be_bytes());
@@ -116,9 +121,9 @@ impl Signer {
     }
 
     #[must_use]
-    pub fn sign(&self, command_id: &str, command: &[u8], not_after: u64) -> [u8; 64] {
+    pub fn sign(&self, target: i32, command_id: &str, command: &[u8], not_after: u64) -> [u8; 64] {
         self.key
-            .sign(&signing_input(command_id, command, not_after))
+            .sign(&signing_input(target, command_id, command, not_after))
             .to_bytes()
     }
 
@@ -159,6 +164,7 @@ impl Verifier {
     /// See [`Rejected`].
     pub fn verify(
         &self,
+        target: i32,
         command_id: &str,
         command: &[u8],
         not_after: u64,
@@ -175,7 +181,7 @@ impl Verifier {
         let sig: [u8; 64] = sig.try_into().map_err(|_| Rejected::Signature)?;
         self.key
             .verify(
-                &signing_input(command_id, command, not_after),
+                &signing_input(target, command_id, command, not_after),
                 &Signature::from_bytes(&sig),
             )
             .map_err(|_| Rejected::Signature)

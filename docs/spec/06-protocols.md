@@ -95,6 +95,6 @@ restricts each certificate to its own site prefix.
 | `up/telemetry` | device → cloud | batched `TelemetryBatch` |
 | `up/event` | device → cloud | `Action`, `Notification`, `SafetyState` |
 | `up/state` | device → cloud | `ZoneState` snapshots (retained per zone) |
-| `down/cmd` | cloud → device | `SignedCommand { command, not_after, sig }` (Ed25519, Canopy key) |
+| `down/cmd` | cloud → device | `SignedCommand { command_id, command, not_after, target, sig }` (Ed25519, Canopy key; the signature covers every other field, DEC-030) |
 | `down/weather` | cloud → device | `WeatherOutlook` (retained) |
 | `down/config` | cloud → device | `SiteConfigUpdate` (zones, profiles), signed |
