@@ -119,6 +119,7 @@ token; site access is checked against `site_member`.
 | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and sessions | — |
 | `POST /auth/verify`, `GET /auth/verify?token=` | Confirm an address (CLD-010) | — |
 | `POST /auth/password-reset`, `/auth/password-reset/confirm` | Forgotten password (CLD-010) | — |
+| `GET /auth/password-reset/confirm?token=` | The page the emailed link opens, to type the new password; does not spend the link | — |
 | `GET /sites`, `POST /sites` | List / create sites | any |
 | `GET /sites/{id}` | Site with zones, devices, safety state | member+ |
 | `POST /sites/{id}/claim-tokens` | Claim token for provisioning | owner |

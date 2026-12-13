@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reset your Tendrix password</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 17px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 3rem auto; padding: 0 1rem; }
+label, input, button { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+input, button { min-height: 48px; padding: 0 .8rem; margin: .4rem 0 1rem; }
+button { background: #0f4a3a; color: #fff; border: 0; border-radius: 8px; font-weight: 600; }
+button:disabled { opacity: .6; }
+</style>
+<h1>Choose a new password</h1>
+<form id="form">
+<label for="password">New password, at least 8 characters</label>
+<input id="password" type="password" autocomplete="new-password" minlength="8" required>
+<button id="save">Save the new password</button>
+</form>
+<p id="say" role="status"></p>
+<noscript><p>This page needs JavaScript to save the password.</p></noscript>

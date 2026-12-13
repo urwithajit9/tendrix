@@ -505,6 +505,47 @@ async fn a_reset_link_expires_and_cannot_be_reused() {
     );
 }
 
+/// The link in the mail is opened by a browser, with GET. It has to lead to
+/// somewhere a person can type a new password (CLD-010).
+#[tokio::test]
+async fn the_reset_link_in_the_mail_opens_a_form_and_stays_usable() {
+    let api = Api::new().await;
+    api.account("browser@example.com", PW).await;
+    api.post(
+        "/v1/auth/password-reset",
+        json!({ "email": "browser@example.com" }),
+    )
+    .await;
+    let link = api.link_in_last_mail();
+
+    // Twice: mail scanners follow links before the person does.
+    for _ in 0..2 {
+        let (status, headers, page) = api
+            .page(&format!("/v1/auth/password-reset/confirm?token={link}"))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html"));
+        assert!(page.contains(r#"type="password""#), "{page}");
+        assert!(!page.contains(&link), "the page repeats the secret");
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        let csp = headers["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("default-src 'none'"), "{csp}");
+        assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    }
+
+    let (status, _, _) = api
+        .post(
+            "/v1/auth/password-reset/confirm",
+            json!({ "token": link, "password": "chosen in the browser" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "opening the page spent it");
+}
+
 /// A link must not be burned by a password the caller could simply correct.
 #[tokio::test]
 async fn a_rejected_new_password_does_not_consume_the_link() {

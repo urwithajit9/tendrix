@@ -28,6 +28,8 @@ pub const PATHS: &[(&str, &str, &str)] = &[
     // The form a mail client follows.
     ("get", "/v1/auth/verify", "—"),
     ("post", "/v1/auth/password-reset", "—"),
+    // The page the link in the mail opens.
+    ("get", "/v1/auth/password-reset/confirm", "—"),
     ("post", "/v1/auth/password-reset/confirm", "—"),
     ("get", "/v1/sites", "any"),
     ("post", "/v1/sites", "any"),

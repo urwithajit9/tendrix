@@ -35,6 +35,7 @@ use crate::mail::{self, Mailer};
 use crate::password;
 use crate::problem::Problem;
 use crate::ratelimit::RateLimiter;
+use crate::reset_page;
 use crate::sites;
 
 /// How long a verification link lasts. Long enough to survive a night.
@@ -103,7 +104,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(logout))
         .route("/v1/auth/verify", post(verify).get(verify_by_link))
         .route("/v1/auth/password-reset", post(request_reset))
-        .route("/v1/auth/password-reset/confirm", post(confirm_reset))
+        .route(
+            "/v1/auth/password-reset/confirm",
+            post(confirm_reset).get(reset_page::show),
+        )
         // CLD-002's enrolment (spec 06 §6.5).
         .route("/v1/sites/{id}/claim-tokens", post(enrol::claim_token))
         .route("/v1/devices/enroll", post(enrol::enroll))

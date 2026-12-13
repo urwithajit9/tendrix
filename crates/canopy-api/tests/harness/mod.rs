@@ -186,6 +186,21 @@ impl Api {
         self.send(request).await
     }
 
+    /// GET a page meant for a browser: the status, every header, the text.
+    pub async fn page(&self, path: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+        let request = Request::get(path).body(Body::empty()).expect("request");
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("infallible");
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.expect("body").to_bytes();
+        let text = String::from_utf8(bytes.to_vec()).expect("UTF-8");
+        (parts.status, parts.headers, text)
+    }
+
     /// Returns the status, the parsed body (`Null` when there is none) and
     /// the content type.
     async fn send(&self, request: Request<Body>) -> (StatusCode, Value, String) {
