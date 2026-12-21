@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: Canopy database
+    uid: canopy-db
+    type: postgres
+    url: postgres:5432
+    # Reads only what monitoring/grafana-role.sql grants.
+    user: canopy_grafana
+    jsonData:
+      database: $POSTGRES_DB
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

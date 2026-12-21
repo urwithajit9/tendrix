@@ -228,6 +228,25 @@ else
     note "zones='${zones:-?}' buckets='${buckets:-?}'"
 fi
 
+phase "The dashboard's database login (P5-T06)"
+if "${COMPOSE[@]}" exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" -f /grafana-role.sql >/dev/null 2>&1; then
+    ok "grafana-role.sql applies"
+else
+    no "grafana-role.sql applies"
+fi
+as_grafana() { psql_q "set role canopy_grafana; $1" 2>&1; }
+if [ "$(as_grafana 'select count(*) > 0 from site' | tr -d '\r')" = "t" ]; then
+    ok "it can read the sites"
+else
+    no "it can read the sites"
+fi
+for secret in "email from account" "password_hash from account" "lat from site" "token from push_token"; do
+    case "$(as_grafana "select $secret")" in
+        *"permission denied"*) ok "it cannot read $secret" ;;
+        *) no "it cannot read $secret" ;;
+    esac
+done
+
 phase "Auth through Caddy (CLD-010, CLD-011, CLD-013)"
 # Through the proxy, not against canopy-api directly: the API is not
 # published, and `X-Forwarded-For` only means anything because Caddy sets it.
@@ -1117,7 +1136,7 @@ api_as() { # api_as <method> <path> <json>
 }
 
 if [ -n "${ACCESS:-}" ]; then
-    code="$(api_as POST /v1/sites '{"name":"Smoke garden","lat":37.5,"lon":127.0,"tz":"Asia/Seoul","topology":"hub"}')"
+    code="$(api_as POST /v1/sites '{"name":"Smoke garden","lat":35.7,"lon":139.7,"tz":"Asia/Tokyo","topology":"hub"}')"
     NEW_SITE="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
     if [ "$code" = "201" ] && [ -n "$NEW_SITE" ]; then
         ok "a site can be created through the API"
@@ -1255,7 +1274,7 @@ if [ -z "${SITE_ID:-}" ] || [ ! -s "${DEV:-/nonexistent}/device.crt" ]; then
     note "no enrolled device certificate; the site-boundary phase did not run"
     OPEN_METEO=0
 elif timeout 15 curl -sS -o /dev/null \
-    "https://api.open-meteo.com/v1/forecast?latitude=37.5&longitude=127.0&hourly=precipitation" \
+    "https://api.open-meteo.com/v1/forecast?latitude=35.7&longitude=139.7&hourly=precipitation" \
     2>/dev/null; then
     ok "Open-Meteo answers (CLD-004's source)"
     OPEN_METEO=1

@@ -1,0 +1,367 @@
+{
+  "uid": "canopy-pilot",
+  "title": "Pilot sites",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Sites",
+      "description": "Uptime is the share of hours in the last 7 days (or since the site was created) with at least one reading. A site never heard from counts as silent since it was created.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "canopy-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "canopy-db"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "with hours as (\n  select s.id, greatest(1, least(168, ceil(extract(epoch from now() - s.created_at) / 3600))) as expected\n  from site s\n), heard as (\n  select site_id, count(distinct bucket) as got\n  from reading_hourly where bucket > now() - interval '7 days' group by site_id\n)\nselect s.name as \"Site\",\n       (select max(d.last_seen) from device d where d.site_id = s.id) as \"Last heard from\",\n       extract(epoch from now() - coalesce((select max(d.last_seen) from device d where d.site_id = s.id), s.created_at)) as \"Silent for\",\n       least(100, 100.0 * coalesce(h.got, 0) / hours.expected) as \"Uptime, 7 days\",\n       (select count(*) from event e where e.site_id = s.id and e.kind = 'alarm'\n          and e.time > now() - interval '24 hours') as \"Alarms, 24 h\",\n       (select min(d.battery_mv) from device d where d.site_id = s.id) as \"Lowest battery\",\n       (select count(*) from command c where c.site_id = s.id and c.result is null\n          and c.created_at between now() - interval '24 hours' and now() - interval '2 minutes') as \"Unanswered, 24 h\"\nfrom site s join hours on hours.id = s.id left join heard h on h.site_id = s.id\norder by 3 desc"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Silent for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 600
+                    },
+                    {
+                      "color": "red",
+                      "value": 3600
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uptime, 7 days"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 95
+                    },
+                    {
+                      "color": "green",
+                      "value": 99
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Alarms, 24 h"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lowest battery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "mvolt"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Unanswered, 24 h"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Alarms and warnings",
+      "description": "Newest first, in the time range chosen above.",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 14,
+        "h": 10
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "canopy-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "canopy-db"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "select e.time as \"Time\", s.name as \"Site\", e.kind as \"What\", e.body::text as \"Detail\"\nfrom event e join site s on s.id = e.site_id\nwhere $__timeFilter(e.time) and e.kind in ('alarm', 'lockout_cleared', 'no_reading', 'sensor_stale',\n  'waterlogged', 'watering_blocked', 'daily_limit_reached', 'fallback_watering')\norder by e.time desc limit 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Devices",
+      "description": "Battery and signal as the device reported them. Sensors behind a hub are not listed: the hub does not pass their battery on yet.",
+      "gridPos": {
+        "x": 14,
+        "y": 9,
+        "w": 10,
+        "h": 10
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "canopy-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "canopy-db"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "select s.name as \"Site\", d.name as \"Device\", d.battery_mv as \"Battery\", d.rssi as \"Signal\", d.last_seen as \"Last heard from\"\nfrom device d join site s on s.id = d.site_id\norder by d.battery_mv asc nulls last, s.name limit 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Battery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "mvolt"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Signal"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dBm"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Command latency",
+      "description": "From the press in the app to the hub's answer.",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 14,
+        "h": 9
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "canopy-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "canopy-db"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "select $__timeGroupAlias(created_at, $__interval),\n       percentile_cont(0.5) within group (order by extract(epoch from result_at - created_at)) as \"median\",\n       percentile_cont(0.95) within group (order by extract(epoch from result_at - created_at)) as \"95th percentile\"\nfrom command\nwhere $__timeFilter(created_at) and result_at is not null\ngroup by 1 order by 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "showPoints": "always",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Commands by outcome",
+      "description": "Delivered means the hub passed it to the service that acts on it, not that a valve opened. A command is void 60 seconds after it is signed, so one without an answer after 2 minutes was lost.",
+      "gridPos": {
+        "x": 14,
+        "y": 19,
+        "w": 10,
+        "h": 9
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "canopy-db"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "canopy-db"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "select s.name as \"Site\",\n       count(*) filter (where c.result->>'ok' = 'true') as \"Delivered\",\n       count(*) filter (where c.result->>'ok' = 'false') as \"Refused\",\n       count(*) filter (where c.result is null and c.created_at < now() - interval '2 minutes') as \"No answer\"\nfrom command c join site s on s.id = c.site_id\nwhere $__timeFilter(c.created_at)\ngroup by s.name order by 4 desc, 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}
