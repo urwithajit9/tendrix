@@ -3632,6 +3632,8 @@ dependencies = [
  "tendrix-canopy-common",
  "tendrix-canopy-db",
  "tendrix-genome",
+ "tendrix-seed",
+ "tendrix-wire",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -3927,6 +3929,7 @@ name = "tendrix-wire"
 version = "0.2.0"
 dependencies = [
  "serde",
+ "tendrix-genome",
  "tendrix-rings",
  "tendrix-seed",
  "utoipa",

@@ -46,6 +46,9 @@ pub struct ZoneRow {
     pub heat_boost_at_c: f64,
     pub heat_boost_pct: f64,
     pub fallback: bool,
+    /// What the hub last said. Read by [`zones`] only.
+    #[sqlx(default)]
+    pub state: Option<Value>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -292,12 +295,62 @@ pub async fn zones(pool: &PgPool, site: Uuid) -> Result<Vec<ZoneRow>, DbError> {
     Ok(sqlx::query_as(
         "select hub_zone_id, name, profile_key, valve_output, mode, outdoor, windows,
                 pulse_s, soak_s, max_daily_s, expected_lpm, stale_after_s,
-                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback
+                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, state
          from zone where site_id = $1 order by hub_zone_id",
     )
     .bind(site)
     .fetch_all(pool)
     .await?)
+}
+
+/// Keep what a hub says a zone is doing now. A zone Canopy does not know is
+/// ignored: the hub may have it before anybody created it here.
+///
+/// # Errors
+/// If the write fails.
+pub async fn set_zone_state(
+    pool: &PgPool,
+    site: Uuid,
+    hub_zone_id: i32,
+    state: &Value,
+) -> Result<(), DbError> {
+    sqlx::query("update zone set state = $3 where site_id = $1 and hub_zone_id = $2")
+        .bind(site)
+        .bind(hub_zone_id)
+        .bind(state)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Keep a site's safety posture, a `tendrix_wire::Safety`, unless a newer
+/// one is already here. In the same second the later arrival wins.
+///
+/// # Errors
+/// If the write fails.
+pub async fn set_site_safety(pool: &PgPool, site: Uuid, safety: &Value) -> Result<(), DbError> {
+    sqlx::query(
+        "update site set safety = $2
+         where id = $1
+           and (safety is null or (safety->>'at')::bigint <= ($2->>'at')::bigint)",
+    )
+    .bind(site)
+    .bind(safety)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// # Errors
+/// If the query fails.
+pub async fn site_safety(pool: &PgPool, site: Uuid) -> Result<Option<Value>, DbError> {
+    Ok(
+        sqlx::query_scalar::<_, Option<Value>>("select safety from site where id = $1")
+            .bind(site)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+    )
 }
 
 /// # Errors

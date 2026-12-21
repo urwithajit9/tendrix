@@ -368,3 +368,59 @@ fn the_topic_suffixes_are_the_ones_the_broker_acl_names() {
     assert_eq!(Stream::Telemetry.suffix(), "up/telemetry");
     assert_eq!(Stream::Event.suffix(), "up/event");
 }
+
+// --- zone state (spec 06 §6.7, `up/state`) --------------------------------
+
+fn zone_state(zone: u32, watered_today_s: u64) -> pb::ZoneState {
+    pb::ZoneState {
+        zone: Some(pb::ZoneId { value: zone }),
+        watered_today_s,
+        ..pb::ZoneState::default()
+    }
+}
+
+/// State is a fact about now, so a newer one replaces an older one that has
+/// not gone yet. A queue would replay a day of them after an outage.
+#[test]
+fn only_the_newest_state_of_a_zone_is_sent() {
+    let mut up = Uplink::new();
+    up.state(zone_state(1, 10));
+    up.state(zone_state(2, 5));
+    up.state(zone_state(1, 20));
+
+    let mut sent = Vec::new();
+    let mut now = 0;
+    while let Some(out) = up.poll(now) {
+        assert_eq!(out.stream, Stream::State);
+        let s = pb::ZoneState::decode(out.payload.as_slice()).expect("a zone state");
+        sent.push((s.zone.expect("a zone").value, s.watered_today_s));
+        now += 20;
+    }
+    assert_eq!(sent, [(1, 20), (2, 5)]);
+    assert!(up.pending().is_empty());
+}
+
+/// After an outage a person wants the garden as it is now, before the day of
+/// history, and an alarm before either.
+#[test]
+fn state_goes_after_alarms_and_before_the_backlog() {
+    let mut up = Uplink::new();
+    up.batch(vec![reading(1)], None);
+    up.state(zone_state(1, 0));
+    up.event(alarm(1));
+
+    assert_eq!(up.wake_at(0), Some(0));
+    let order: Vec<Stream> = [0, 20, 40]
+        .into_iter()
+        .filter_map(|at| up.poll(at).map(|o| o.stream))
+        .collect();
+    assert_eq!(order, [Stream::Event, Stream::State, Stream::Telemetry]);
+}
+
+#[test]
+fn a_waiting_state_wakes_the_link() {
+    let mut up = Uplink::new();
+    up.state(zone_state(1, 0));
+    assert_eq!(up.wake_at(5), Some(5));
+    assert_eq!(Stream::State.suffix(), "up/state");
+}

@@ -13,10 +13,13 @@ serde = { version = "1.0", features = ["derive"] }
 utoipa = { version = "6", features = ["axum_extras"] }
 
 tendrix-rings = { path = "../rings", optional = true }
+tendrix-genome = { path = "../genome", optional = true }
 
 [features]
 # The hub serves history out of Rings; Canopy serves it out of PostgreSQL.
 rings = ["dep:tendrix-rings"]
+# Whoever receives Heartwood's safety state as Genome: hub-api and canopy-ingest.
+genome = ["dep:tendrix-genome"]
 
 [lints]
 workspace = true

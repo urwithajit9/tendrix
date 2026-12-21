@@ -77,7 +77,7 @@ async fn creating_a_site_makes_the_caller_its_owner() {
     let (status, body, _) = api
         .post_as(
             "/v1/sites",
-            json!({ "name": "Balcony", "lat": 37.5665, "lon": 126.978, "tz": "Asia/Seoul",
+            json!({ "name": "Balcony", "lat": 35.6762, "lon": 139.6503, "tz": "Asia/Tokyo",
                     "topology": "hub" }),
             &me,
         )
@@ -132,6 +132,68 @@ async fn a_site_comes_with_its_zones_devices_and_safety_state() {
     assert_eq!(body["zones"][0]["name"], json!("Tomatoes"));
     assert_eq!(body["devices"].as_array().map(Vec::len), Some(1));
     assert!(body["safety"].is_object(), "no safety state: {body}");
+}
+
+/// What the hub last said, as the app's home screen needs it (APP-006).
+#[tokio::test]
+async fn a_site_shows_what_its_hub_last_said() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}", g.site);
+
+    // Never heard from: unknown, not safe.
+    let (_, body, _) = api.get_as(&path, &g.owner).await;
+    assert_eq!(body["safety"]["at"], json!(null), "{body}");
+    assert_eq!(body["zones"][0]["state"]["moisture_stale"], json!(true));
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let state = |at: i64, moisture_at: i64| {
+        json!({ "at": at, "moisture_pct": 41.5, "moisture_at": moisture_at,
+                "moisture_stale": true, "watering_now": true, "in_cycle": true,
+                "approved": false, "watered_today_s": 180, "last_watering_end": null })
+    };
+    let recent = state(now, now);
+    let day_old = state(now - 86_400, now - 86_400);
+    let set = |s| tendrix_canopy_db::api::set_zone_state(&api.pool, g.site, 1, s);
+    set(&recent).await.expect("state");
+    tendrix_canopy_db::api::set_site_safety(
+        &api.pool,
+        g.site,
+        &json!({ "locked_out": { "kind": "leak", "sensor": 4 }, "supply_on": false,
+                 "open_valves": [], "wet_sensors": [4], "faulted_valves": [], "at": now }),
+    )
+    .await
+    .expect("safety");
+
+    let (_, body, _) = api.get_as(&path, &g.owner).await;
+    assert_eq!(
+        body["safety"]["locked_out"],
+        json!({ "kind": "leak", "sensor": 4 })
+    );
+    let zone = &body["zones"][0]["state"];
+    assert_eq!(zone["moisture_pct"], json!(41.5));
+    assert_eq!(zone["moisture_stale"], json!(false));
+    assert_eq!(zone["watering_now"], json!(true));
+
+    let (_, body, _) = api.get_as(&format!("{path}/zones"), &g.owner).await;
+    assert_eq!(body[0]["state"]["moisture_pct"], json!(41.5), "{body}");
+
+    // The hub has been silent for a day. It cannot send "I am stale".
+    set(&day_old).await.expect("state");
+    let (_, body, _) = api.get_as(&path, &g.owner).await;
+    let zone = &body["zones"][0]["state"];
+    assert_eq!(zone["moisture_stale"], json!(true));
+    assert_eq!(
+        zone["watering_now"],
+        json!(false),
+        "nobody knows that it is"
+    );
+    assert_eq!(
+        zone["moisture_pct"],
+        json!(41.5),
+        "still the last known value"
+    );
 }
 
 // --- zones ----------------------------------------------------------------

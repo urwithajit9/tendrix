@@ -244,6 +244,22 @@ async fn write(
             .map_err(|e| transient(&e))?;
     }
     for event in &decoded.events {
+        if event.kind == "zone_state" {
+            let zone = event.body.get("zone").and_then(serde_json::Value::as_i64);
+            let Some(zone) = zone.and_then(|z| i32::try_from(z).ok()) else {
+                continue;
+            };
+            // The present, not history: it replaces the last one.
+            tendrix_canopy_db::api::set_zone_state(&state.pool, site, zone, &event.body)
+                .await
+                .map_err(|e| transient(&e))?;
+            continue;
+        }
+        if event.kind == "safety_state" {
+            tendrix_canopy_db::api::set_site_safety(&state.pool, site, &event.body)
+                .await
+                .map_err(|e| transient(&e))?;
+        }
         tendrix_canopy_db::insert_event(&state.pool, site, event.at, &event.kind, &event.body)
             .await
             .map_err(|e| transient(&e))?;

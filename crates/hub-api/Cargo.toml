@@ -19,7 +19,7 @@ tendrix-seed = { path = "../seed", features = ["serde"] }
 tendrix-heartwood = { path = "../heartwood", features = ["serde"] }
 tendrix-genome = { path = "../genome" }
 tendrix-hub-common = { path = "../hub-common" }
-tendrix-wire = { path = "../wire", features = ["rings"] }
+tendrix-wire = { path = "../wire", features = ["rings", "genome"] }
 tendrix-rings = { path = "../rings" }
 tendrix-cambium = { path = "../cambium", features = ["serde"] }
 tendrix-cambium-svc = { path = "../cambium-svc" }

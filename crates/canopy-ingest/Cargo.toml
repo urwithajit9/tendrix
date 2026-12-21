@@ -19,6 +19,7 @@ path = "src/main.rs"
 tendrix-canopy-common = { path = "../canopy-common" }
 tendrix-canopy-db = { path = "../canopy-db" }
 tendrix-genome = { path = "../genome" }
+tendrix-wire = { path = "../wire", features = ["genome"] }
 anyhow = "1.0"
 axum = { version = "0.8", default-features = false, features = [
   "http1",
@@ -43,6 +44,7 @@ tracing = "0.1"
 workspace = true
 
 [dev-dependencies]
+tendrix-seed = { path = "../seed" }
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

@@ -211,12 +211,16 @@ async fn hub_side(
     loop {
         tokio::select! {
             Some(msg) = inbox.recv() => {
-                if let Some(event) = relay::event_for_canopy(&topics, &msg) {
+                if let Some(state) = relay::state_for_canopy(&topics, &msg) {
+                    if relay::room_for_state(uploads.capacity(), uploads.max_capacity()) {
+                        let _ = uploads.try_send(Upload::State(state));
+                    }
+                } else if let Some(event) = relay::event_for_canopy(&topics, &msg) {
                     // Full means the link has been down long enough to
                     // fill the queue. Dropping the oldest would lose
                     // the first alarm of an outage, which is the one
                     // that explains the rest.
-                    if uploads.try_send(event).is_err() {
+                    if uploads.try_send(Upload::Event(event)).is_err() {
                         warn!(topic = %msg.topic, "the upload queue is full; event dropped");
                     }
                 }
@@ -307,7 +311,7 @@ async fn act_on(
             (id, event)
         }
     };
-    if uploads.try_send(event).is_err() {
+    if uploads.try_send(Upload::Event(event)).is_err() {
         warn!(command = %id, "the upload queue is full; outcome dropped");
     }
 }

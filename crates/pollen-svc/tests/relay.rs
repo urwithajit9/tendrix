@@ -12,7 +12,9 @@ use prost::Message as _;
 use tendrix_genome::v1 as pb;
 use tendrix_hub_common::bus::Incoming;
 use tendrix_hub_common::Topics;
-use tendrix_pollen_svc::relay::{command_topic, event_for_canopy, outcome};
+use tendrix_pollen_svc::relay::{
+    command_topic, event_for_canopy, outcome, room_for_state, state_for_canopy, subscriptions,
+};
 
 const SITE: &str = "home-1";
 
@@ -164,4 +166,44 @@ fn a_command_for_cambium_goes_to_this_sites_cambium_topic() {
 fn a_command_for_heartwood_goes_to_this_sites_command_topic() {
     let t = topics();
     assert_eq!(command_topic(&t, "hub/cmd"), t.hub_cmd());
+}
+
+// --- zone state (spec 06 §6.7) --------------------------------------------
+
+/// Cambium publishes it and Canopy reads it; this is what carries it between.
+#[test]
+fn a_zone_state_is_subscribed_to_and_forwarded() {
+    let t = topics();
+    assert!(subscriptions(&t).contains(&t.any_zone_state()));
+
+    let state = pb::ZoneState {
+        zone: Some(pb::ZoneId { value: 3 }),
+        watering_now: true,
+        ..pb::ZoneState::default()
+    };
+    let msg = on(t.zone_state(tendrix_seed::ZoneId(3)), state.encode_to_vec());
+    assert_eq!(state_for_canopy(&t, &msg), Some(state));
+    assert!(
+        event_for_canopy(&t, &msg).is_none(),
+        "state is not an event"
+    );
+}
+
+#[test]
+fn only_a_zone_topic_carries_a_zone_state() {
+    let t = topics();
+    assert!(state_for_canopy(&t, &on(t.safety_state(), Vec::new())).is_none());
+}
+
+/// A zone repeats its state every minute; an alarm is raised once. During an
+/// outage the queue is not read, so state must leave room for alarms.
+#[test]
+fn state_never_takes_the_room_alarms_need() {
+    assert!(room_for_state(256, 256), "an empty queue takes state");
+    assert!(!room_for_state(0, 256), "a full queue has no room");
+    assert!(!room_for_state(1, 256), "the last slot is an alarm's");
+    assert!(
+        !room_for_state(64, 256),
+        "a quarter of the queue is the least to keep for alarms"
+    );
 }

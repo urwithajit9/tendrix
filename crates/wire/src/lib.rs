@@ -212,6 +212,31 @@ pub struct Safety {
     pub at: Option<u64>,
 }
 
+#[cfg(feature = "genome")]
+impl From<&tendrix_genome::v1::SafetyState> for Safety {
+    fn from(s: &tendrix_genome::v1::SafetyState) -> Self {
+        Self {
+            locked_out: s
+                .lockout
+                .and_then(|a| Alarm::try_from(a).ok())
+                .map(AlarmView::from),
+            supply_on: s.supply_on,
+            open_valves: s.open_valves.iter().map(|v| truncate(v.value)).collect(),
+            wet_sensors: s.wet_sensors.iter().map(|v| truncate(v.value)).collect(),
+            faulted_valves: s.faulted_valves.iter().map(|v| truncate(v.value)).collect(),
+            at: Some(s.at),
+        }
+    }
+}
+
+/// Wire ids are `uint32`; the domain ids are `u16`. A value that does not fit
+/// cannot name any valve this hub has, so it is clamped rather than dropped —
+/// the list is for display, and silently shortening it would hide an open valve.
+#[cfg(feature = "genome")]
+fn truncate(v: u32) -> u16 {
+    u16::try_from(v).unwrap_or(u16::MAX)
+}
+
 /// An alarm, tagged by kind so a client can switch on it without parsing a
 /// string it made up.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
