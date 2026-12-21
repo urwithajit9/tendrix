@@ -85,7 +85,7 @@ impl Live {
     pub fn apply(&mut self, topics: &tendrix_hub_common::Topics, topic: &str, payload: &[u8]) {
         if topic == topics.safety_state() {
             match v1::SafetyState::decode(payload) {
-                Ok(s) => self.safety = Some(safety_from(&s)),
+                Ok(s) => self.safety = Some(Safety::from(&s)),
                 Err(e) => tracing::warn!(error = %e, "undecodable safety state"),
             }
             return;
@@ -113,27 +113,6 @@ impl Live {
             }
         }
     }
-}
-
-fn safety_from(s: &v1::SafetyState) -> Safety {
-    Safety {
-        locked_out: s
-            .lockout
-            .and_then(|a| tendrix_seed::msg::Alarm::try_from(a).ok())
-            .map(AlarmView::from),
-        supply_on: s.supply_on,
-        open_valves: s.open_valves.iter().map(|v| truncate(v.value)).collect(),
-        wet_sensors: s.wet_sensors.iter().map(|v| truncate(v.value)).collect(),
-        faulted_valves: s.faulted_valves.iter().map(|v| truncate(v.value)).collect(),
-        at: Some(s.at),
-    }
-}
-
-/// Wire ids are `uint32`; the domain ids are `u16`. A value that does not fit
-/// cannot name any valve this hub has, so it is clamped rather than dropped —
-/// the list is for display, and silently shortening it would hide an open valve.
-fn truncate(v: u32) -> u16 {
-    u16::try_from(v).unwrap_or(u16::MAX)
 }
 
 fn record_from(i: &v1::DeviceInfo) -> DeviceRecord {

@@ -15,7 +15,7 @@
 //! its own. That is what makes the twenty-four-hour replay a test that
 //! runs in milliseconds rather than a day.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use prost::Message as _;
 use tendrix_genome::v1 as pb;
@@ -41,6 +41,7 @@ const MIN_GAP_MS: u64 = 1_000_u64.div_ceil(MAX_MSG_PER_S);
 pub enum Stream {
     Telemetry,
     Event,
+    State,
 }
 
 impl Stream {
@@ -50,6 +51,7 @@ impl Stream {
         match self {
             Stream::Telemetry => "up/telemetry",
             Stream::Event => "up/event",
+            Stream::State => "up/state",
         }
     }
 }
@@ -120,6 +122,8 @@ pub struct Uplink {
     closed: VecDeque<(pb::TelemetryBatch, Option<u64>)>,
     /// Actions, alarms, notifications and command outcomes, oldest first.
     events: VecDeque<pb::CloudEvent>,
+    /// The newest state of each zone not sent yet, by zone id.
+    states: BTreeMap<u32, pb::ZoneState>,
     pace: Pace,
 }
 
@@ -131,6 +135,7 @@ impl Uplink {
             opened_ms: None,
             closed: VecDeque::new(),
             events: VecDeque::new(),
+            states: BTreeMap::new(),
             pace: Pace::new(),
         }
     }
@@ -156,6 +161,14 @@ impl Uplink {
     /// [`Uplink::poll`].
     pub fn event(&mut self, event: pb::CloudEvent) {
         self.events.push_back(event);
+    }
+
+    /// What a zone is doing now. Replaces a state of the same zone that is
+    /// still waiting: an old one is not history, only wrong.
+    pub fn state(&mut self, state: pb::ZoneState) {
+        if let Some(zone) = state.zone {
+            self.states.insert(zone.value, state);
+        }
     }
 
     /// Queues a batch that is already complete, with a `mark` returned
@@ -206,13 +219,14 @@ impl Uplink {
         if self.batch_is_due(now_ms) {
             self.close();
         }
-        let next = if self.events.is_empty() {
-            if self.closed.is_empty() {
-                return None;
-            }
+        let next = if !self.events.is_empty() {
+            Stream::Event
+        } else if !self.states.is_empty() {
+            Stream::State
+        } else if !self.closed.is_empty() {
             Stream::Telemetry
         } else {
-            Stream::Event
+            return None;
         };
         if !self.pace.take(now_ms) {
             return None;
@@ -221,6 +235,11 @@ impl Uplink {
             Stream::Event => self.events.pop_front().map(|event| Outgoing {
                 stream: Stream::Event,
                 payload: event.encode_to_vec(),
+                mark: None,
+            }),
+            Stream::State => self.states.pop_first().map(|(_, state)| Outgoing {
+                stream: Stream::State,
+                payload: state.encode_to_vec(),
                 mark: None,
             }),
             Stream::Telemetry => self.closed.pop_front().map(|(batch, mark)| Outgoing {
@@ -236,7 +255,7 @@ impl Uplink {
     #[must_use]
     pub fn wake_at(&self, now_ms: u64) -> Option<u64> {
         let paced = self.pace.ready_at(now_ms);
-        if !self.events.is_empty() || !self.closed.is_empty() {
+        if !self.events.is_empty() || !self.states.is_empty() || !self.closed.is_empty() {
             return Some(paced);
         }
         // Only a part-filled batch left. It is not sendable until its
@@ -252,6 +271,7 @@ impl Uplink {
             open_readings: self.open.len(),
             closed_batches: self.closed.len(),
             events: self.events.len(),
+            states: self.states.len(),
         }
     }
 
@@ -288,12 +308,13 @@ pub struct Pending {
     pub open_readings: usize,
     pub closed_batches: usize,
     pub events: usize,
+    pub states: usize,
 }
 
 impl Pending {
     /// Nothing held at all.
     #[must_use]
     pub const fn is_empty(self) -> bool {
-        self.open_readings == 0 && self.closed_batches == 0 && self.events == 0
+        self.open_readings == 0 && self.closed_batches == 0 && self.events == 0 && self.states == 0
     }
 }

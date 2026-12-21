@@ -10,7 +10,7 @@ use tendrix_hub_common::Topics;
 /// The local topics worth forwarding to Canopy (HUB-051).
 ///
 /// Actions, notifications and safety state — "actions, alarms and
-/// notifications immediately". **Not readings**: `tendrix-rings`
+/// notifications immediately" — and each zone's state. **Not readings**: `tendrix-rings`
 /// records every one and `tendrix_pollen::replay` walks Rings with a
 /// cursor that moves only on a confirmed publish, so Rings is both the
 /// complete source and the exactly-once one. Forwarding them here as
@@ -18,7 +18,12 @@ use tendrix_hub_common::Topics;
 /// would advance the cursor past the copy that went this way.
 #[must_use]
 pub fn subscriptions(topics: &Topics) -> Vec<String> {
-    vec![topics.hub_action(), topics.notify(), topics.safety_state()]
+    vec![
+        topics.hub_action(),
+        topics.notify(),
+        topics.safety_state(),
+        topics.any_zone_state(),
+    ]
 }
 
 /// One local message as the event Canopy expects, or `None` if it is
@@ -39,6 +44,25 @@ pub fn event_for_canopy(topics: &Topics, msg: &Incoming) -> Option<pb::CloudEven
         return None;
     };
     Some(pb::CloudEvent { event: Some(event) })
+}
+
+/// A zone's state for `up/state` (spec 06 §6.7), or `None` if this is not one.
+#[must_use]
+pub fn state_for_canopy(topics: &Topics, msg: &Incoming) -> Option<pb::ZoneState> {
+    topics.zone_in(&msg.topic)?;
+    decode(&msg.payload)
+}
+
+/// Whether the upload queue, with `free` of its `size` places left, may take
+/// a zone state.
+///
+/// While the link is down nothing reads that queue. Cambium repeats each
+/// zone's state every minute, so one that is turned away costs nothing; an
+/// alarm is raised once, and has to find room.
+#[must_use]
+pub fn room_for_state(free: usize, size: usize) -> bool {
+    // More than a quarter of the queue stays free for alarms.
+    free > size / 4
 }
 
 /// What became of a command Canopy sent (CLD-031).

@@ -170,13 +170,16 @@ pub async fn get(
 
     let now = state.now().unix_timestamp().unsigned_abs();
     let mut out = summary(&row);
-    out.zones = zones.iter().map(zone_view).collect();
+    out.zones = zones.iter().map(|z| live_zone(z, now)).collect();
     out.devices = devices.iter().map(|d| device_view(d, now)).collect();
-    // Safety state belongs to the hub and reaches Canopy over `up/event`
-    // (P3-T05). Until a hub has sent one, the honest answer is the default:
-    // nothing open, nothing wet, nothing locked out, and `at: null` saying
-    // when that was last true — which is never.
-    out.safety = wire::Safety::default();
+    // Safety state belongs to the hub and reaches Canopy over `up/event`.
+    // Until a hub has sent one, or if what is stored cannot be read, the
+    // honest answer is the default: `at: null`, which clients show as unknown.
+    out.safety = api::site_safety(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read the safety state", &e))?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     Ok(Json(out))
 }
 
@@ -234,10 +237,41 @@ fn zone_view(z: &api::ZoneRow) -> wire::Zone {
         heat_boost_at_c: z.heat_boost_at_c as f32,
         heat_boost_pct: z.heat_boost_pct as f32,
         fallback: z.fallback,
-        // Runtime state is the hub's and arrives over `up/state`. An empty
-        // view says "nothing known" rather than a plausible zero.
+        // Configuration only, which is all a command to the hub may carry;
+        // [`live_zone`] adds the rest.
         state: wire::ZoneStateView::default(),
     }
+}
+
+/// A zone with what its hub last said about it (`up/state`).
+///
+/// How old that is can only be judged here, when somebody asks: a hub that
+/// has gone silent cannot send word of it.
+fn live_zone(z: &api::ZoneRow, now: u64) -> wire::Zone {
+    let mut zone = zone_view(z);
+    let Some(said) = &z.state else {
+        return zone;
+    };
+    let num = |key: &str| said.get(key).and_then(serde_json::Value::as_u64);
+    let flag = |key: &str| said.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let moisture_at = num("moisture_at");
+    // Cambium repeats this every minute, so a longer silence means nobody
+    // knows what the valve is doing now.
+    let current = num("at").is_some_and(|at| now.saturating_sub(at) < wire::DEVICE_OFFLINE_S);
+    zone.state = wire::ZoneStateView {
+        moisture_pct: said
+            .get("moisture_pct")
+            .and_then(serde_json::Value::as_f64)
+            .map(|v| v as f32),
+        moisture_at,
+        moisture_stale: moisture_at.is_none_or(|at| now.saturating_sub(at) > zone.stale_after_s),
+        watering_now: current && flag("watering_now"),
+        in_cycle: current && flag("in_cycle"),
+        approved: current && flag("approved"),
+        watered_today_s: num("watered_today_s").unwrap_or(0),
+        last_watering_end: num("last_watering_end"),
+    };
+    zone
 }
 
 fn device_view(d: &api::DeviceRow, now: u64) -> wire::Device {
@@ -264,7 +298,8 @@ pub async fn zones(
     let rows = api::zones(&state.pool, site.site)
         .await
         .map_err(|e| failed("cannot read zones", &e))?;
-    Ok(Json(rows.iter().map(zone_view).collect()))
+    let now = state.now().unix_timestamp().unsigned_abs();
+    Ok(Json(rows.iter().map(|z| live_zone(z, now)).collect()))
 }
 
 /// `POST /v1/sites/{id}/zones` — owner.

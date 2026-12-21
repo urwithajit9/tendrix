@@ -333,13 +333,7 @@ fn event(payload: &[u8]) -> Result<Decoded, DecodeError> {
         pb::cloud_event::Event::Safety(s) => (
             s.at,
             "safety_state".to_owned(),
-            json!({
-                "locked_out": s.lockout.is_some(),
-                "wet_sensors": s.wet_sensors.iter().map(|v| v.value).collect::<Vec<_>>(),
-                "faulted_valves": s.faulted_valves.iter().map(|v| v.value).collect::<Vec<_>>(),
-                "open_valves": s.open_valves.iter().map(|v| v.value).collect::<Vec<_>>(),
-                "supply_on": s.supply_on,
-            }),
+            json!(tendrix_wire::Safety::from(&s)),
         ),
     };
 
@@ -425,6 +419,11 @@ fn state(payload: &[u8], now: OffsetDateTime) -> Result<Decoded, DecodeError> {
                 "approved": zone.approved,
                 "watered_today_s": zone.watered_today_s,
                 "moisture_pct": zone.moisture.map(|m| m.pct),
+                "moisture_at": zone.moisture.map(|m| m.at),
+                "last_watering_end": zone.last_watering_end,
+                // When it was heard. Canopy's API works out from this and
+                // `moisture_at` how far to believe the rest.
+                "at": now.unix_timestamp(),
             }),
         }],
         ..Decoded::default()

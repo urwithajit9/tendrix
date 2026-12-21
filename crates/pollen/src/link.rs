@@ -34,8 +34,9 @@ const STREAM: &str = "canopy";
 /// late a publish can be when the broker is silent.
 const TICK: Duration = Duration::from_millis(20);
 
-/// An action, notification, safety state or command outcome, handed
-/// over by the service for `up/event`.
+/// Something the service hands over to go up: an action, notification,
+/// safety state or command outcome for `up/event`, or a zone's state for
+/// `up/state`.
 ///
 /// Readings are deliberately *not* on this channel. `tendrix-rings`
 /// records every one of them, and [`crate::replay::Replay`] walks Rings
@@ -43,7 +44,11 @@ const TICK: Duration = Duration::from_millis(20);
 /// the complete source and the exactly-once one. A second live path
 /// would send every reading twice, since nothing would advance the
 /// cursor past what it had sent.
-pub type Upload = pb::CloudEvent;
+#[derive(Debug, Clone, PartialEq)]
+pub enum Upload {
+    Event(pb::CloudEvent),
+    State(pb::ZoneState),
+}
 
 /// Something for the hub's own broker, which this type cannot reach.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,7 +211,8 @@ impl Link {
                 biased;
                 upload = uploads.recv() => {
                     match upload {
-                        Some(event) => self.uplink.event(event),
+                        Some(Upload::Event(event)) => self.uplink.event(event),
+                        Some(Upload::State(state)) => self.uplink.state(state),
                         // The service is gone; so is the reason to run.
                         None => break,
                     }

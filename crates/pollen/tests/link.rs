@@ -423,7 +423,7 @@ async fn an_event_survives_a_lost_connection() {
     let (up_tx, mut up_rx, hub_tx, _hub_rx) = wiring();
 
     up_tx
-        .try_send(pb::CloudEvent {
+        .try_send(Upload::Event(pb::CloudEvent {
             event: Some(pb::cloud_event::Event::Notification(pb::Notification {
                 at: T0.0,
                 kind: Some(pb::notification::Kind::ZoneDry(pb::notification::ZoneDry {
@@ -431,7 +431,7 @@ async fn an_event_survives_a_lost_connection() {
                     pct: 9.0,
                 })),
             })),
-        })
+        }))
         .expect("raise an alarm while offline");
 
     // A connection that never completes its handshake, so the alarm
@@ -625,7 +625,7 @@ async fn an_event_queued_before_the_handshake_still_goes() {
 
     // Queued before the handshake, by the service, on the channel.
     _up_tx
-        .try_send(pb::CloudEvent {
+        .try_send(Upload::Event(pb::CloudEvent {
             event: Some(pb::cloud_event::Event::Notification(pb::Notification {
                 at: T0.0,
                 kind: Some(pb::notification::Kind::ZoneDry(pb::notification::ZoneDry {
@@ -633,7 +633,7 @@ async fn an_event_queued_before_the_handshake_still_goes() {
                     pct: 11.0,
                 })),
             })),
-        })
+        }))
         .expect("queue an alarm");
 
     let handle = tokio::spawn(async move { link.run(hub_io, &db, &mut up_rx, &hub_tx).await });
