@@ -448,7 +448,7 @@ impl Api {
 
         let site: Uuid = sqlx::query_scalar(
             "insert into site (name, lat, lon, tz, topology)
-             values ('Balcony', 37.5665, 126.9780, 'Asia/Seoul', 'hub') returning id",
+             values ('Balcony', 35.6762, 139.6503, 'Asia/Tokyo', 'hub') returning id",
         )
         .fetch_one(&self.pool)
         .await

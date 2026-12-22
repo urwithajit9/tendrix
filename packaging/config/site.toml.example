@@ -12,10 +12,10 @@ name = "Balcony"
 
 # Used for the weather outlook only, at about 1 km precision (SEC-020). It is
 # not sent anywhere unless the hub is paired with Canopy.
-lat = 37.56
-lon = 126.98
+lat = 35.68
+lon = 139.65
 
-# Local time, in seconds. Seoul is UTC+9. This decides when watering windows
+# Local time, in seconds. Tokyo, for example, is UTC+9 = 32400. This decides when watering windows
 # and quiet hours fall, so getting it wrong waters the garden at the wrong
 # time of day rather than failing visibly.
 utc_offset_s = 32400

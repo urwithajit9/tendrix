@@ -177,10 +177,10 @@ fn a_changed_forecast_is_published_with_the_new_time() {
 fn each_site_is_held_separately() {
     let mut held = weather::Cache::default();
     held.absorb(
-        "seoul",
+        "tokyo",
         weather::parse(&forecast(&[9.0; 12], &[28.0; 24]), AT),
     )
-    .expect("seoul");
+    .expect("tokyo");
     held.absorb(
         "london",
         weather::parse(&forecast(&[1.0; 12], &[14.0; 24]), AT),
@@ -188,7 +188,7 @@ fn each_site_is_held_separately() {
     .expect("london");
 
     assert_eq!(
-        held.latest("seoul").and_then(|o| o.max_temp_next_24h_c),
+        held.latest("tokyo").and_then(|o| o.max_temp_next_24h_c),
         Some(28.0)
     );
     assert_eq!(
@@ -249,21 +249,21 @@ fn a_failed_publish_is_retried_next_sweep() {
 
 #[test]
 fn the_url_asks_open_meteo_for_what_cld_004_needs() {
-    let u = weather::url(37.5665, 126.9780);
+    let u = weather::url(35.6762, 139.6503);
     assert!(u.starts_with("https://api.open-meteo.com/"), "{u}");
     assert!(u.contains("precipitation"), "{u}");
     assert!(u.contains("temperature_2m"), "{u}");
     // Two days: the temperature window is twenty-four hours and the
     // answer starts at the current hour, so one day is sometimes short.
     assert!(u.contains("forecast_days=2"), "{u}");
-    assert!(u.contains("37.5665") && u.contains("126.9780"), "{u}");
+    assert!(u.contains("35.6762") && u.contains("139.6503"), "{u}");
 }
 
 /// SEC-020: the location is sent at about a kilometre, not to the metre.
 #[test]
 fn the_location_is_not_sent_more_precisely_than_the_weather_needs() {
-    let u = weather::url(37.566_535_9, 126.977_969_1);
-    assert!(u.contains("37.5665") && !u.contains("37.56653"), "{u}");
+    let u = weather::url(35.676_191_9, 139.650_310_6);
+    assert!(u.contains("35.6762") && !u.contains("35.67619"), "{u}");
 }
 
 // --- when a site is fetched ----------------------------------------------

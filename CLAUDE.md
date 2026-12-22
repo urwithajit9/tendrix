@@ -34,7 +34,7 @@ pure safety-critical core. Start with:
   HUB-010 (SIGHUP reload) is done. The workspace is at 0.2.0, for the
   `core-v0.2.0` tag (👤 pushes it; `release.yml` then publishes the release).
 * **Phase 2 has started**, in `tendrix-firmware`. P2-T01 ✅ (five device
-  images build and link for the ESP32-C6; CI has its `CORE_REPO_TOKEN`).
+  images build and link for the ESP32-C6).
   P2-T04 and P2-T05 🔄: `fw-common` holds the shared logic with 85 host
   tests — button, LED, OTA deadline, identity, battery, the ESP-NOW frame,
   accept/retry, backlog, pairing. **Everything left in both needs
@@ -282,14 +282,14 @@ the same.
   slice indexing warned outside tests (Terrarium relaxes some; it never ships).
 * Errors: `thiserror` in libraries, `anyhow` only in binaries.
 * Logging: `tracing`. Never log secrets.
-* Names follow `docs/background/Tendrix_Naming_Guide.md` (Seed, Heartwood,
+* Names follow the plant-part scheme (Seed, Heartwood,
   Cambium, Vein, Rings, Pollen, Graft, Trowel, Terrarium, Nursery, Canopy).
 * Keep `README.md` numbers (tests, Terrarium results) accurate when they change.
 
 ### Git
 * **Do not add `Co-Authored-By`, "Generated with …", or any AI attribution to
   commit messages or PR descriptions** (DEC-019).
-* Commit author: `urwithajit9 <urwithajit9@gmail.com>`.
+* Commit author: the owner's GitHub account, with its private `noreply` email.
 * Commit messages: imperative subject ≤ 72 chars, mention the task ID
   (e.g. `P1-T02: add capped stale-sensor fallback`), body explains why.
 

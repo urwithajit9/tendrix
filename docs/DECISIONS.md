@@ -23,7 +23,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-016 | — | `esp-hal` bare-metal radio vs `esp-idf-svc` fallback | Open — decided by P2-T02/T03 spikes |
 | DEC-017 | 2026-09-26 | Close verification: master stays open ≤ 60 s after a normal close to confirm flow stops (detects stuck valves) | Accepted |
 | DEC-018 | 2026-09-26 | Flow alarm thresholds scale with each zone's expected flow; zones below the meter minimum skip flow checks | Accepted |
-| DEC-019 | 2026-09-26 | Commits and PRs carry no AI co-author or attribution lines; author is `urwithajit9 <urwithajit9@gmail.com>` | Accepted (owner) |
+| DEC-019 | 2026-09-26 | Commits and PRs carry no AI co-author or attribution lines; the author is the owner's GitHub account, with its private `noreply` email | Accepted (owner) |
 | DEC-020 | 2026-09-26 | Rain skip is bounded: wait for forecast rain only while moisture is ≤ 3 points below the low end (`RAIN_SKIP_MAX_DEFICIT`). Found in Terrarium `forecast-wrong` (79 h dry → 0.1 h) | Accepted |
 | DEC-021 | 2026-09-26 | Repositories split **by language/toolchain**: `tendrix` (Rust: core, hub, cloud, simulator, Genome, docs), `tendrix-firmware` (embedded Rust), `tendrix-app` (Flutter), `tendrix-console` (React/TS), `tendrix-ha` (Python); later `tendrix-lab` (Python HIL/ML). Shared crates and Genome are consumed by git tag `core-vX.Y.Z`. All private for now | Accepted (owner) |
 | DEC-022 | 2026-09-27 | **Tests are written before the feature.** Every feature starts from test cases derived from the spec requirements and decisions; the implementation is then written to satisfy them. Tests are not rewritten to match what the code turned out to do | Accepted (owner) |
@@ -32,7 +32,7 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-025 | 2026-10-14 | **The REST wire types are defined once, in `tendrix-wire`, and both the hub and Canopy depend on them rather than redefining the shapes.** HUB-062 requires the hub and the cloud to be indistinguishable to a client; two definitions of the same JSON would drift, and the app would be the thing that found out. *(Amended 2026-10-16, P3-T06: the types were in `tendrix-hub-api::dto` and moved to a crate of their own; `hub-api` re-exports them as `dto`.)* | Accepted |
 | DEC-026 | 2026-10-16 | **Tendrix competes on capability and local-first operation, not on price against timer kits.** A $25 programmable drip timer waters on a clock with no sensing, no feedback and no safety; Tendrix cannot beat it on price and should not try. The honest position is a grow-room controller's capability (TrolMaster, Growlink, $300–4,600) at a consumer price, with offline operation nobody in that bracket offers. For somebody who genuinely wants pots watered and no data, the right recommendation is Blumat at $93 — saying so is cheaper than a refund | Accepted |
 | DEC-027 | 2026-10-16 | **Every Tendrix TLS client is built on the workspace's own `rustls` 0.23 / `tokio-rustls` 0.26, never on an MQTT crate's bundled stack.** `rumqttc` 0.24 and 0.25 both pin a `rustls` old enough to carry five open advisories, two of them a TLS downgrade and a CRL-validation failure, and `cargo deny` refuses them. Pollen therefore uses `mqtt-protocol-core`, a sans-I/O codec, over the TLS stack the hub API already uses | Accepted |
-| DEC-028 | 2026-12-08 | **Site 1 (India) is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
+| DEC-028 | 2026-12-08 | **Site 1 is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
 | DEC-029 | 2026-12-08 | **A Stem carries out a close whatever its `seq`; only opens must be newer than the last command (PRO-021 amended).** A close can only stop water. Refusing a stale one bought nothing and cost a valve held open until its lease ran out when the hub retried an unacked close (same `seq`) or startup closes arrived out of order. A stale close never lowers the Stem's last `seq`, so replayed opens stay refused | Accepted (owner) |
 | DEC-030 | 2026-12-13 | **A command's signature also covers `target`** (signing domain `tendrix-command-v2`). The target says which service reads the command, and the same bytes mean different things to each: field 13 is `water_now` to Cambium and `reset_lockout` to Heartwood. Left unsigned, whoever controls the broker could turn a genuine "water now" into a lockout reset nobody confirmed (SAF-021, SEC-005) | **Proposed, for the owner's review** |
 
@@ -46,11 +46,11 @@ recommendation marked, and the answer given:
    **Answer: Sprout + Garden.** → DEC-010
 
 2. **Which market first?**
-   Options: *Korea first (recommended)* · Korea + US · Global (KC, FCC, CE).
+   Options: *One home market first (recommended)* · Two markets · Global (FCC, CE and others).
    **Answer: "Just focus on development, no certification or region-specific for now."** → DEC-014
 
 3. **Which cloud hosts Canopy?**
-   Options: *AWS Seoul (recommended)* · Naver Cloud / NHN Cloud · Self-hosted (EMQX on any VPS).
+   Options: *A large cloud provider (recommended)* · A regional cloud provider · Self-hosted (EMQX on any VPS).
    **Answer: Self-hosted (EMQX on any VPS).** → DEC-015
 
 4. **Stale sensor behaviour in Auto mode?**
@@ -213,7 +213,7 @@ lines of a fake transport rather than a container and a packet filter.
 
 ### DEC-026 — compete on capability, not on price
 
-`docs/MARKET_AND_COST.md` §1 found four markets, not one, and Tendrix had
+The private market notes §1 found four markets, not one, and Tendrix had
 been implicitly judged against the cheapest of them.
 
 A programmable drip timer is $13–35 and waters eleven pots. It has no soil
@@ -282,8 +282,8 @@ lists, so a rename fails here rather than in the field.
 
 ### DEC-028 — site 1 runs on Wi-Fi boards and ESP-IDF
 
-The first real site is the owner's home in India, and after 2026-12-25 nobody
-who can repair hardware will be there (docs/plan/site-1-india.md). The Phase 2
+The first real site is the owner's home, and after 2026-12-25 nobody
+who can repair hardware will be there (docs/plan/site-1.md). The Phase 2
 device set — battery Roots on ESP-NOW, a separate Guard, a hub radio — needs
 deep sleep, a radio link and its pairing, none of which has run on a board.
 Seventeen days is not enough to make all of that trustworthy, and an

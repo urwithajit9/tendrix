@@ -102,18 +102,17 @@ fn the_example_defaults_are_the_safe_ones() {
     );
 }
 
-/// Site 1 (docs/plan/site-1-india.md) is installed by hand and then run from
+/// Site 1 (docs/plan/site-1.md) is installed by hand and then run from
 /// another country, so a config that fails to load there cannot be fixed by
 /// anyone on site. Each limit below is one the plan relies on; loosening it
 /// should fail here and be seen in review.
 #[test]
 fn the_site_1_configs_load_and_keep_their_limits() {
-    let site =
-        tendrix_hub_common::config::parse_site(&read("packaging/config/site-1-india/site.toml"))
-            .expect("site-1 site.toml does not load");
-    assert_eq!(site.utc_offset_s, 19_800, "site 1 is not on IST");
+    let site = tendrix_hub_common::config::parse_site(&read("packaging/config/site-1/site.toml"))
+        .expect("site-1 site.toml does not load");
+    assert_eq!(site.utc_offset_s, 19_800, "site 1 is not on UTC+5:30");
 
-    let text = read("packaging/config/site-1-india/heartwood.toml");
+    let text = read("packaging/config/site-1/heartwood.toml");
     let setup = tendrix_hub_common::config::parse_heartwood(&text)
         .expect("site-1 heartwood.toml does not load");
     let c = &setup.config;

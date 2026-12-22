@@ -112,7 +112,7 @@ esac
 EOF
 export PATH="$T/bin:$PATH"
 
-healthy_status='india-1
+healthy_status='site-1
 
   safety    ok
   supply    off'
@@ -147,10 +147,10 @@ touch "$T/down.tendrix-heartwood"
 expect "a unit down is unhealthy" 1 "$site/hub-health.sh"
 has "tendrix-heartwood" "$out" && ok "names the unit" || no "names the unit: $out"
 reset
-printf 'india-1\n\n  SAFETY    unknown — Heartwood has published nothing. Is it running?\n' >"$T/trowel-status"
+printf 'site-1\n\n  SAFETY    unknown — Heartwood has published nothing. Is it running?\n' >"$T/trowel-status"
 expect "unknown safety state is unhealthy" 1 "$site/hub-health.sh"
 reset
-printf 'india-1\n\n  LOCKED OUT  Leak { sensor: SensorId(51) }\n' >"$T/trowel-status"
+printf 'site-1\n\n  LOCKED OUT  Leak { sensor: SensorId(51) }\n' >"$T/trowel-status"
 expect "lockout is exit 2" 2 "$site/hub-health.sh"
 reset
 touch "$T/down.tendrix-pollen"
@@ -167,7 +167,7 @@ expect "healthy: pings" 0 "$site/heartbeat.sh"
 calls="$(cat "$T/calls")"
 has "curl -fsS -m 10 --retry 3 https://hc.example/ping/abc" "$calls" && ok "success ping sent" || no "success ping: $calls"
 reset
-printf 'india-1\n\n  LOCKED OUT  Leak { sensor: SensorId(51) }\n' >"$T/trowel-status"
+printf 'site-1\n\n  LOCKED OUT  Leak { sensor: SensorId(51) }\n' >"$T/trowel-status"
 expect "lockout: reports failure" 1 "$site/heartbeat.sh"
 calls="$(cat "$T/calls")"
 has "https://hc.example/ping/abc/fail" "$calls" && ok "fail ping sent" || no "fail ping: $calls"

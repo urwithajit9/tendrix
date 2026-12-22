@@ -392,8 +392,8 @@ fn a_site_config_loads() {
         r#"
         site_id = "home-1"
         name = "Balcony"
-        lat = 37.5665
-        lon = 126.9780
+        lat = 35.6762
+        lon = 139.6503
         utc_offset_s = 32400
         cloud_endpoint = "mqtts://canopy.example.com:8883"
         "#,
@@ -415,8 +415,8 @@ fn a_site_without_a_cloud_endpoint_loads() {
         r#"
         site_id = "home-1"
         name = "Balcony"
-        lat = 37.5
-        lon = 127.0
+        lat = 35.7
+        lon = 139.7
         utc_offset_s = 0
         "#,
     )

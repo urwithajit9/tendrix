@@ -31,8 +31,7 @@ Hardware details and what it costs: [HARDWARE_REQUIREMENTS.md](HARDWARE_REQUIREM
 
 ### The names
 
-Tendrix components are named after plant parts
-([naming guide](background/Tendrix_Naming_Guide.md)):
+Tendrix components are named after plant parts:
 
 | Name | What it is |
 |---|---|
@@ -240,6 +239,5 @@ flowchart LR
 | Know why something is the way it is | [`DECISIONS.md`](DECISIONS.md), [`DEVELOPMENT.md`](DEVELOPMENT.md) |
 | Know what hardware is needed and what it costs | [`HARDWARE_REQUIREMENTS.md`](HARDWARE_REQUIREMENTS.md) |
 | Follow a real install from start to finish | [`CASE_STUDY_INDOOR.md`](CASE_STUDY_INDOOR.md) |
-| See the market and the business case | [`MARKET_AND_COST.md`](MARKET_AND_COST.md), [`background/`](background/README.md) |
 | Contribute code | [`../CLAUDE.md`](../CLAUDE.md) (rules for people and Claude), then [`notes/`](notes/README.md) |
 | Run it | `make dev` (a whole hub on your machine), `make canopy-dev` (the cloud), `cargo run -p tendrix-terrarium` (the simulator) |

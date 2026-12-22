@@ -1,9 +1,9 @@
-# /etc/tendrix/heartwood.toml for site 1 (docs/plan/site-1-india.md §2, §3).
+# /etc/tendrix/heartwood.toml for site 1 (docs/plan/site-1.md §2, §3).
 #
 # A 20 L reservoir and a 12 V pump, two normally-closed valves on one Stem,
 # no flow meter, leak pads wired to the Stem. Every limit here is tighter
 # than packaging/config/heartwood.toml.example; none may be loosened from
-# Korea without re-running drills 1-3 by camera (plan §7).
+# afar without re-running drills 1-3 by camera (plan §7).
 
 # The pump is the supply. Heartwood starts it before the first valve opens
 # and stops it after the last one closes.
@@ -40,7 +40,7 @@ has_flow_meter = false
 # Sensor ids 50 and 51 must not be used by any soil probe.
 guards = [50, 51]
 
-# No frost guard: indoors in India, and there is no air temperature sensor.
+# No frost guard: indoors, and there is no air temperature sensor.
 # With frost_guard_c set and no ClimateReading, Heartwood refuses every run.
 # frost_guard_c = 2.0
 
