@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tendrix plant watering</title>
+<meta name="description" content="Tendrix waters your plants from what the soil says, and closes the valve by itself when anything goes wrong. In development.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f4a3a'/%3E%3Cpath d='M16 27V13M16 17C9 17 7 12 7 7c6 0 9 4 9 10Zm0 3c6 0 9-4 9-9-6 0-9 3-9 9Z' fill='%23bfe3a6' stroke='%23bfe3a6' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <a class="name" href="#top">Tendrix</a>
+  <nav aria-label="Page">
+    <a href="#modes">How it waters</a>
+    <a href="#results">Results</a>
+    <a href="#kits">Kits</a>
+    <a href="#updates">Get updates</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="pitch">
+    <h1>It waters your plants, and knows when to stop.</h1>
+    <p>Tendrix reads the soil in each pot and waters only when it is dry. Every valve opens on a 90-second lease. If nothing renews it, the valve closes by itself.</p>
+    <p class="try">Try it: unplug the hub while the water is running.</p>
+    <div class="controls">
+      <button type="button" id="hub" aria-pressed="false">Unplug the hub</button>
+      <button type="button" id="leak">Spill water on the floor</button>
+      <button type="button" id="reset" hidden>Start again</button>
+    </div>
+    <p id="say" class="say" role="status">The hub renews the lease every 30 seconds, so the water keeps running.</p>
+    <p class="small">A demonstration at ten times real speed. The real system also limits run time and daily water.</p>
+    <noscript><p class="small">The demonstration needs JavaScript. Everything else on this page works without it.</p></noscript>
+  </div>
+
+  <svg class="scene" id="scene" viewBox="0 0 720 600" role="img" aria-labelledby="scene-title">
+    <title id="scene-title">Three potted plants on a shelf, fed by a drip line from a valve controller, with a leak sensor on the floor below</title>
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9dcec"/><stop offset="1" stop-color="#e2f3e4"/></linearGradient>
+      <clipPath id="pane"><rect x="330" y="34" width="346" height="300" rx="6"/></clipPath>
+      <path id="pot" d="M-52 0H52L42 92Q41 100 33 100H-33Q-41 100-42 92Z"/>
+      <path id="blade" d="M0 0C-17-46-13-112 4-158C18-108 17-48 10 0Z"/>
+      <path id="leaf" d="M0 0C-30-6-42-34-34-62C-6-58 12-30 0 0Z"/>
+    </defs>
+
+    <!-- wall, window, hills -->
+    <rect width="720" height="600" fill="#1b6450"/>
+    <rect x="316" y="20" width="374" height="328" rx="10" fill="#f3f7ee"/>
+    <g clip-path="url(#pane)">
+      <rect x="330" y="34" width="346" height="300" fill="url(#sky)"/>
+      <circle cx="604" cy="96" r="30" fill="#fff6cf"/>
+      <path d="M330 262Q420 196 520 244T676 214V334H330Z" fill="#a7d3a4"/>
+      <path d="M330 300Q430 246 540 286T676 270V334H330Z" fill="#73b483"/>
+    </g>
+    <path d="M503 34V334M330 178H676" stroke="#f3f7ee" stroke-width="10"/>
+
+    <!-- shelf -->
+    <rect x="0" y="470" width="720" height="20" fill="#d9a066"/>
+    <rect x="0" y="490" width="720" height="12" fill="#9a6335"/>
+    <rect x="0" y="502" width="720" height="98" fill="#144f3f"/>
+    <rect x="0" y="578" width="720" height="22" fill="#0c382d"/>
+
+    <!-- plants -->
+    <g transform="translate(330 370)">
+      <g fill="#2f8a55"><use href="#blade" transform="translate(-22 6) rotate(-13)"/><use href="#blade" transform="translate(20 6) rotate(15)"/></g>
+      <use href="#blade" transform="translate(-4 6) scale(1.1 1.2)" fill="#48a868"/>
+      <path d="M1 0C-4-70-2-130 2-178" stroke="#bfe3a6" stroke-width="4" fill="none"/>
+      <use href="#pot" fill="#dd6238"/><path d="M14 0H52L42 92Q41 100 33 100H6Q18 50 14 0Z" fill="#b4461f"/>
+      <rect x="-58" y="-8" width="116" height="20" rx="4" fill="#ee7a4e"/>
+    </g>
+    <g transform="translate(486 370)">
+      <path d="M0 0C-4-40 4-66 0-92M0-20C20-40 34-48 46-66M0-14C-20-34-36-40-48-56" stroke="#2c7a49" stroke-width="5" fill="none"/>
+      <g fill="#3c9b5c"><use href="#leaf" transform="translate(0 -22) rotate(-18)"/><use href="#leaf" transform="translate(6 -20) scale(-1 1) rotate(-22)"/><use href="#leaf" transform="translate(-34 -38) rotate(-40)"/><use href="#leaf" transform="translate(36 -46) scale(-1 1) rotate(-34)"/></g>
+      <g fill="#6cc07a"><use href="#leaf" transform="translate(2 -64) rotate(2)"/><use href="#leaf" transform="translate(2 -62) scale(-1 1) rotate(0)"/><use href="#leaf" transform="translate(0 -86) rotate(36) scale(.8)"/></g>
+      <use href="#pot" fill="#f1f0e4"/><path d="M14 0H52L42 92Q41 100 33 100H6Q18 50 14 0Z" fill="#cfd5c4"/>
+      <rect x="-58" y="-8" width="116" height="20" rx="4" fill="#fffef5"/>
+    </g>
+    <g transform="translate(634 370)">
+      <path d="M-6 0C-30-30-60-6-62 36C-64 74-54 96-60 128M8 0C34-26 58-4 56 34C54 60 62 84 54 112" stroke="#2c7a49" stroke-width="5" fill="none"/>
+      <path d="M0 0C-4-30 6-60-2-88" stroke="#2c7a49" stroke-width="5" fill="none"/>
+      <g fill="#55ad6b"><use href="#leaf" transform="translate(0 -18) rotate(-30)"/><use href="#leaf" transform="translate(0 -26) scale(-1 1) rotate(-24)"/><use href="#leaf" transform="translate(-2 -70) rotate(20)"/></g>
+      <use href="#pot" fill="#dd6238"/><path d="M14 0H52L42 92Q41 100 33 100H6Q18 50 14 0Z" fill="#b4461f"/>
+      <rect x="-58" y="-8" width="116" height="20" rx="4" fill="#ee7a4e"/>
+      <g fill="#84cd87"><use href="#leaf" transform="translate(-60 40) scale(.7) rotate(-150)"/><use href="#leaf" transform="translate(-58 92) scale(.7) rotate(150)"/><use href="#leaf" transform="translate(-60 128) scale(.75) rotate(190)"/><use href="#leaf" transform="translate(56 50) scale(.7) rotate(170)"/><use href="#leaf" transform="translate(54 110) scale(.7) rotate(200)"/></g>
+    </g>
+
+    <!-- drip line -->
+    <path d="M196 262V338H624M358 338V356M514 338V356M624 338V356" fill="none" stroke="#0a2d24" stroke-width="8" stroke-linejoin="round"/>
+    <path id="flow" d="M196 262V338H624M358 338V356M514 338V356M624 338V356" fill="none" stroke="#63c7ee" stroke-width="4" stroke-linejoin="round" stroke-dasharray="12 8"/>
+    <g id="drops" fill="#8fdcf8"><path d="M358 356q-7 11 0 15q7-4 0-15"/><path d="M514 356q-7 11 0 15q7-4 0-15"/><path d="M624 356q-7 11 0 15q7-4 0-15"/></g>
+
+    <!-- valve controller -->
+    <g transform="translate(36 64)">
+      <rect x="5" y="7" width="226" height="198" rx="16" fill="#0c382d"/>
+      <rect width="226" height="198" rx="16" fill="#f3f7ee"/>
+      <text x="20" y="34" class="t">Valve controller</text>
+      <text x="20" y="104" class="count" id="count">90</text>
+      <text x="206" y="104" text-anchor="end" class="t">seconds left</text>
+      <rect x="20" y="122" width="186" height="12" rx="6" fill="#cfdccb"/>
+      <rect x="20" y="122" width="186" height="12" rx="6" id="lease" fill="#1b6450"/>
+      <text x="20" y="172" class="state" id="valve">Valve open</text>
+    </g>
+
+    <!-- hub -->
+    <g transform="translate(36 392)">
+      <rect width="168" height="78" rx="10" fill="#f3f7ee"/>
+      <rect y="60" width="168" height="18" rx="9" fill="#cfd5c4"/>
+      <text x="16" y="28" class="t">Hub</text>
+      <text x="16" y="50" class="t b" id="hubstate">Renewing lease</text>
+      <circle id="led" cx="148" cy="24" r="7" fill="#3fae6a"/>
+    </g>
+    <path id="cord" d="M36 440H14V560" fill="none" stroke="#0a2d24" stroke-width="6"/>
+
+    <!-- leak sensor -->
+    <ellipse id="puddle" cx="430" cy="580" rx="150" ry="13" fill="#63c7ee"/>
+    <rect x="382" y="546" width="96" height="32" rx="8" fill="#f3f7ee"/>
+    <rect x="382" y="568" width="96" height="10" rx="5" fill="#cfd5c4"/>
+    <circle id="guard" cx="398" cy="558" r="5" fill="#3fae6a"/>
+    <text x="494" y="560" class="t light" id="guardtext">Leak sensor: dry</text>
+  </svg>
+</section>
+
+<section class="band" id="modes">
+  <h2>You choose how much it does on its own</h2>
+  <p class="lead">Set each group of plants separately, and change your mind any time.</p>
+  <div class="three">
+    <article><h3>Watch</h3><p>It tells you when the soil is dry. You do the watering.</p><p class="note">“Basil is dry at 24%.”</p></article>
+    <article><h3>Ask</h3><p>It suggests a watering and waits for your yes.</p><p class="note">“Basil is at 24%. Water for 4 minutes?”</p></article>
+    <article><h3>Auto</h3><p>It waters by itself, in short pulses with time to soak in, and stays inside the limits.</p><p class="note">“Basil watered. Back to 35%.”</p></article>
+  </div>
+  <p class="small">Example messages. The final wording will differ.</p>
+</section>
+
+<section class="band deep">
+  <h2>It is built to fail with the water off</h2>
+  <dl class="fails">
+    <div><dt>The hub crashes</dt><dd>The lease runs out and the valve closes.</dd></div>
+    <div><dt>Water reaches the floor</dt><dd>Everything shuts off and stays off until a person clears it.</dd></div>
+    <div><dt>A soil sensor goes quiet</dt><dd>It tells you, and switches to a small fallback of at most half the daily limit.</dd></div>
+    <div><dt>The internet goes down</dt><dd>Watering carries on. Decisions are made in your home, not in the cloud.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="results">
+  <h2>Less water than a daily timer in every simulated garden</h2>
+  <p class="lead">Litres used by the same virtual plants. These are computer simulations, not measurements from real homes.</p>
+  <div id="bars" class="bars">
+    <table>
+      <thead><tr><th>Simulated garden</th><th>Tendrix</th><th>Daily timer</th></tr></thead>
+      <tbody>
+        <tr><td>Balcony, 12 pots, 14 summer days</td><td>44</td><td>135</td></tr>
+        <tr><td>Indoors, 20 pots, pump and tank</td><td>18</td><td>34</td></tr>
+        <tr><td>Burst fitting, lost sensor, stuck valve</td><td>40.5</td><td>100</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">The timer follows a generous but typical schedule, so a leaner timer would narrow the gap. The plants were never too dry in any of these three runs.</p>
+</section>
+
+<section class="band leafy" id="kits">
+  <h2>Two sizes</h2>
+  <div class="two">
+    <article>
+      <h3>Sprout</h3>
+      <p class="size">1 to 8 pots</p>
+      <p>For a herb shelf, a few houseplants or one balcony planter. The valve controller does the thinking, so there is no hub.</p>
+      <ul><li>Valve controller</li><li>1 or 2 soil sensors</li><li>Leak sensor</li><li>Pump and tank, or a tap kit</li></ul>
+      <p class="status">Status: designed, not built yet</p>
+    </article>
+    <article>
+      <h3>Garden</h3>
+      <p class="size">8 to 60 pots</p>
+      <p>For several rooms, a balcony or a terrace. A hub in your home keeps the history and connects to Home Assistant.</p>
+      <ul><li>Hub and 1 or 2 valve controllers</li><li>A soil sensor for each group of plants</li><li>Leak sensor for each tray area</li><li>Climate sensor and flow meter</li></ul>
+      <p class="status">Status: software runs against simulated devices</p>
+    </article>
+  </div>
+  <p class="lead">Only want a few pots watered, with no app and no data? Clay watering spikes cost less and need no power.</p>
+</section>
+
+<section class="band" id="updates">
+  <div class="join">
+    <div>
+      <h2>Tendrix is still being built</h2>
+      <p class="lead">There is nothing to buy yet. Leave your email and we will write when there is a kit to try.</p>
+    </div>
+    <form id="form" novalidate>
+      <label for="email">Email address</label>
+      <div class="row"><input id="email" name="email" type="email" autocomplete="email" required aria-describedby="formsay"><button>Keep me posted</button></div>
+      <p id="formsay" class="small" role="status">Design preview: this form does not send or save anything.</p>
+    </form>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p class="name">Tendrix</p>
+  <p>Smart care for every garden, from windowsill to rooftop.</p>
+  <p>This page sets no cookies and loads nothing from other sites.</p>
+</footer>
+<script src="main.js"></script>
+</body>
+</html>
