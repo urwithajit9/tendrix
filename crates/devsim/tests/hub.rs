@@ -664,8 +664,8 @@ async fn a_water_now_through_the_api_opens_the_valve_within_a_second() {
         SiteIdentity {
             id: SITE.to_owned(),
             name: "Balcony".to_owned(),
-            lat: 37.56,
-            lon: 126.98,
+            lat: 35.68,
+            lon: 139.65,
             utc_offset_s: 0,
         },
         api_store,

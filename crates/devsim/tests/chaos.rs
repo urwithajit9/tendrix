@@ -253,7 +253,7 @@ fn write_config(dir: &Path, valves: &[ValveId], master_output: u32) {
     std::fs::write(
         etc.join("site.toml"),
         format!(
-            "site_id = \"{SITE}\"\nname = \"Chaos\"\nlat = 37.56\nlon = 126.98\n\
+            "site_id = \"{SITE}\"\nname = \"Chaos\"\nlat = 35.68\nlon = 139.65\n\
              utc_offset_s = 0\n"
         ),
     )

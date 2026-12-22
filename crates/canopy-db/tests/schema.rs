@@ -21,7 +21,7 @@ use uuid::Uuid;
 async fn a_site(db: &TestDb) -> Uuid {
     sqlx::query_scalar::<_, Uuid>(
         "insert into site (name, lat, lon, tz, topology)
-         values ('Balcony', 37.5665, 126.9780, 'Asia/Seoul', 'hub')
+         values ('Balcony', 35.6762, 139.6503, 'Asia/Tokyo', 'hub')
          returning id",
     )
     .fetch_one(&db.pool)

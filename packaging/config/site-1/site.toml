@@ -1,8 +1,8 @@
-# /etc/tendrix/site.toml for site 1, the owner's home in India
-# (docs/plan/site-1-india.md). Copy over the example on the Pi.
+# /etc/tendrix/site.toml for site 1
+# (docs/plan/site-1.md). Copy over the example on the Pi.
 
-site_id = "india-1"
-name = "Home, India"
+site_id = "site-1"
+name = "Home"
 
 # PLACEHOLDER: 0, 0 is not the site. Put the real latitude and longitude here,
 # rounded to two decimals (~1 km, SEC-020). Only the weather outlook uses
@@ -11,7 +11,7 @@ name = "Home, India"
 lat = 0.0
 lon = 0.0
 
-# India Standard Time, UTC+5:30. heartwood.toml repeats it, because its
+# UTC+5:30. heartwood.toml repeats it, because its
 # daily limits reset at local midnight.
 utc_offset_s = 19800
 

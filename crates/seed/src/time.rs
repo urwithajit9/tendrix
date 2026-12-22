@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn local_hour_applies_offset() {
-        // 00:30 UTC is 09:30 in Seoul (UTC+9).
+        // 00:30 UTC is 09:30 in Tokyo (UTC+9).
         let t = Ts(30 * MINUTE);
         assert_eq!(t.local_hour(0), 0);
         assert_eq!(t.local_hour(9 * 3600), 9);

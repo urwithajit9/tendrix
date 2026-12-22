@@ -1,7 +1,7 @@
-# Site 1 runbook: operating and repairing from Korea
+# Site 1 runbook: operating and repairing it remotely
 
 For the owner. The helper's one-page card is [HELPER-CARD.md](HELPER-CARD.md).
-The plan this serves is [../plan/site-1-india.md](../plan/site-1-india.md).
+The plan this serves is [../plan/site-1.md](../plan/site-1.md).
 
 Golden rule: **every fault ends in "water off"**. When unsure, turn the
 pump plug off from its phone app and diagnose with the water off.
@@ -10,12 +10,12 @@ pump plug off from its phone app and diagnose with the water off.
 
 | What | In this repo | On the Pi |
 |---|---|---|
-| Site config | `packaging/config/site-1-india/site.toml` | `/etc/tendrix/site.toml` |
-| Safety limits, valve map | `packaging/config/site-1-india/heartwood.toml` | `/etc/tendrix/heartwood.toml` |
+| Site config | `packaging/config/site-1/site.toml` | `/etc/tendrix/site.toml` |
+| Safety limits, valve map | `packaging/config/site-1/heartwood.toml` | `/etc/tendrix/heartwood.toml` |
 | Health check | `scripts/site/hub-health.sh` | `/usr/local/lib/tendrix-site/hub-health.sh` |
-| Heartbeat | `scripts/site/heartbeat.sh`, `packaging/site-1-india/tendrix-heartbeat.{service,timer}` | `/usr/local/lib/tendrix-site/heartbeat.sh`, `/etc/systemd/system/` |
-| Heartbeat URL | `packaging/site-1-india/heartbeat.env.example` | `/etc/tendrix-site/heartbeat.env` (root, 600) |
-| Hardware watchdog | `packaging/site-1-india/tendrix-watchdog.conf` | `/etc/systemd/system.conf.d/tendrix-watchdog.conf` |
+| Heartbeat | `scripts/site/heartbeat.sh`, `packaging/site-1/tendrix-heartbeat.{service,timer}` | `/usr/local/lib/tendrix-site/heartbeat.sh`, `/etc/systemd/system/` |
+| Heartbeat URL | `packaging/site-1/heartbeat.env.example` | `/etc/tendrix-site/heartbeat.env` (root, 600) |
+| Hardware watchdog | `packaging/site-1/tendrix-watchdog.conf` | `/etc/systemd/system.conf.d/tendrix-watchdog.conf` |
 | Board flashing | `scripts/site/flash-device.sh` | `/usr/local/lib/tendrix-site/flash-device.sh` |
 | Hub deploy + rollback | `scripts/site/deploy-hub.sh` | runs on the laptop |
 | Script tests (fakes, no hardware) | `scripts/site/tests/run.sh` | — |
@@ -23,13 +23,13 @@ pump plug off from its phone app and diagnose with the water off.
 Install it once, on the Pi, after the `.deb` (P1-T16a):
 
 ```sh
-sudo install -m 644 site.toml heartwood.toml /etc/tendrix/          # from packaging/config/site-1-india/
+sudo install -m 644 site.toml heartwood.toml /etc/tendrix/          # from packaging/config/site-1/
 sudo install -D -m 755 -t /usr/local/lib/tendrix-site \
     scripts/site/hub-health.sh scripts/site/heartbeat.sh scripts/site/flash-device.sh
-sudo install -D -m 600 packaging/site-1-india/heartbeat.env.example /etc/tendrix-site/heartbeat.env
+sudo install -D -m 600 packaging/site-1/heartbeat.env.example /etc/tendrix-site/heartbeat.env
 sudoedit /etc/tendrix-site/heartbeat.env                            # the real ping URL
-sudo install -m 644 packaging/site-1-india/tendrix-heartbeat.{service,timer} /etc/systemd/system/
-sudo install -D -m 644 packaging/site-1-india/tendrix-watchdog.conf /etc/systemd/system.conf.d/tendrix-watchdog.conf
+sudo install -m 644 packaging/site-1/tendrix-heartbeat.{service,timer} /etc/systemd/system/
+sudo install -D -m 644 packaging/site-1/tendrix-watchdog.conf /etc/systemd/system.conf.d/tendrix-watchdog.conf
 sudo systemctl daemon-reexec
 sudo systemctl enable --now tendrix-heartbeat.timer
 sudo usermod -aG dialout "$USER"                                     # flash-device.sh
@@ -111,7 +111,7 @@ while the float is up, 0 when it is down, on every change and every 15 min.**
 `trowel status` will show those two values only. The Stem still stops the
 pump itself on a low float.
 
-## 3. Daily look, from Korea
+## 3. Daily look, remotely
 
 ```sh
 tailscale status                       # is the Pi there?
@@ -192,7 +192,7 @@ be reserved in the router: the boards check it against `vein.pem`.
 Then each board, from `tendrix-firmware/fw-idf`:
 
 ```sh
-export TENDRIX_SITE=india-1 TENDRIX_WIFI_SSID=... TENDRIX_WIFI_PASS=... \
+export TENDRIX_SITE=site-1 TENDRIX_WIFI_SSID=... TENDRIX_WIFI_PASS=... \
        TENDRIX_MQTT_URL=mqtts://<Pi's IP>:8883
 TENDRIX_DEVICE=stem-a cargo build --release --bin stem
 TENDRIX_DEVICE=sensor-a TENDRIX_PROBES="1@0:3100:1400,2@1:3050:1380" \
@@ -217,7 +217,7 @@ counts are under 200 apart (the firmware would refuse that calibration
 too). Sensor ids 50 and 51 are the leak pads; no probe may use them.
 
 The spare: flash it with exactly the `stem-a` image, certificate included,
-so swapping the USB cable needs no config change from Korea. Only one of the
+so swapping the USB cable needs no config change remotely. Only one of the
 two may be powered: Mosquitto drops whichever connected first when a second
 client presents the same id. `spare-a`'s own certificate is for a spare that
 becomes a second sensor board.
@@ -251,7 +251,7 @@ you repair the main disk over SSH.
 NVMe and gives `BOOT_ORDER=0xf461` (read right to left: SD, then NVMe, then
 USB, then retry). The reduced shopping list (§4, 7 Dec) has **no NVMe**: the
 system is on the microSD. Then a rescue microSD in the SD slot would mean
-taking the system card *out*, and it cannot be repaired from Korea. So:
+taking the system card *out*, and it cannot be repaired remotely. So:
 
 | System disk | Rescue medium | `BOOT_ORDER` | Helper action |
 |---|---|---|---|
@@ -285,7 +285,7 @@ removes the rescue card and power-cycles again; the main system boots.
 The configuration was checked through the real loaders and Heartwood itself
 on 7 Dec (results in the change that added this page): `parse_site` and
 `parse_heartwood` accept both files with the values above; `tendrix-heartwood`
-with `TENDRIX_ETC=packaging/config/site-1-india` loads both and gets as far
+with `TENDRIX_ETC=packaging/config/site-1` loads both and gets as far
 as connecting to Vein, and refuses a copy with `max_daily_s` below
 `max_run_s`. The Heartwood behaviour in §2 was demonstrated by tests that
 feed this file to `Heartwood`: no tank reading → `TankUnknown`; dry leak

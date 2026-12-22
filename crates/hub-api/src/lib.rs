@@ -335,8 +335,8 @@ impl ApiState {
             SiteIdentity {
                 id: site_id.to_owned(),
                 name: "Test site".to_owned(),
-                lat: 37.56,
-                lon: 126.98,
+                lat: 35.68,
+                lon: 139.65,
                 utc_offset_s: 9 * 3600,
             },
             store,

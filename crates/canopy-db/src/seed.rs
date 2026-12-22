@@ -69,7 +69,7 @@ pub async fn demo(pool: &PgPool) -> Result<Uuid, DbError> {
 
     sqlx::query(
         "insert into site (id, name, lat, lon, tz, topology)
-         values ($1, 'Demo balcony', 37.5665, 126.9780, 'Asia/Seoul', 'hub')
+         values ($1, 'Demo balcony', 35.6762, 139.6503, 'Asia/Tokyo', 'hub')
          on conflict (id) do update set name = excluded.name",
     )
     .bind(DEMO_SITE_ID)

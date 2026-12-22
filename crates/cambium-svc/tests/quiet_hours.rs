@@ -154,19 +154,19 @@ fn outside_quiet_hours_everything_goes_straight_through() {
     );
 }
 
-/// Quiet hours are local, so a site's UTC offset decides when they start. Seoul
+/// Quiet hours are local, so a site's UTC offset decides when they start. Tokyo
 /// is UTC+9: 23:00 local is 14:00 UTC, which a naive implementation treats as
 /// daytime.
 #[test]
 fn the_window_follows_the_sites_local_time() {
-    let seoul = 9 * 3600;
-    let mut q = NotificationQueue::new(QuietHours::default_hours(), seoul);
-    // 14:00 UTC is 23:00 in Seoul — quiet.
+    let tokyo = 9 * 3600;
+    let mut q = NotificationQueue::new(QuietHours::default_hours(), tokyo);
+    // 14:00 UTC is 23:00 in Tokyo — quiet.
     let out = q.offer(Ts(14 * HOUR), dry(1));
     assert!(out.is_empty(), "23:00 local should be quiet: {out:?}");
 
-    // 03:00 UTC is 12:00 in Seoul — not quiet.
-    let mut q = NotificationQueue::new(QuietHours::default_hours(), seoul);
+    // 03:00 UTC is 12:00 in Tokyo — not quiet.
+    let mut q = NotificationQueue::new(QuietHours::default_hours(), tokyo);
     let out = q.offer(Ts(3 * HOUR), dry(1));
     assert_eq!(out.len(), 1, "12:00 local should not be quiet");
 }

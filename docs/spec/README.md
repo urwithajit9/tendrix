@@ -27,8 +27,7 @@ and by Claude in follow-up development sessions.
 | 09 | [Safety, security & privacy](09-safety-security.md) | Safety requirements, threat model, privacy |
 | 10 | [Testing & acceptance](10-testing.md) | Test levels, Terrarium, Nursery, pilots, release criteria |
 
-Background documents (proposal, feasibility, stack decision, naming) are in
-[`docs/background/`](../background/). Decisions are logged in
+Decisions are logged in
 [`docs/DECISIONS.md`](../DECISIONS.md). The development plan is in
 [`docs/plan/`](../plan/).
 

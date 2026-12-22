@@ -52,7 +52,7 @@ once with a pen tip. Nothing else needs to happen.
 
 | Who | Phone | When |
 |---|---|---|
-| Owner (Korea) | ____________ (WhatsApp) | Anything at all |
+| Owner | ____________ (WhatsApp) | Anything at all |
 | Backup person | ____________ | If the owner does not answer in 2 hours and water is on the floor |
 
-Korea is 3½ hours ahead of India.
+Mind the time difference: the owner may be in another time zone.

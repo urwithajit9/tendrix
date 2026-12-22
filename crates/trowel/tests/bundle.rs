@@ -48,8 +48,8 @@ fn plant(dir: &Path) -> BundlePaths {
         r#"# The balcony hub.
 site_id = "home-1"
 name = "Balcony"
-lat = 37.56
-lon = 126.98
+lat = 35.68
+lon = 139.65
 utc_offset_s = 32400
 cloud_endpoint = "https://hub:SECRET-CLOUD-PASSWORD@canopy.example/ingest?token=SECRET-CLOUD-TOKEN"
 "#,

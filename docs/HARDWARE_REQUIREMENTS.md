@@ -10,16 +10,12 @@ It is a summary. The detail lives in:
 | Document | What it adds |
 |---|---|
 | [`spec/03-hardware.md`](spec/03-hardware.md) | The requirements (`HW-0xx`) and target costs at volume |
-| [`PROTOTYPE_HARDWARE.md`](PROTOTYPE_HARDWARE.md) | Exact parts, with alternatives and shop links, for the prototype bench |
 | [`CASE_STUDY_INDOOR.md`](CASE_STUDY_INDOOR.md) | A two-room, 11-pot indoor install, itemised |
-| [`MARKET_AND_COST.md`](MARKET_AND_COST.md) | Volume BOM, competitors, and the "the hub is the problem" finding |
-| [`HARDWARE_MANUFACTURING.md`](HARDWARE_MANUFACTURING.md) | How boards get made, and what each production stage costs |
 
-**About the prices.** All prices below come from those documents: Seoul
-quotes, 27 Sep 2026, at ₩1,360 = US$1, for prototype parts bought one or
-two at a time (dev boards and breakout boards, no custom PCB, no case).
-They have not been re-quoted for India or anywhere else; re-quote them
-before buying.
+**About the prices.** All prices below are retail quotes from 27 Sep 2026,
+converted to US dollars, for prototype parts bought one or two at a time
+(dev boards and breakout boards, no custom PCB, no case). Prices vary a lot
+by country; re-quote them before buying.
 
 ---
 
@@ -100,27 +96,26 @@ case study buys for two rooms:
 
 | Item | Comfortable | Lean |
 |---|---|---|
-| Stem (ESP32-C6, drivers, current sense, watchdog, 12 V PSU, case) | ₩61,300 | ₩53,500 |
-| 2 × Root | ₩86,700 | ₩86,700 |
-| 1 × Guard | ₩37,000 | ₩37,000 |
-| Water: pump, 10 L tank, level sensor, NC valve | ₩76,000 | ₩56,000 |
-| Plumbing: microtube, emitters, stakes, filter | ₩55,000 | ₩55,000 |
-| Consumables: epoxy, coating, wire | ₩35,000 | ₩25,000 |
-| **Sprout Solo total** | **₩351,000 (~$258)** | **₩313,200 (~$230)** |
-| + Grove Hub (Pi 5, storage, PSU, cooler, case, RTC) | ₩384,000 | ₩262,000 |
-| + Grove radio | ₩18,500 | ₩18,500 |
-| **Garden total** | **₩753,500 (~$554)** | **₩593,700 (~$437)** |
+| Stem (ESP32-C6, drivers, current sense, watchdog, 12 V PSU, case) | $45 | $39 |
+| 2 × Root | $64 | $64 |
+| 1 × Guard | $27 | $27 |
+| Water: pump, 10 L tank, level sensor, NC valve | $56 | $41 |
+| Plumbing: microtube, emitters, stakes, filter | $40 | $40 |
+| Consumables: epoxy, coating, wire | $26 | $18 |
+| **Sprout Solo total** | **$258** | **$230** |
+| + Grove Hub (Pi 5, storage, PSU, cooler, case, RTC) | $282 | $193 |
+| + Grove radio | $14 | $14 |
+| **Garden total** | **$554** | **$437** |
 
 **The hub is half the cost of a one-room Garden install.** For a single
 room it buys history, the local API and Home Assistant, and nothing that
 waters the plants better.
 
-The two-room case study (11 pots, Garden tier) comes to ₩799,000–1,001,000
-(~$588–736) in prototype parts.
+The two-room case study (11 pots, Garden tier) comes to $588–736 in prototype parts.
 
 ### What it would cost as a product
 
-From [`MARKET_AND_COST.md`](MARKET_AND_COST.md) §2 and spec 03 §3.8:
+From the private market and cost notes and spec 03 §3.8:
 
 | | Hardware cost at ~1,000 units | Likely retail |
 |---|---|---|
@@ -129,8 +124,8 @@ From [`MARKET_AND_COST.md`](MARKET_AND_COST.md) §2 and spec 03 §3.8:
 | Two-room Garden (the case study) | ~$333 | $730–830 |
 | Garden, 5 zones / 20 pots | ≤ $330 (target) | ~$690 |
 
-Running cost: hub ~5 W (≈ ₩430/month), lithium cells about once a year
-(≈ ₩27,000 for the case study's nodes), and Canopy on a VPS ≈ ₩10,000/month
+Running cost: hub ~5 W (≈ $0.32/month), lithium cells about once a year
+(≈ $20 for the case study's nodes), and Canopy on a VPS ≈ $7.35/month
 **or nothing** if you use the hub without the cloud.
 
 ### What else is on the market
@@ -150,14 +145,14 @@ Running cost: hub ~5 W (≈ ₩430/month), lithium cells about once a year
 
 **Short answer: the Garden tier is not, and the Sprout tier can be.**
 
-* **Garden tier for one room: not worth it.** ₩590,000–750,000 in
+* **Garden tier for one room: not worth it.** $434–551 in
   prototype parts (~$440–550) to water ten pots, when half of that is a
   general-purpose computer. A ~$93 set of capillary spikes does the core
-  job. MARKET_AND_COST §4 says the same: "for somebody who genuinely just
+  job. The private market notes §4 say the same: "for somebody who genuinely just
   wants eleven pots watered and no data, the right recommendation is
   Blumat".
 * **Sprout Solo for one room: reasonable as a product, pricey as a
-  prototype.** ₩313,000–351,000 (~$230–260) in one-off parts, falling to
+  prototype.** $230–258 in one-off parts, falling to
   a ~$139 retail target at volume. That is consumer smart-irrigation
   money for features none of them has indoors: leak shutoff and a design
   that fails "water off". **But Solo is not built yet** (P2-T11).
@@ -177,11 +172,11 @@ Running cost: hub ~5 W (≈ ₩430/month), lithium cells about once a year
 
 | Lever | Saving | Catch |
 |---|---|---|
-| **Sprout Solo instead of a hub** | The whole hub line (₩262,000–384,000) | Needs P2-T11 built; no history, API or Home Assistant |
+| **Sprout Solo instead of a hub** | The whole hub line ($193–282) | Needs P2-T11 built; no history, API or Home Assistant |
 | **Run the hub software on a machine you already own** | The hub line | The `.deb` installs and passes the smoke test on amd64 (P1-T16a) and builds for arm64. An old laptop or a Pi 4 works, but the NFRs are only specified for the Pi 5 / CM5, and the Pi hardware watchdog (HW-045) would be missing |
-| **Lean hub** (case study lean column: microSD, no NVMe) | ~₩122,000 | microSD wears out under a database; plan a backup |
-| **Group pots by need, one Root per zone** | ₩43,350 per Root saved | One probe speaks for every pot in its zone; mix only plants with the same needs |
-| **Skip the Leaf indoors** | ₩59,000–73,500 | No light or humidity history |
+| **Lean hub** (case study lean column: microSD, no NVMe) | ~$90 | microSD wears out under a database; plan a backup |
+| **Group pots by need, one Root per zone** | $32 per Root saved | One probe speaks for every pot in its zone; mix only plants with the same needs |
+| **Skip the Leaf indoors** | $43–54 | No light or humidity history |
 | **Do not skip the Guard or the level sensor** | — | These are what make it safe to leave alone: leak shutoff, and the only check that water is actually flowing |
 | **Custom PCB instead of dev boards** | Roughly halves each node | Needs P2-T13 (a PCB design) and a minimum order; pays off only beyond a handful of units |
 | **CM5 on a custom carrier** (HW-040) | Hub BOM toward $70–80 at volume | A carrier board to design; only for production |
@@ -189,7 +184,7 @@ Running cost: hub ~5 W (≈ ₩430/month), lithium cells about once a year
 ### Suggested path for one small indoor room
 
 1. **Now:** build one Stem, one or two Roots and one Guard on dev boards
-   (Stage A and B of PROTOTYPE_HARDWARE.md); develop and test with the hub
+   (Stage A and B of the private prototype-parts notes); develop and test with the hub
    software on a computer you already have.
 2. **When P2-T11 lands:** move the logic onto the Stem (Solo) and retire
    the computer. Final hardware ≈ the Sprout Solo column above.
@@ -201,10 +196,10 @@ Running cost: hub ~5 W (≈ ₩430/month), lithium cells about once a year
 ## 5. Open questions
 
 * **Sprout vs Garden for two-room homes** is an open product decision
-  (MARKET_AND_COST §2, CASE_STUDY_INDOOR §3): two Solos halve the price but
+  (the private market notes §2, CASE_STUDY_INDOOR §3): two Solos halve the price but
   show the home as two sites.
-* **Prices for India** have never been quoted. Every figure here is from
-  Seoul; ESP32 boards and drip parts are often cheaper in India, Raspberry
-  Pi boards often not.
+* **Prices are from one country** and have not been compared elsewhere.
+  ESP32 boards and drip parts vary a lot by country; Raspberry Pi boards
+  less so.
 * **The flow-meter problem** (P2-T12): nothing cheap measures indoor drip
   flows, so indoor zones rely on the tank level instead.
