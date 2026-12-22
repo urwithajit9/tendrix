@@ -18,11 +18,13 @@ All app work runs against devsim + local Canopy until real devices exist.
 - **Do:** in `tendrix-app/rust/`: a `flutter_rust_bridge` crate exposing zone validation, rule preview (run `decide_watering` over a history slice), Genome decode; in `tendrix-console/wasm/`: a `wasm-bindgen` crate with the same API. Both depend on `tendrix-seed` via git tag (DEC-021).
 - **Done when:** [ ] identical results from Rust, Dart and JS for a shared fixture set
 - **Progress (9 Dec):** `tendrix-app/rust` (seed-flutter) and `tendrix-console/wasm` (seed-wasm) expose the same three calls, `validate_zones`, `preview_rules` and `decode_genome`, over Seed, Cambium and Genome at `core-v0.1.0`; validation is `Cambium::new`, so they refuse exactly what the hub refuses. 25 shared fixtures give identical results from Rust in both crates and from JS against the built wasm (`node --test`). Open: the Dart leg, which needs Flutter, `flutter_rust_bridge_codegen` and the P4-T02 project. `api.rs` and `fixtures.json` are duplicated across the two repos (`shortcut:`). Notification is not decodable, because it has no Seed type.
+- **Progress (13 Dec):** both repositories have a CI workflow that tests the crate and checks `api.rs` and `fixtures.json` against `shared.sha256`, the same file in both, so the copies cannot drift. Both need the secret `CORE_REPO_TOKEN` (👤).
 
-### P4-T02 — App skeleton and auth ⬜
+### P4-T02 — App skeleton and auth 🔄
 - **Spec:** APP-001, PRD-026 · **Depends on:** P3-T03 · **Size:** M · 🤖
 - **Do:** Flutter project in repository `tendrix-app`, Riverpod, go_router, API client generated from OpenAPI, secure token storage, ARB strings.
-- **Done when:** [ ] register/login/logout against local Canopy; [ ] widget tests
+- **Done when:** [x] register/login/logout against local Canopy; [x] widget tests
+- **Progress (13 Dec):** built on Flutter 3.50.3: sign-in, register, session kept in secure storage, site list. 20 tests pass, and one more drives a real `canopy-api`. The API client is written by hand: five calls do not need a generator. Open: it has not run on a phone, because there is no Android SDK here (👤).
 
 ### P4-T03 — Provisioning flow ⬜
 - **Spec:** APP-002…004, PRO-050…052 · **Depends on:** P2-T14, P4-T02 · **Size:** L · 🤖 + 👤 device test
@@ -31,6 +33,7 @@ All app work runs against devsim + local Canopy until real devices exist.
 ### P4-T04 — Home and zone detail ⬜
 - **Spec:** APP-006, APP-007, APP-021, APP-024 · **Depends on:** P4-T02 · **Size:** L · 🤖
 - **Done when:** [ ] charts with target band; [ ] Water now shows the real Heartwood result, including rejections in plain language
+- **Needs from Canopy first (14 Dec):** [x] live zone and safety state in `GET /sites/{id}` (DEVELOPMENT.md finding 61); [ ] the real result of a command: `done` today means that the hub passed it on, not that Heartwood opened the valve (APP-021); [ ] the zone's sensors in the API: `zone.sensor_ids` is in the database and not in `wire::Zone`, so a client cannot ask for a zone's moisture chart.
 
 ### P4-T05 — Zone wizard ⬜
 - **Spec:** APP-005 · **Depends on:** P4-T04 · **Size:** L · 🤖

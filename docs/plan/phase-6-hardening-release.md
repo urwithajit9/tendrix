@@ -19,9 +19,10 @@
 - **Spec:** FW-007, SEC-004 · **Depends on:** P2-T04 · **Size:** M
 - **Done when:** [ ] 👤 production-mode boards reject unsigned images; key custody documented
 
-### P6-T03 — Fuzzing ⬜
+### P6-T03 — Fuzzing 🔄
 - **Spec:** SEC-010 · **Depends on:** P1-T05, P2-T05, P2-T10 · **Size:** M · 🤖
 - **Done when:** [ ] fuzz targets for Genome decoders, ESP-NOW frames, COBS; nightly job; no crashes in 24 h
+- **Progress (13 Dec):** `fuzz/` has `genome` (decoders and Seed conversions) and `downlink` (Canopy commands and weather). 90 s each: 17 M and 0.3 M runs, no crash. It led to DEC-030. `fuzz.yml` runs each for an hour by hand; its nightly schedule is commented out, as in `ci.yml`. Open: ESP-NOW frames, COBS (P2-T10), the 24 h run.
 
 ### P6-T04 — Security review 👤 ⬜
 - **Spec:** 10 §10.4 · **Depends on:** P3, P2-T14 · **Size:** L · 👤 external reviewer
@@ -45,7 +46,7 @@
 - **Spec:** CLD-002, CLD-003 · **Depends on:** P3-T04 · **Size:** M · 🤖
 - **Why now and not later:** one intermediate signs every device Canopy has
   ever enrolled, and one Ed25519 key signs every command. Self-hosted that
-  is fine — the fleet is one garden. Hosted (see `docs/MARKET_AND_COST.md`
+  is fine — the fleet is one garden. Hosted (see the private market notes
   §3) it is a single key whose compromise reaches every customer, and the
   command key is **pinned by each hub at enrolment**, so rotating it means
   visiting every hub in the field. Doing this before there is a fleet costs
@@ -80,6 +81,7 @@
     trip through EMQX in `canopy-check`; owner questions on re-issuing old
     intermediates, auto-migration and multi-device rotation.
 
-### P6-T08 — User documentation ⬜
+### P6-T08 — User documentation 🔄
 - **Size:** M · 🤖
 - **Done when:** [ ] setup guides (Sprout, Garden), troubleshooting, safety notes (backflow, trays, leak sensors)
+- **Progress (13 Dec):** first version of all of them in `docs/user/`. Open: nobody has followed a guide yet; the app steps are written from the spec.

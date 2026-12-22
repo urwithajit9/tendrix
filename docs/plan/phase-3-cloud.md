@@ -421,6 +421,7 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **Spec:** CLD-005, PRD-017 · **Depends on:** P3-T06 · **Size:** M
 - **Do:** 🤖 FCM + APNs sender, token registration, quiet-hours aware; 👤 create Firebase project and Apple developer keys.
 - **Done when:** [ ] test push reaches an Android and an iOS device
+- **Note (13 Dec):** not started. Both halves wait for the Firebase project and the Apple keys (👤).
 
 ### P3-T11 — Backups and monitoring ✅
 - **Spec:** 07 §7.1 · **Depends on:** P3-T01 · **Size:** M · 🤖

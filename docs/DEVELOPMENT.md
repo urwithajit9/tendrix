@@ -724,6 +724,38 @@ choices:
     service against a real Vein, with **subscribers on the hub's command
     topics** as the evidence: under 3.1.1 nothing the publisher sees can
     tell a delivered command from a dropped one.
+58. **The password-reset link answered 405.** (2026-12-13.) The mail carries
+    a link, a browser opens it with GET, and the route existed for POST only.
+    The tests called POST themselves, so nobody could reset a password and
+    every test passed. Opening the link now shows a form; it does not use up
+    the token, because mail scanners open links too.
+59. **A signed command did not say who it was for.** (2026-12-13, DEC-030,
+    found while writing the fuzz targets.) `SignedCommand.target` was outside
+    the signature, and field 13 is `water_now` to Cambium and `reset_lockout`
+    to Heartwood. Whoever controls the broker could redirect a genuine "water
+    now" and clear a leak lockout nobody confirmed. The `downlink` fuzz target
+    finds it within a minute when the fix is taken out.
+60. **No temperature, humidity, light or CO2 from a hub reached Canopy, and
+    every hub looked offline.** (2026-12-13, found while building the pilot
+    dashboard.) Rings stores one row per value. Pollen sent each row as a
+    frame of its own with NaN in the fields it did not have, and
+    `canopy-ingest` refuses a frame with a NaN in it, which is right. The two
+    were each tested against their own idea of the message. Pollen now puts a
+    frame's rows back together, and its test decodes with Canopy's decoder.
+    `last_seen` was only written when a message carried a battery or a signal,
+    which a hub's never do; now any accepted message counts.
+    **Still open:** battery and signal of sensors behind a hub are dropped,
+    because on the wire they name no sensor and would land on the hub's own
+    row.
+61. **Canopy never showed what a hub was doing.** (2026-12-14, found while
+    starting the app's home screen.) `GET /sites/{id}` returned the "nothing
+    known" defaults for every zone and for safety, so a site locked out by a
+    leak read as "unknown". Spec 06's `up/state` had a reader in
+    `canopy-ingest` and no writer: Pollen did not subscribe to Cambium's zone
+    state. Canopy now keeps the latest state on the zone and the site, updated
+    in place, because a hub repeats it every minute and `event` is never
+    trimmed. How old it is gets judged when somebody asks. In Pollen a state
+    waits behind alarms, and only the newest per zone is kept.
 
 ### Known simplifications
 
@@ -1255,7 +1287,7 @@ nobody knows:
   an IANA zone and would have to resolve it per request. P3-T09 brings a
   timezone database in for the weather worker.
 * `Safety` and `ZoneStateView` are the "nothing known" defaults until a hub
-  has sent state over `up/state` (P3-T08). `ZoneStateView::default()` has
+  has sent some (`up/event` and `up/state`, finding 61). `ZoneStateView::default()` has
   `moisture_stale: true`, not false — a zone Canopy has never had a reading
   for is exactly as unsafe to water on as one whose sensor went quiet two
   hours ago, and `#[derive(Default)]` would have said the opposite.
