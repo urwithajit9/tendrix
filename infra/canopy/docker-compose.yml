@@ -49,8 +49,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Only read by grafana-role.sql, when monitoring is started.
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?set GRAFANA_DB_PASSWORD in .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./monitoring/grafana-role.sql:/grafana-role.sql:ro
     healthcheck:
       # `pg_isready` alone answers before the server finishes its first-boot
       # initialisation, so the query is what makes this mean "ready".
@@ -202,6 +205,8 @@ services:
         condition: service_healthy
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?set GRAFANA_DB_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
       # Loopback only: reach it over an SSH tunnel, never the public internet.
       - "127.0.0.1:${GRAFANA_PORT}:3000"

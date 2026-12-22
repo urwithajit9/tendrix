@@ -7,7 +7,7 @@ CARGO ?= cargo
 # A Grove Hub is a Compute Module 5 (HW-040), with a Pi 5 + NVMe as the
 # pilot; NFR-001's budget is measured on a CM5 with 4 GB. Both are aarch64,
 # as is a 64-bit Pi 4 — useful for checking that the package installs and
-# runs, but not for recording NFR numbers against (docs/PROTOTYPE_HARDWARE.md).
+# runs, but not for recording NFR numbers against (the private prototype-parts notes).
 DEB_TARGET ?= aarch64-unknown-linux-gnu
 
 .DEFAULT_GOAL := help
@@ -118,6 +118,8 @@ canopy-restore-test: ## Restore the newest backup into a throwaway database and 
 
 .PHONY: canopy-monitoring
 canopy-monitoring: ## Start Prometheus + Grafana (127.0.0.1:$GRAFANA_PORT)
+	$(CANOPY) up -d --wait postgres
+	$(CANOPY) exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -f /grafana-role.sql'
 	$(CANOPY) --profile monitoring up -d --wait prometheus grafana
 
 .PHONY: canopy-logs
