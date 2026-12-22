@@ -410,7 +410,7 @@ driven by simulated devices, with the safety core in charge.
 - **Note the platform.** HW-040 makes a Grove Hub a CM5 (4 GB, eMMC) on a
   Tendrix carrier, with a Pi 5 + NVMe as the pilot. A Pi 4 is a different
   SoC (BCM2711/A72, no RP1), has no RTC (HW-042) and boots from SD, so its
-  numbers answer a different question — see `docs/PROTOTYPE_HARDWARE.md`.
+  numbers answer a different question — see the private prototype-parts notes.
 - **Done when:**
   - [ ] Numbers recorded in `docs/DEVELOPMENT.md`; within NFR limits or an issue opened
   - [ ] The board, storage and OS they were measured on are recorded beside them

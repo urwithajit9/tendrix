@@ -1,4 +1,4 @@
-# Site 1 — the India office (7–25 Dec 2026)
+# Site 1 — the first real site (7–25 Dec 2026)
 
 The first real Tendrix site, and the plan that overrides the phase order
 until it is installed. Written 2026-12-07.
@@ -14,7 +14,7 @@ switch a plug off and on, insert a labelled card — and nothing more. So:
 
 * Every fault must end in **"water off"**, never "water on", without anyone
   present (SAF rules, applied to a site that cannot be visited).
-* Every repair must be possible **from Korea over the network**, or be one
+* Every repair must be possible **remotely, over the network**, or be one
   of the helper actions above.
 * Water that can escape is **bounded by physics**, not by software.
 
@@ -41,7 +41,7 @@ site is an overhead tank by gravity — **deliberately not used**, see §2.
 | Boards | One per device | **3 ESP32-C6: Stem, one sensor board (≤ 6 probes on ADC1), one pre-flashed spare** | Clustered pots put every probe within a few metres of one board; both boards plug straight into the Pi's USB ports. |
 | Firmware stack | DEC-016: `esp-hal`, `esp-idf-svc` as fallback | **`esp-idf-svc`** (std, Wi-Fi + MQTT + TLS in the box) | Wi-Fi + MQTT + mTLS on bare-metal `esp-hal` is weeks of work; on ESP-IDF it is days. Needs a DEC entry. Revisit for battery Roots after the pilot, when P2-T02 can be measured. |
 | Firmware updates | OTA (P2-T04, P5-T04) | **Every ESP32 is on a USB cable to the Pi**; the Pi flashes, resets and reads logs over USB | No OTA to write, and no OTA to brick a board. A board that will not boot is reflashed by the Pi. Range is fine indoors with a powered USB hub and 3–5 m cables. |
-| App / Console / Canopy | Phases 3–4 | **Not needed by 25 Dec.** Remote access is Tailscale to the Pi; `trowel status` and the hub API over it | Every hour goes to the safety path instead. Canopy on a VPS and the app follow from Korea in January. |
+| App / Console / Canopy | Phases 3–4 | **Not needed by 25 Dec.** Remote access is Tailscale to the Pi; `trowel status` and the hub API over it | Every hour goes to the safety path instead. Canopy on a VPS and the app follow remotely in January. |
 | External watchdog | HW-034, TPS3823 | ESP-IDF task + RTC watchdogs, plus the out-of-band plug (§3) | Can probably not be sourced and wired in time. A known deviation from HW-034 — record it, fix on the P2-T13 PCB. |
 
 What stays exactly as specified: **Heartwood decides every run**, the Stem
@@ -58,7 +58,7 @@ Each layer works when every layer inside it has failed.
 2. **Out-of-band kill switch.** The 12 V supply for pump and valves is on a
    Wi-Fi smart plug controlled by the plug vendor's own phone app —
    independent of Tendrix, the Pi and the Stem. A second plug powers the
-   Pi, for a hard power-cycle from Korea.
+   Pi, for a hard power-cycle remotely.
 3. **Eyes.** A Wi-Fi camera (its own vendor app) looking at the tank, the
    manifold and the floor. Many faults are diagnosed by looking.
 4. **Off by hardware default.** NC valves; logic-level MOSFETs with gate
@@ -82,7 +82,7 @@ Pi-level recovery, both remote:
   microSD with Tailscale already joined stays on site; the helper inserts
   it and power-cycles via the plug, and the owner repairs the NVMe over SSH.
 
-## 4. Shopping list (India) — reduced, 7 Dec
+## 4. Shopping list — reduced, 7 Dec
 
 Two zones, three boards, no NVMe, no USB hub. Specs are given so each line
 can be priced on Robu.in, Robocraze, Evelta or Amazon.in. Already owned →
@@ -131,7 +131,7 @@ controller is the one outcome worse than no controller.
 | **11–13 Dec** | Pi: NVMe, OS, the CI arm64 `.deb` → **P1-T16a**. Tailscale. Flash boards from the Pi. | Remote ops kit: flash/reset/log scripts over USB, deploy + rollback script for `.deb`s, heartbeat timer, hardware watchdog, rescue card image, boot order. |
 | **14–17 Dec** | Bench: build the Stem box, plumb into buckets, measure each zone's L/min, calibrate probes in air/water and per pot type. | Fixes from the bench. Conservative Cambium/Heartwood settings per zone. |
 | **18 Dec** | **Gate** — run every drill in §6. | |
-| **19–21 Dec** | Install in the office. 48 h monitor-only, then capped automatic watering. | Watch from Tailscale *only*, as if from Korea. |
+| **19–21 Dec** | Install in the office. 48 h monitor-only, then capped automatic watering. | Watch from Tailscale *only*, as if from far away. |
 | **22–23 Dec** | Soak test. Re-run drills on the installed system. | Fix only what the drills find. Freeze. |
 | **24 Dec** | Hand-over: laminated helper card (refill, plug off/on, rescue card, who to call); label everything; spares in one labelled box. | Final backup of the NVMe image. |
 | **25 Dec** | Leave. | |
@@ -177,7 +177,7 @@ Each one during a real watering run, observed by camera and telemetry:
 9. Rescue card: boot it, reach it over Tailscale, boot NVMe again.
 10. Deploy a hub `.deb` and roll it back, over Tailscale.
 
-## 7. After 25 Dec, from Korea
+## 7. After 25 Dec, remotely
 
 * Hub software: CI builds the arm64 `.deb`; deploy over Tailscale with the
   rollback script; never deploy without the previous package on disk.

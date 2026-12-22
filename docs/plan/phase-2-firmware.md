@@ -6,8 +6,8 @@ ESP32-C6 dev boards and work with the Phase 1 hub; Sprout Solo runs on a Stem.
 **Duration:** ~10 weeks (weeks 3–12). **Milestone:** M2.
 
 **Hardware to buy first (👤):** see
-[`docs/PROTOTYPE_HARDWARE.md`](../PROTOTYPE_HARDWARE.md) for the staged list with
-prices, Seoul suppliers, alternatives and the open decisions. In summary:
+the private prototype-parts notes for the staged list with
+prices, suppliers, alternatives and the open decisions. In summary:
 6× ESP32-C6-DevKitC-1, 2× capacitive soil probes,
 SHT45 and VEML7700 breakouts, 2× 12 V NC solenoid valves, MOSFET driver board
 or relay-free low-side driver, 12 V 2 A supply, water-level pressure sensor,
@@ -122,7 +122,7 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 ### P2-T12 — Flow meter evaluation 👤 ⬜
 - **Spec:** HW-053, SAF-025 · **Depends on:** — · **Size:** M · 👤
 - **Candidates and the expected outcome are worked through in
-  [`docs/PROTOTYPE_HARDWARE.md`](../PROTOTYPE_HARDWARE.md) §5.** Short version:
+  the private prototype-parts notes §5.** Short version:
   buy the YF-S201 as a control, plus the YF-S401 and the locally stocked P4310,
   and only consider a precision B.I.O-TECH FCH-m-POM (the one candidate whose
   published minimum is below 0.07 L/min) if flow checks on Sprout zones are a
@@ -133,11 +133,11 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 - **Done when:** [ ] choice recorded as a decision; `meter_min_lpm` default updated
 
 ### P2-T13 — Prototype PCBs 👤 ⬜
-- **Read first:** `docs/HARDWARE_MANUFACTURING.md` — what to send a vendor,
-  what it costs at 5 / 50 / 500 / 5,000, and the Seoul-vs-import decision.
+- **Read first:** the private manufacturing notes — what to send a vendor,
+  what it costs at 5 / 50 / 500 / 5,000, and the local-vs-import decision.
 - **Decide before laying anything out:** whether the small-site product is a
   hub plus two Stems or two Solo Stems (P7-T10). It changes which boards
-  exist, and `docs/MARKET_AND_COST.md` §2 is the argument.
+  exist, and the private market notes §2 make the argument.
 - **Spec:** 03 · **Depends on:** P2-T06, P2-T07, P2-T09 · **Size:** XL · 👤 (EE, KiCad)
 - **Do:** schematics and layouts for Root, Guard, Stem-2, Stem-6, Grove Hub carrier; 🤖 can review schematics against HW requirements and write bring-up test firmware.
 - **Done when:** [ ] 10 of each board assembled and passing a bring-up test

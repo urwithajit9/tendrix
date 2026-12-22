@@ -35,9 +35,10 @@ then in real homes.
 - **Depends on:** P2-T13 · **Size:** L · 👤
 - **Do:** assemble 12 Garden and 6 Sprout kits from prototype boards; burn-in 48 h each; installation guide.
 
-### P5-T06 — Pilot operations dashboard ⬜
+### P5-T06 — Pilot operations dashboard 🔄
 - **Depends on:** P3-T11 · **Size:** M · 🤖
 - **Done when:** [ ] per-site uptime, alarms, battery and command latency visible to the team
+- **Progress (13 Dec):** Grafana dashboard "Pilot sites" (`make canopy-monitoring`) shows all four, reading the database through a login limited to the columns it needs. Checked in Grafana 12.2 with sample data. Open: battery covers only devices that talk to Canopy themselves; sensors behind a hub need a wire change (DEVELOPMENT.md finding 60). An existing `.env` needs `GRAFANA_DB_PASSWORD`.
 
 ### P5-T07 — Run the pilot 👤 ⬜
 - **Depends on:** P5-T02, P5-T05, P4 · **Size:** 4 weeks · 👤
