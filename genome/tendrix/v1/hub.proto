@@ -562,3 +562,16 @@ message Heartbeat {
   string service = 2;
   uint64 uptime_s = 3;
 }
+
+// ---- Grove radio -> hub (USB-serial, PRO-042) ---------------------------------
+
+// One message a battery node sent over ESP-NOW, as the Grove radio passes it
+// to the hub, COBS-framed at 921,600 baud. `device_id` is the paired peer the
+// frame came from, which the radio knows from pairing; `payload` is the
+// node's own Genome `Telemetry`. The hub republishes it on
+// `dev/<device_id>/telemetry` only if the two ids agree (FW-071).
+message RadioFrame {
+  string device_id = 1;
+  int32 rssi_dbm = 2;
+  bytes payload = 3;
+}

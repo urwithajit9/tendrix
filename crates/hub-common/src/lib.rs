@@ -21,6 +21,7 @@ pub mod bus;
 pub mod clock;
 pub mod config;
 pub mod paths;
+pub mod radio;
 pub mod shutdown;
 pub mod telemetry;
 pub mod topics;
