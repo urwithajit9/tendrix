@@ -1273,7 +1273,9 @@ if [ -z "${SITE_ID:-}" ] || [ ! -s "${DEV:-/nonexistent}/device.crt" ]; then
     no "the weather outlook could not be checked"
     note "no enrolled device certificate; the site-boundary phase did not run"
     OPEN_METEO=0
-elif timeout 15 curl -sS -o /dev/null \
+# -f: a 429 or a 503 is Open-Meteo refusing, not answering. Without it the
+# gate passed on a rate limit and the failure was blamed on the sweep.
+elif timeout 15 curl -fsS -o /dev/null \
     "https://api.open-meteo.com/v1/forecast?latitude=35.7&longitude=139.7&hourly=precipitation" \
     2>/dev/null; then
     ok "Open-Meteo answers (CLD-004's source)"
