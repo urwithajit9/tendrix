@@ -16,7 +16,7 @@ use tendrix_genome::v1;
 use tendrix_heartwood::Event;
 use tendrix_heartwood_svc::service::{Service, SilentAlarm};
 use tendrix_heartwood_svc::state::{Restored, StateFile};
-use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Qos};
+use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Incoming, Qos};
 use tendrix_hub_common::{config, Topics};
 use tendrix_seed::msg::{Command, CommandSource};
 use tendrix_seed::time::{Ts, MINUTE};
@@ -360,4 +360,48 @@ async fn a_leak_lockout_survives_a_restart() {
         heartwood.lockout().is_some(),
         "the lockout was cleared by a restart"
     );
+}
+
+/// CLD-031, over the bus: the answer carries the id the command came with,
+/// and a command nobody is waiting on gets none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_with_an_id_is_answered_under_that_id() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut outcomes = bus(port, "pollen")
+        .await
+        .subscribe(&topics.outcome(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+    let b = bus(port, "heartwood-3").await;
+    let (mut svc, _state) = service(dir.path(), &topics);
+    let now = Ts(1_000);
+    warm_up(&mut svc, &b, now).await;
+
+    let open = |id: &str| Incoming {
+        topic: topics.hub_cmd(),
+        payload: v1::Command {
+            command_id: id.to_owned(),
+            ..v1::Command::from(Command::OpenValve {
+                valve: ValveId(1),
+                duration_s: 5 * MINUTE,
+                source: CommandSource::User,
+            })
+        }
+        .encode_to_vec(),
+    };
+    // Opens the valve; automation's own command, so nobody is told.
+    svc.receive(&b, now, &open("")).await.expect("automation");
+    // The same valve, asked for by a person while it is already open.
+    svc.receive(&b, now, &open("cmd-1")).await.expect("person");
+
+    let msg = tokio::time::timeout(PATIENCE, outcomes.recv())
+        .await
+        .expect("an outcome should be published")
+        .expect("bus open");
+    let got = v1::CommandOutcome::decode(msg.payload.as_slice()).expect("decode");
+    assert_eq!(got.command_id, "cmd-1");
+    assert!(!got.ok);
+    assert_eq!(got.reason.as_deref(), Some("already_open"));
 }

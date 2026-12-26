@@ -24,12 +24,13 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use rustls::pki_types::ServerName;
-use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
+use tendrix_hub_common::bus::{stamp_command, Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, paths, shutdown, telemetry, watchdog, Topics};
 use tendrix_pollen::downlink::{Accepted, Downlink};
 use tendrix_pollen::link::{Link, ToHub, Upload};
 use tendrix_pollen::tls;
+use tendrix_pollen_svc::waiting::Waiting;
 use tendrix_pollen_svc::{pin, relay};
 use tendrix_rings::Rings;
 use tokio::sync::mpsc;
@@ -208,10 +209,24 @@ async fn hub_side(
     var: PathBuf,
 ) {
     let clock = SystemClock;
+    let mut waiting = Waiting::default();
+    let mut every_second = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
+            _ = every_second.tick() => {
+                let now = clock.now().0;
+                for id in waiting.overdue(now) {
+                    warn!(command = %id, "nothing on this hub answered a command");
+                    report(&uploads, &id, relay::outcome(&id, now, Err("no_answer")));
+                }
+            }
             Some(msg) = inbox.recv() => {
-                if let Some(state) = relay::state_for_canopy(&topics, &msg) {
+                if let Some(o) = relay::outcome_from(&topics, &msg) {
+                    if waiting.answered(&o.command_id) {
+                        let result = if o.ok { Ok(()) } else { Err(o.reason()) };
+                        report(&uploads, &o.command_id, relay::outcome(&o.command_id, o.at, result));
+                    }
+                } else if let Some(state) = relay::state_for_canopy(&topics, &msg) {
                     if relay::room_for_state(uploads.capacity(), uploads.max_capacity()) {
                         let _ = uploads.try_send(Upload::State(state));
                     }
@@ -227,7 +242,7 @@ async fn hub_side(
             }
             Some(item) = to_hub.recv() => match item {
                 ToHub::Command(bytes) => {
-                    act_on(&bus, &topics, &mut downlink, &uploads, &var, &bytes, clock.now().0).await;
+                    act_on(&bus, &topics, &mut downlink, &mut waiting, &uploads, &var, &bytes, clock.now().0).await;
                 }
                 ToHub::Outlook(bytes) => {
                     // `publish_raw`, not `publish_weather`: the bytes
@@ -248,11 +263,23 @@ async fn hub_side(
     }
 }
 
-/// A command from Canopy: verified, forwarded, and reported on.
+/// Tells Canopy what became of a command.
+fn report(uploads: &mpsc::Sender<Upload>, id: &str, event: tendrix_genome::v1::CloudEvent) {
+    if uploads.try_send(Upload::Event(event)).is_err() {
+        warn!(command = %id, "the upload queue is full; outcome dropped");
+    }
+}
+
+/// A command from Canopy: verified and forwarded.
+///
+/// Forwarding is not an outcome. Heartwood or Cambium reports that on
+/// `hub/outcome`; only what stops here is answered here.
+#[allow(clippy::too_many_arguments)]
 async fn act_on(
     bus: &Bus,
     topics: &Topics,
     downlink: &mut Downlink,
+    waiting: &mut Waiting,
     uploads: &mpsc::Sender<Upload>,
     var: &std::path::Path,
     raw: &[u8],
@@ -285,12 +312,18 @@ async fn act_on(
             let id = routed.command_id.clone();
             let topic = relay::command_topic(topics, routed.topic);
             match bus
-                .publish_raw(&topic, routed.payload, Qos::AtLeastOnce, false)
+                .publish_raw(
+                    &topic,
+                    stamp_command(routed.payload, &id),
+                    Qos::AtLeastOnce,
+                    false,
+                )
                 .await
             {
                 Ok(()) => {
                     info!(command = %id, %topic, "forwarded a command");
-                    (id.clone(), relay::outcome(&id, now, Ok(())))
+                    waiting.forwarded(&id, now);
+                    return;
                 }
                 Err(e) => {
                     // The ACL refusing this is SAF-001 working, so it
@@ -311,9 +344,7 @@ async fn act_on(
             (id, event)
         }
     };
-    if uploads.try_send(Upload::Event(event)).is_err() {
-        warn!(command = %id, "the upload queue is full; outcome dropped");
-    }
+    report(uploads, &id, event);
 }
 
 fn read(path: &std::path::Path) -> anyhow::Result<String> {

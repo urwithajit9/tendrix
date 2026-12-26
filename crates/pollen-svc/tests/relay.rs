@@ -13,7 +13,8 @@ use tendrix_genome::v1 as pb;
 use tendrix_hub_common::bus::Incoming;
 use tendrix_hub_common::Topics;
 use tendrix_pollen_svc::relay::{
-    command_topic, event_for_canopy, outcome, room_for_state, state_for_canopy, subscriptions,
+    command_topic, event_for_canopy, outcome, outcome_from, room_for_state, state_for_canopy,
+    subscriptions,
 };
 
 const SITE: &str = "home-1";
@@ -205,5 +206,45 @@ fn state_never_takes_the_room_alarms_need() {
     assert!(
         !room_for_state(64, 256),
         "a quarter of the queue is the least to keep for alarms"
+    );
+}
+
+// --- the hub's own answer (CLD-031) ---------------------------------------
+
+#[test]
+fn an_outcome_is_subscribed_to_and_read_only_from_its_own_topic() {
+    let t = topics();
+    assert!(subscriptions(&t).contains(&t.outcome()));
+    let o = pb::CommandOutcome {
+        command_id: "cmd-1".to_owned(),
+        at: 100,
+        ok: false,
+        reason: Some("daily_limit".to_owned()),
+    };
+    let on_topic = on(t.outcome(), o.encode_to_vec());
+    assert_eq!(outcome_from(&t, &on_topic), Some(o.clone()));
+    assert!(event_for_canopy(&t, &on_topic).is_none());
+    assert!(outcome_from(&t, &on(t.notify(), o.encode_to_vec())).is_none());
+}
+
+/// The id is the envelope's, which the signature covers; one already inside
+/// the command does not survive, and the command itself is unchanged.
+#[test]
+fn a_forwarded_command_carries_the_id_canopy_signed() {
+    let command = pb::CambiumCommand {
+        at: 7,
+        command_id: "not-this-one".to_owned(),
+        kind: Some(pb::cambium_command::Kind::Resume(
+            pb::cambium_command::Resume {},
+        )),
+    };
+    let sent = tendrix_hub_common::bus::stamp_command(command.encode_to_vec(), "cmd-1");
+    assert_eq!(on(String::new(), sent.clone()).command_id(), "cmd-1");
+    assert_eq!(
+        pb::CambiumCommand::decode(sent.as_slice()),
+        Ok(pb::CambiumCommand {
+            command_id: "cmd-1".to_owned(),
+            ..command
+        })
     );
 }

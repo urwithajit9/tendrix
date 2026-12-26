@@ -241,6 +241,7 @@ pub fn water_request(zone: tendrix_seed::ZoneId, now: Ts, run_s: Secs) -> Vec<u8
 
     v1::CambiumCommand {
         at: now.0,
+        command_id: String::new(),
         kind: Some(v1::cambium_command::Kind::WaterNow(
             v1::cambium_command::WaterNow {
                 zone: Some(v1::ZoneId {

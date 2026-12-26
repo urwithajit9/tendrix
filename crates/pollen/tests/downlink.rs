@@ -24,6 +24,7 @@ fn canopy() -> Signer {
 fn signed(signer: &Signer, id: &str, not_after: u64) -> Vec<u8> {
     let command = pb::CambiumCommand {
         at: NOW,
+        command_id: String::new(),
         kind: Some(pb::cambium_command::Kind::WaterNow(
             pb::cambium_command::WaterNow {
                 zone: Some(pb::ZoneId { value: 1 }),
@@ -79,6 +80,7 @@ fn a_safety_reset_goes_to_heartwood_instead() {
 
     let command = pb::Command {
         at: NOW,
+        command_id: String::new(),
         kind: Some(pb::command::Kind::ResetLockout(pb::ResetLockout {})),
     }
     .encode_to_vec();

@@ -251,6 +251,7 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
         "safety_reset" => {
             let command = pb::Command {
                 at,
+                command_id: String::new(),
                 kind: Some(pb::command::Kind::ResetLockout(pb::ResetLockout {})),
             };
             return Some((
@@ -263,6 +264,7 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
 
     let command = pb::CambiumCommand {
         at,
+        command_id: String::new(),
         kind: Some(kind),
     };
     Some((pb::signed_command::Target::Cambium, command.encode_to_vec()))

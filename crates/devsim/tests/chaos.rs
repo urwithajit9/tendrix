@@ -326,6 +326,7 @@ async fn drain_stem(sim: &mut Devsim, bus: &Bus, inbox: &mut Inbox, topics: &Top
 fn water_now(zone: ZoneId, at: u64) -> Vec<u8> {
     v1::CambiumCommand {
         at,
+        command_id: String::new(),
         kind: Some(v1::cambium_command::Kind::WaterNow(
             v1::cambium_command::WaterNow {
                 zone: Some(v1::ZoneId {

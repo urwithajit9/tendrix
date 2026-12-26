@@ -25,6 +25,7 @@ use tendrix_seed::SensorId;
 use tracing::{debug, error, info, warn};
 
 use crate::driver::StemDriver;
+use crate::outcome;
 use crate::reload::{Decision, ReloadGate};
 use crate::state::StateFile;
 
@@ -163,10 +164,15 @@ impl Service {
     /// # Errors
     /// If publishing fails. A failure to publish is not a reason to skip
     /// driving the hardware when the action is a *close*: see below.
-    pub async fn handle(&mut self, bus: &Bus, now: Ts, event: Event) -> anyhow::Result<()> {
+    pub async fn handle(
+        &mut self,
+        bus: &Bus,
+        now: Ts,
+        event: Event,
+    ) -> anyhow::Result<Vec<Action>> {
         let actions = self.heartwood.handle(now, event);
         if actions.is_empty() {
-            return Ok(());
+            return Ok(actions);
         }
         self.dirty = true;
 
@@ -200,6 +206,32 @@ impl Service {
 
         self.persist(now)?;
         self.publish_safety_state(bus, now).await;
+        Ok(actions)
+    }
+
+    /// Acts on a message from the bus, and answers it if it was a command
+    /// somebody is waiting on (CLD-031).
+    ///
+    /// # Errors
+    /// As [`Service::handle`].
+    pub async fn receive(&mut self, bus: &Bus, now: Ts, msg: &Incoming) -> anyhow::Result<()> {
+        let Some(event) = self.event_from(msg) else {
+            return Ok(());
+        };
+        let actions = self.handle(bus, now, event).await?;
+        let Event::Command(command) = event else {
+            return Ok(());
+        };
+        if let Some(verdict) = outcome::verdict(&command, &actions) {
+            let why = verdict.err().map(outcome::reason);
+            bus.publish_outcome(
+                &self.topics.outcome(),
+                &msg.command_id(),
+                now,
+                why.as_deref().map_or(Ok(()), Err),
+            )
+            .await;
+        }
         Ok(())
     }
 

@@ -120,6 +120,12 @@ impl Topics {
         self.join("hub/action")
     }
 
+    /// What became of a command somebody is waiting on (`CommandOutcome`).
+    #[must_use]
+    pub fn outcome(&self) -> String {
+        self.join("hub/outcome")
+    }
+
     #[must_use]
     pub fn cambium_cmd(&self) -> String {
         self.join("hub/cambium/cmd")

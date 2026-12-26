@@ -157,10 +157,8 @@ async fn run() -> anyhow::Result<()> {
                         error!(error = ?e, "handling a link event failed");
                     }
                 }
-                if let Some(event) = service.event_from(&msg) {
-                    if let Err(e) = service.handle(&bus, now, event).await {
-                        error!(error = ?e, "handling an event failed");
-                    }
+                if let Err(e) = service.receive(&bus, now, &msg).await {
+                    error!(error = ?e, "handling an event failed");
                 }
             }
             () = shutdown::requested() => {
