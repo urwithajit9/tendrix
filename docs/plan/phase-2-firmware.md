@@ -94,13 +94,18 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 - **Do:** probe power switching, median sampling, two-point calibration flow (air / water) via button + app later, VWC conversion.
 - **Done when:** [ ] 👤 readings in a pot track a reference (weighing method) within ±3 VWC points over a wet–dry cycle
 
-### P2-T07 — `fw-guard` ⬜
+### P2-T07 — `fw-guard` 🔄 (logic done; the image needs a board)
 - **Spec:** FW-040…042, HW-021…023 · **Depends on:** P2-T05 · **Size:** M · 🤖
 - **Done when:** [ ] wet → hub receives `LeakReading{wet:true}` < 1 s after contact (measured); [ ] beeps with no coordinator present
+- **Progress (22 Dec):** `fw-common::guard` decides what a Guard sends and when
+  it beeps, host-tested. Open: the image itself and both boxes above.
 
-### P2-T08 — `fw-leaf` ⬜
+### P2-T08 — `fw-leaf` 🔄 (conversions done; the image needs a board)
 - **Spec:** HW-010, HW-011 · **Depends on:** P2-T05 · **Size:** S · 🤖
 - **Done when:** [ ] SHT45 and VEML7700 readings delivered every 10 min
+- **Progress (22 Dec):** `fw-common::climate` converts both sensors' raw values
+  and `fw-common::wire` encodes the `ClimateReading`, host-tested. Open: the
+  I2C drivers and the image.
 
 ### P2-T09 — `fw-stem` ⬜
 - **Spec:** FW-050…058, HW-031…037, PRO-020…023 · **Depends on:** P2-T04 · **Size:** XL · 🤖 + 👤 bench
@@ -109,10 +114,20 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
   - [ ] Host-side unit tests for the lease table (renewal, expiry, replayed `seq`)
   - [ ] 👤 bench: unplug the hub mid-run → valve closes within the lease; firmware hang command → watchdog reset, outputs off < 2 s
 
-### P2-T10 — `fw-radio` + hub radio driver ⬜
+### P2-T10 — `fw-radio` + hub radio driver 🔄 (hub's decoding done; the serial service and the radio need a board)
 - **Spec:** FW-070…072, PRO-042 · **Depends on:** P2-T05, P1-T06 · **Size:** L · 🤖
 - **Do:** ESP-NOW ↔ USB-serial COBS bridge; `hub-common::radio` republishes to Vein.
 - **Done when:** [ ] Root and Guard telemetry appear on `dev/<id>/telemetry` on the hub
+- **Progress (22 Dec):** Genome has `RadioFrame` (PRO-042 now says what its
+  payload is: the node's `Telemetry`). `hub-common::radio` reassembles COBS
+  frames from the serial stream, bounded at 512 bytes, and turns each into a
+  publish on `dev/<id>/telemetry`. A payload in another device's name is
+  dropped, so one device cannot keep a Guard's heartbeat alive (SAF-026);
+  the node's bytes are passed on verbatim with the radio's RSSI appended, so
+  a newer node's fields survive. 11 tests, mutation-checked. Open: the
+  service that opens the port and publishes (it needs a serial crate past
+  `cargo deny`), `fw-radio` itself, and a `core-` tag for the firmware to
+  see `RadioFrame`.
 
 ### P2-T11 — Sprout Solo mode ⬜
 - **Spec:** FW-059…063, DEC-012 · **Depends on:** P1-T04, P2-T09, P3-T07 · **Size:** XL · 🤖

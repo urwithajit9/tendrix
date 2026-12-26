@@ -65,7 +65,7 @@ ValveAck     { at, seq, output, is_open: bool, fault: Option<OutputFault> }
 |---|---|---|
 | PRO-040 | Encrypted per peer (CCMP, LMK from pairing); unencrypted frames accepted only in pairing mode | M |
 | PRO-041 | Coordinator ACKs with `seq`; the node retries once (FW-003) | M |
-| PRO-042 | Grove radio ↔ hub: COBS-framed `RadioFrame { device_id, rssi, payload }` over USB-serial at 921,600 baud | M |
+| PRO-042 | Grove radio ↔ hub: COBS-framed `RadioFrame { device_id, rssi, payload }` over USB-serial at 921,600 baud. `device_id` is the paired peer the frame came from; `payload` is that node's Genome `Telemetry`, which the hub republishes only if its `device_id` agrees | M |
 
 ## 6.6 Provisioning
 
