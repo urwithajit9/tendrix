@@ -123,6 +123,30 @@ pub enum BusError {
     },
 }
 
+/// The one field `Command` and `CambiumCommand` share. Read on its own because
+/// their other fields clash: a zone configuration does not decode as a
+/// `Command`, and its id would be lost with it.
+#[derive(Clone, PartialEq, prost::Message)]
+struct CommandStamp {
+    #[prost(string, tag = "2")]
+    command_id: String,
+}
+
+/// Puts `command_id` on an encoded `Command` or `CambiumCommand`.
+///
+/// Appended rather than re-encoded: protobuf takes the last value of a field,
+/// and a field this build does not know survives.
+#[must_use]
+pub fn stamp_command(mut command: Vec<u8>, command_id: &str) -> Vec<u8> {
+    command.extend(
+        CommandStamp {
+            command_id: command_id.to_owned(),
+        }
+        .encode_to_vec(),
+    );
+    command
+}
+
 /// A message as it arrived. The payload is decoded on demand so a service can
 /// log and drop something malformed rather than have the bus decide for it.
 #[derive(Debug, Clone)]
@@ -154,6 +178,15 @@ impl Incoming {
     /// If the payload is not a decodable, valid `Command`.
     pub fn command(&self) -> Result<Command, BusError> {
         self.decode::<v1::Command, Command>("Command")
+    }
+
+    /// The id to report an outcome under ([`Bus::publish_outcome`]). Empty if
+    /// this is not a command, or nobody is waiting for its answer.
+    #[must_use]
+    pub fn command_id(&self) -> String {
+        CommandStamp::decode(self.payload.as_slice())
+            .map(|s| s.command_id)
+            .unwrap_or_default()
     }
 
     /// # Errors
@@ -366,6 +399,35 @@ impl Bus {
     ) -> Result<(), BusError> {
         self.publish_proto(topic, &v1::Action::from(*action), qos, retain)
             .await
+    }
+
+    /// Says what became of a command, to whoever sent it (`hub/outcome`).
+    ///
+    /// Nothing is published without a `command_id`: a tick of the rules engine
+    /// has nobody waiting. A failure is logged and not returned, because the
+    /// command itself is settled either way and Pollen reports the silence.
+    pub async fn publish_outcome(
+        &self,
+        topic: &str,
+        command_id: &str,
+        at: Ts,
+        result: Result<(), &str>,
+    ) {
+        if command_id.is_empty() {
+            return;
+        }
+        let outcome = v1::CommandOutcome {
+            command_id: command_id.to_owned(),
+            at: at.0,
+            ok: result.is_ok(),
+            reason: result.err().map(ToOwned::to_owned),
+        };
+        if let Err(e) = self
+            .publish_proto(topic, &outcome, Qos::AtLeastOnce, false)
+            .await
+        {
+            warn!(error = %e, command = %command_id, "could not report an outcome");
+        }
     }
 
     /// Publishes an outlook, stamped with when it was forecast.

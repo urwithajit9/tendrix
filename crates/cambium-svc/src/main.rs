@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use tendrix_cambium::{Cambium, SiteConfig as CambiumSite};
 use tendrix_cambium_svc::quiet::{NotificationQueue, QuietHours};
-use tendrix_cambium_svc::service::{self, Service, HEARTBEAT_S, TICK_S};
+use tendrix_cambium_svc::service::{Service, HEARTBEAT_S, TICK_S};
 use tendrix_cambium_svc::store::Store;
 use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
@@ -112,10 +112,11 @@ async fn run() -> anyhow::Result<()> {
             }
             Some(msg) = inbox.recv() => {
                 let now = clock.now();
-                if let Some(cmd) = service::command_from(&topics, &msg) {
-                    if let Err(e) = service.apply(&bus, now, cmd).await {
-                        error!(error = ?e, "applying a command failed");
-                    }
+                let was_command = service.receive(&bus, now, &msg).await.unwrap_or_else(|e| {
+                    error!(error = ?e, "applying a command failed");
+                    true
+                });
+                if was_command {
                     // Act on it now rather than at the next minute.
                     if let Err(e) = service.tick(&bus, now).await {
                         error!(error = ?e, "tick after a command failed");

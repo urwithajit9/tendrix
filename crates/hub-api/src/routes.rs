@@ -419,6 +419,7 @@ async fn publish_cambium(
     let now = state.now();
     let msg = v1::CambiumCommand {
         at: now.0,
+        command_id: String::new(),
         kind: Some(kind),
     };
     state
@@ -635,6 +636,7 @@ async fn reset_lockout(
     let now = state.now();
     let msg = v1::Command {
         at: now.0,
+        command_id: String::new(),
         kind: Some(v1::command::Kind::ResetLockout(v1::ResetLockout {})),
     };
     state

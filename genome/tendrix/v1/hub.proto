@@ -106,6 +106,11 @@ message CloudEvent {
 // Canopy minted and signed, so a result can be put back against the row
 // that asked for it — without it the cloud knows a valve opened but not
 // whether it was the opening somebody requested.
+//
+// On the hub it travels on `hub/outcome`, from the service that settled the
+// command (Heartwood or Cambium) to Pollen. `ok` means it was carried out,
+// never only that it was passed on. `reason` is a RejectReason in lower case
+// (`daily_limit`), or a word of the service that refused (spec 06 §6.7).
 message CommandOutcome {
   string command_id = 1;
   uint64 at = 2;
@@ -162,6 +167,9 @@ enum CommandSource {
 
 message Command {
   uint64 at = 1;
+  // Whoever sees this command through reports a CommandOutcome under this id
+  // on `hub/outcome`. Empty when nobody is waiting for an answer.
+  string command_id = 2;
   oneof kind {
     OpenValve open_valve = 10;
     CloseValve close_valve = 11;
@@ -442,6 +450,9 @@ message CambiumCommand {
     bool away = 1;
   }
   uint64 at = 1;
+  // As `Command.command_id`, and the same field number on purpose: Pollen
+  // stamps either message without having to know which one it holds.
+  string command_id = 2;
   oneof kind {
     ZoneConfig set_zone_config = 10;
     SetMode set_mode = 11;

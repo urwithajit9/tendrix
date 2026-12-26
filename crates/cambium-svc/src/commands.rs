@@ -115,6 +115,7 @@ mod tests {
     fn wrap(kind: v1::cambium_command::Kind) -> v1::CambiumCommand {
         v1::CambiumCommand {
             at: 0,
+            command_id: String::new(),
             kind: Some(kind),
         }
     }
@@ -185,7 +186,12 @@ mod tests {
     #[test]
     fn a_malformed_command_is_refused_not_guessed() {
         // No variant set.
-        assert!(SiteCommand::try_from(v1::CambiumCommand { at: 0, kind: None }).is_err());
+        assert!(SiteCommand::try_from(v1::CambiumCommand {
+            at: 0,
+            command_id: String::new(),
+            kind: None
+        })
+        .is_err());
         // Missing zone.
         assert!(
             SiteCommand::try_from(wrap(v1::cambium_command::Kind::Approve(

@@ -233,6 +233,7 @@ impl From<Command> for v1::Command {
         };
         Self {
             at: 0,
+            command_id: String::new(),
             kind: Some(kind),
         }
     }

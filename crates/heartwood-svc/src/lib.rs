@@ -9,9 +9,11 @@
 //!
 //! * [`driver`] — leases, renewals, ACK retries (HUB-005…007). Pure, so the
 //!   timing rules are testable without a broker.
+//! * [`outcome`] — what a person is told became of their command (CLD-031).
 //! * [`state`] — atomic persistence and restore (HUB-012, SAF-010).
 
 pub mod driver;
+pub mod outcome;
 pub mod reload;
 pub mod service;
 pub mod state;

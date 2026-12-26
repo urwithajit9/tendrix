@@ -1022,7 +1022,9 @@ for line in sys.stdin:
 
     if [ "$HUB_LIVE" = "1" ]; then
         # The control: a real command, signed by Canopy with this site's
-        # key, reaches Cambium's topic, and Pollen's outcome closes it.
+        # key, reaches Cambium's topic, and the outcome published there
+        # closes it. No Cambium runs here, so this answers in its place:
+        # forwarding alone must never be reported as done (APP-021).
         hub_watch "$DEV/hub-good.txt" 20
         curl -sS --max-time 15 -o /tmp/canopy-smoke-body \
             -H "Host: ${SITE_HOST}" -H 'content-type: application/json' \
@@ -1030,7 +1032,23 @@ for line in sys.stdin:
             "http://127.0.0.1:${HTTP_PORT}/v1/sites/${SITE_ID}/zones/1/water" >/dev/null 2>&1
         GOOD_CMD="$(sed -n 's/.*"command_id":"\([^"]*\)".*/\1/p' /tmp/canopy-smoke-body)"
         status=""
+        # CommandOutcome { command_id = 1, at = 2, ok = 3 }
+        python3 -c 'import sys,time
+def v(n):
+    out = b""
+    while n > 127: out += bytes([n & 127 | 128]); n >>= 7
+    return out + bytes([n])
+i = sys.argv[1].encode()
+sys.stdout.buffer.write(b"\x0a" + v(len(i)) + i + b"\x10" + v(int(time.time())) + b"\x18\x01")' \
+            "$GOOD_CMD" > "$DEV/hub-outcome.bin"
+        answered=0
         for _ in $(seq 1 25); do
+            if [ "$answered" = "0" ] && [ -s "$DEV/hub-good.txt" ]; then
+                mosquitto_pub -h 127.0.0.1 -p "$HUB_MQTT_PORT" -q 1 \
+                    -u cambium -P "$(tok cambium)" -i smoke-answer-cb \
+                    -t "tendrix/${HUB_SITE}/hub/outcome" -f "$DEV/hub-outcome.bin" \
+                    >/dev/null 2>&1 && answered=1
+            fi
             curl -sS --max-time 10 -o /tmp/canopy-smoke-body \
                 -H "Host: ${SITE_HOST}" -H "Authorization: Bearer ${OWNER_ACCESS}" \
                 "http://127.0.0.1:${HTTP_PORT}/v1/commands/${GOOD_CMD}" >/dev/null 2>&1
@@ -1041,9 +1059,9 @@ for line in sys.stdin:
         wait "${WATCH_PIDS[@]}" 2>/dev/null
         if grep -qx "tendrix/${HUB_SITE}/hub/cambium/cmd" "$DEV/hub-good.txt" \
             && [ "$status" = "done" ]; then
-            ok "the running hub forwards a signed command and reports it done (HUB-053)"
+            ok "the running hub forwards a signed command and reports the answer (HUB-053)"
         else
-            no "the running hub forwards a signed command and reports it done (HUB-053)"
+            no "the running hub forwards a signed command and reports the answer (HUB-053)"
             note "hub saw: '$(tr '\n' ' ' < "$DEV/hub-good.txt")'; API status '${status:-nothing}'"
             note "pollen: $(plain_log | tail -2)"
         fi

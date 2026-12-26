@@ -155,6 +155,7 @@ async fn the_model_agrees_with_the_broker_on_every_case() {
     let topics = [
         t.hub_cmd(),
         t.hub_action(),
+        t.outcome(),
         t.cambium_cmd(),
         t.cambium_heartbeat(),
         t.notify(),

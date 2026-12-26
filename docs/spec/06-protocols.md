@@ -25,6 +25,7 @@ Prefix: `tendrix/<site_id>/`. QoS 1 unless noted. Payload: Genome protobuf.
 | `dev/<stem_id>/ack` | Stem | Heartwood | `ValveAck` | no |
 | `hub/cmd` | Cambium, hub-api, Pollen | Heartwood | `Command` | no |
 | `hub/action` | **Heartwood only** | Cambium, Rings, Pollen, hub-api | `Action` | no |
+| `hub/outcome` | Heartwood, Cambium | Pollen | `CommandOutcome`, for a command that came with a `command_id` | no |
 | `hub/cambium/cmd` | hub-api, Pollen, Graft | Cambium | `CambiumCommand` | no |
 | `hub/cambium/heartbeat` | Cambium | Heartwood | `Heartbeat` (QoS 0) | no |
 | `hub/zone/<zone_id>/state` | Cambium | hub-api, Pollen | `ZoneState` | yes |
@@ -40,6 +41,7 @@ Prefix: `tendrix/<site_id>/`. QoS 1 unless noted. Payload: Genome protobuf.
 | PRO-031 | Devices may publish only to their own `dev/<own_id>/…` topics and subscribe only to `dev/<own_id>/cmd` | M |
 | PRO-032 | Pollen and hub-api may publish to `hub/cmd` and `hub/cambium/cmd`, never to `dev/+/cmd` | M |
 | PRO-033 | Anonymous clients are rejected; listener on :1883 bound to localhost only | M |
+| PRO-034 | Only Heartwood and Cambium may publish to `hub/outcome` | M |
 
 ## 6.4 Valve leases (Heartwood ↔ Stem)
 
@@ -93,8 +95,17 @@ restricts each certificate to its own site prefix.
 | Topic | Direction | Content |
 |---|---|---|
 | `up/telemetry` | device → cloud | batched `TelemetryBatch` |
-| `up/event` | device → cloud | `Action`, `Notification`, `SafetyState` |
+| `up/event` | device → cloud | `Action`, `Notification`, `SafetyState`, `CommandOutcome` |
 | `up/state` | device → cloud | `ZoneState` snapshots (retained per zone) |
 | `down/cmd` | cloud → device | `SignedCommand { command_id, command, not_after, target, sig }` (Ed25519, Canopy key; the signature covers every other field, DEC-030) |
 | `down/weather` | cloud → device | `WeatherOutlook` (retained) |
 | `down/config` | cloud → device | `SiteConfigUpdate` (zones, profiles), signed |
+
+A `CommandOutcome` is `ok` only when the command was carried out; being passed
+on is not an outcome. Its `reason` is one of:
+
+* Heartwood: a `RejectReason` in lower case, such as `daily_limit` or `frost`.
+* Cambium: `unknown_zone`, `invalid`, `not_stored`.
+* Pollen: `no_answer` after 10 s of silence (the command may still have been
+  carried out), `not_delivered`, `not_persisted`, or why it refused the message:
+  `signature`, `expired`, `window_too_long`, `already_seen`, `unknown_target`.

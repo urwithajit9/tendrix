@@ -33,7 +33,7 @@ All app work runs against devsim + local Canopy until real devices exist.
 ### P4-T04 — Home and zone detail ⬜
 - **Spec:** APP-006, APP-007, APP-021, APP-024 · **Depends on:** P4-T02 · **Size:** L · 🤖
 - **Done when:** [ ] charts with target band; [ ] Water now shows the real Heartwood result, including rejections in plain language
-- **Needs from Canopy first (14 Dec):** [x] live zone and safety state in `GET /sites/{id}` (DEVELOPMENT.md finding 61); [ ] the real result of a command: `done` today means that the hub passed it on, not that Heartwood opened the valve (APP-021); [ ] the zone's sensors in the API: `zone.sensor_ids` is in the database and not in `wire::Zone`, so a client cannot ask for a zone's moisture chart.
+- **Needs from Canopy first (14 Dec):** [x] live zone and safety state in `GET /sites/{id}` (DEVELOPMENT.md finding 61); [x] the real result of a command: Heartwood or Cambium answers on `hub/outcome`, and `done` means it was carried out (APP-021); [x] the zone's sensors in the API: `sensor_ids` on `wire::Zone`.
 
 ### P4-T05 — Zone wizard ⬜
 - **Spec:** APP-005 · **Depends on:** P4-T04 · **Size:** L · 🤖

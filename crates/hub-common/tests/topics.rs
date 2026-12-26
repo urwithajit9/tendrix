@@ -46,6 +46,7 @@ fn every_topic_in_the_spec_table_is_built() {
     // Hub topics.
     assert_eq!(t.hub_cmd(), "tendrix/home-1/hub/cmd");
     assert_eq!(t.hub_action(), "tendrix/home-1/hub/action");
+    assert_eq!(t.outcome(), "tendrix/home-1/hub/outcome");
     assert_eq!(t.cambium_cmd(), "tendrix/home-1/hub/cambium/cmd");
     assert_eq!(
         t.cambium_heartbeat(),

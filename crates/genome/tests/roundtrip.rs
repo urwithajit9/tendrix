@@ -397,6 +397,7 @@ fn decisions_survive() {
 fn an_id_that_does_not_fit_is_refused() {
     let wire = v1::Command {
         at: 0,
+        command_id: String::new(),
         kind: Some(v1::command::Kind::CloseValve(v1::CloseValve {
             valve: Some(v1::ValveId { value: 65_536 }),
         })),
@@ -412,6 +413,7 @@ fn an_id_that_does_not_fit_is_refused() {
     // The boundary itself is valid.
     let wire = v1::Command {
         at: 0,
+        command_id: String::new(),
         kind: Some(v1::command::Kind::CloseValve(v1::CloseValve {
             valve: Some(v1::ValveId { value: 65_535 }),
         })),
@@ -427,7 +429,12 @@ fn an_id_that_does_not_fit_is_refused() {
 /// A truncated or newer-build message can arrive with no oneof variant set.
 #[test]
 fn an_empty_oneof_is_refused() {
-    assert!(Command::try_from(v1::Command { at: 0, kind: None }).is_err());
+    assert!(Command::try_from(v1::Command {
+        at: 0,
+        command_id: String::new(),
+        kind: None
+    })
+    .is_err());
     assert!(Action::try_from(v1::Action { at: 0, kind: None }).is_err());
     assert!(Alarm::try_from(v1::Alarm {
         locks_out: false,
@@ -443,6 +450,7 @@ fn an_empty_oneof_is_refused() {
 fn a_missing_submessage_is_refused() {
     let wire = v1::Command {
         at: 0,
+        command_id: String::new(),
         kind: Some(v1::command::Kind::OpenValve(v1::OpenValve {
             valve: None,
             duration_s: 60,

@@ -62,6 +62,17 @@ impl core::fmt::Debug for Service {
     }
 }
 
+/// What became of a [`SiteCommand`], as far as Cambium can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    Done,
+    Refused(&'static str),
+    /// Only Heartwood knows whether a valve opens, so it answers.
+    AskedHeartwood,
+}
+
+const UNKNOWN_ZONE: &str = "unknown_zone";
+
 impl Service {
     #[must_use]
     pub fn new(
@@ -145,7 +156,7 @@ impl Service {
                 debug!(?cmd, "site is on hold; not asking Heartwood");
                 continue;
             }
-            self.send_command(bus, &cmd).await;
+            self.send_command(bus, &cmd, "").await;
         }
         for n in core::mem::take(&mut self.pending)
             .into_iter()
@@ -190,8 +201,14 @@ impl Service {
         }
     }
 
-    async fn send_command(&self, bus: &Bus, cmd: &Command) {
-        let payload = v1::Command::from(*cmd).encode_to_vec();
+    /// `command_id` is the person's request this carries out, or empty for the
+    /// engine's own.
+    async fn send_command(&self, bus: &Bus, cmd: &Command, command_id: &str) {
+        let payload = v1::Command {
+            command_id: command_id.to_owned(),
+            ..v1::Command::from(*cmd)
+        }
+        .encode_to_vec();
         if let Err(e) = bus
             .publish_raw(&self.topics.hub_cmd(), payload, Qos::AtLeastOnce, false)
             .await
@@ -263,11 +280,52 @@ impl Service {
         Ok(())
     }
 
+    /// Takes a message from `hub/cambium/cmd`, acts on it, and answers whoever
+    /// is waiting (CLD-031). Returns whether it was one.
+    ///
+    /// # Errors
+    /// If the store cannot be written.
+    pub async fn receive(&mut self, bus: &Bus, now: Ts, msg: &Incoming) -> anyhow::Result<bool> {
+        if msg.topic != self.topics.cambium_cmd() {
+            return Ok(false);
+        }
+        let id = msg.command_id();
+        let settled = match command_from(&self.topics, msg) {
+            Some(command) => self.apply_as(bus, now, command, &id).await,
+            None => Ok(Settled::Refused("invalid")),
+        };
+        let result = match &settled {
+            // Heartwood has the command now, and the id with it.
+            Ok(Settled::AskedHeartwood) => return Ok(true),
+            Ok(Settled::Done) => Ok(()),
+            Ok(Settled::Refused(why)) => Err(*why),
+            Err(_) => Err("not_stored"),
+        };
+        bus.publish_outcome(&self.topics.outcome(), &id, now, result)
+            .await;
+        settled.map(|_| true)
+    }
+
     /// Applies one request from the app, the API or a bridge (HUB-023).
     ///
     /// # Errors
     /// If the store cannot be written.
-    pub async fn apply(&mut self, bus: &Bus, now: Ts, command: SiteCommand) -> anyhow::Result<()> {
+    pub async fn apply(
+        &mut self,
+        bus: &Bus,
+        now: Ts,
+        command: SiteCommand,
+    ) -> anyhow::Result<Settled> {
+        self.apply_as(bus, now, command, "").await
+    }
+
+    async fn apply_as(
+        &mut self,
+        bus: &Bus,
+        now: Ts,
+        command: SiteCommand,
+        command_id: &str,
+    ) -> anyhow::Result<Settled> {
         match command {
             SiteCommand::SetZoneConfig(cfg) => {
                 // Checked before stored: a stored config the engine refuses
@@ -275,11 +333,17 @@ impl Service {
                 let zone = cfg.id;
                 if let Err(why) = self.cambium.set_zone_config((*cfg).clone()) {
                     warn!(%zone, %why, "zone configuration refused");
-                    return Ok(());
+                    return Ok(Settled::Refused("invalid"));
                 }
                 info!(%zone, "zone configuration changed");
                 self.store.save_zone(&cfg).await?;
                 self.publish_zone_state(bus, zone).await;
+            }
+            SiteCommand::SetMode { zone, .. } | SiteCommand::Approve { zone }
+                if self.cambium.zone_state(zone).is_none() =>
+            {
+                warn!(%zone, "a command for an unknown zone");
+                return Ok(Settled::Refused(UNKNOWN_ZONE));
             }
             SiteCommand::SetMode { zone, mode } => {
                 info!(%zone, ?mode, "mode changed");
@@ -301,7 +365,7 @@ impl Service {
                 // limit (SAF-033). Cambium cannot open a valve itself.
                 let Some(cfg) = self.cambium.zone_configs().find(|z| z.id == zone) else {
                     warn!(%zone, "water now for an unknown zone");
-                    return Ok(());
+                    return Ok(Settled::Refused(UNKNOWN_ZONE));
                 };
                 let cmd = Command::OpenValve {
                     valve: cfg.valve,
@@ -309,14 +373,15 @@ impl Service {
                     source: CommandSource::User,
                 };
                 info!(%zone, duration_s, "watering on request");
-                self.send_command(bus, &cmd).await;
+                self.send_command(bus, &cmd, command_id).await;
+                return Ok(Settled::AskedHeartwood);
             }
             SiteCommand::Hold { until } => {
                 info!(?until, "site on hold");
                 self.hold_until = Some(until.unwrap_or(Ts(0)));
                 self.store.set_hold(self.hold_until).await?;
                 // Stop anything running now, through Heartwood (PRD-012).
-                self.send_command(bus, &Command::CloseAll).await;
+                self.send_command(bus, &Command::CloseAll, "").await;
             }
             SiteCommand::Resume => {
                 info!("hold released");
@@ -329,7 +394,7 @@ impl Service {
                 self.store.set_away(away).await?;
             }
         }
-        Ok(())
+        Ok(Settled::Done)
     }
 
     /// Feeds a message from the bus in. Returns `true` if it was a new soil

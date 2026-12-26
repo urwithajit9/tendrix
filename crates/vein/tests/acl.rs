@@ -161,6 +161,22 @@ fn only_heartwood_may_publish_actions_and_safety_state() {
     }
 }
 
+/// An outcome is what a person is told about their command, so only the two
+/// services that settle commands may state one — least of all Pollen, which
+/// would then be able to answer itself (PRO-034).
+#[test]
+fn only_the_services_that_settle_a_command_may_report_its_outcome() {
+    let t = topics();
+    for s in [Service::Heartwood, Service::Cambium] {
+        allowed(&service(s), &t.outcome(), Access::Write);
+    }
+    for s in everyone_but_heartwood().filter(|s| *s != Service::Cambium) {
+        denied(&service(s), &t.outcome(), Access::Write);
+    }
+    denied(&device("stem-7c21"), &t.outcome(), Access::Write);
+    allowed(&service(Service::Pollen), &t.outcome(), Access::Read);
+}
+
 /// Reading them is fine and necessary: Cambium keeps its view of the garden in
 /// sync from Heartwood's actions (spec 02 §2.4).
 #[test]

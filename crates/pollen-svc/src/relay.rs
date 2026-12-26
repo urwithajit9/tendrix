@@ -23,6 +23,7 @@ pub fn subscriptions(topics: &Topics) -> Vec<String> {
         topics.notify(),
         topics.safety_state(),
         topics.any_zone_state(),
+        topics.outcome(),
     ]
 }
 
@@ -44,6 +45,17 @@ pub fn event_for_canopy(topics: &Topics, msg: &Incoming) -> Option<pb::CloudEven
         return None;
     };
     Some(pb::CloudEvent { event: Some(event) })
+}
+
+/// What Heartwood or Cambium says became of a command, or `None` if this is
+/// not that. Not one of [`event_for_canopy`]'s: it goes up only if the command
+/// is still waited for ([`crate::waiting`]).
+#[must_use]
+pub fn outcome_from(topics: &Topics, msg: &Incoming) -> Option<pb::CommandOutcome> {
+    if msg.topic != topics.outcome() {
+        return None;
+    }
+    decode(&msg.payload)
 }
 
 /// A zone's state for `up/state` (spec 06 §6.7), or `None` if this is not one.

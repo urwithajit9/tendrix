@@ -20,7 +20,7 @@ use tendrix_cambium_svc::quiet::{NotificationQueue, QuietHours};
 use tendrix_cambium_svc::service::Service;
 use tendrix_cambium_svc::store::Store;
 use tendrix_genome::v1;
-use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Qos};
+use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Incoming, Qos};
 use tendrix_hub_common::Topics;
 use tendrix_seed::msg::{Command, CommandSource};
 use tendrix_seed::time::Ts;
@@ -650,6 +650,7 @@ fn only_a_valid_command_on_the_command_topic_is_decoded() {
 
     let good = v1::CambiumCommand {
         at: 100,
+        command_id: String::new(),
         kind: Some(v1::cambium_command::Kind::WaterNow(
             v1::cambium_command::WaterNow {
                 zone: Some(v1::ZoneId { value: 1 }),
@@ -684,6 +685,7 @@ fn only_a_valid_command_on_the_command_topic_is_decoded() {
     // something they did not ask for.
     let too_long = v1::CambiumCommand {
         at: 100,
+        command_id: String::new(),
         kind: Some(v1::cambium_command::Kind::WaterNow(
             v1::cambium_command::WaterNow {
                 zone: Some(v1::ZoneId { value: 1 }),
@@ -698,5 +700,99 @@ fn only_a_valid_command_on_the_command_topic_is_decoded() {
         ),
         None,
         "an out-of-range manual run was accepted"
+    );
+}
+
+/// CLD-031: each request is answered under its own id, and only by the
+/// service that knows. "Water now" is Heartwood's to answer, so Cambium passes
+/// the id on and says nothing itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_is_answered_by_whoever_settles_it() {
+    use v1::cambium_command::{Approve, Kind, SetMode, WaterNow};
+
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut svc = service(dir.path(), &topics).await;
+    let mut hw = heartwood(port, &topics).await;
+    let mut outcomes = bus(port, "pollen")
+        .await
+        .subscribe(&topics.outcome(), Qos::AtLeastOnce)
+        .await
+        .expect("subscribe");
+    let b = bus(port, "cambium").await;
+
+    let zone = |value| Some(v1::ZoneId { value });
+    let water = |z, duration_s| {
+        Kind::WaterNow(WaterNow {
+            zone: zone(z),
+            duration_s,
+        })
+    };
+    let mode = |z| {
+        Kind::SetMode(SetMode {
+            zone: zone(z),
+            mode: v1::Mode::Auto as i32,
+        })
+    };
+    // A zone configuration does not decode as a `Command`, so its id is the
+    // one most easily lost.
+    let mut unknown_plant = ZoneConfig::new(ZoneId(1), "Basil", "basil", ValveId(1));
+    unknown_plant.profile_key = "no_such_plant".into();
+
+    for (id, kind) in [
+        ("water", water(1, 300)),
+        ("water-unknown", water(9, 300)),
+        ("water-too-long", water(1, 3_600)),
+        ("mode", mode(1)),
+        ("mode-unknown", mode(9)),
+        ("approve-unknown", Kind::Approve(Approve { zone: zone(9) })),
+        (
+            "config-bad",
+            Kind::SetZoneConfig(v1::ZoneConfig::from(unknown_plant)),
+        ),
+    ] {
+        let msg = Incoming {
+            topic: topics.cambium_cmd(),
+            payload: v1::CambiumCommand {
+                at: 0,
+                command_id: id.to_owned(),
+                kind: Some(kind),
+            }
+            .encode_to_vec(),
+        };
+        assert!(svc.receive(&b, Ts(1_000), &msg).await.expect("receive"));
+    }
+
+    let asked = tokio::time::timeout(PATIENCE, hw.recv())
+        .await
+        .expect("Heartwood is asked")
+        .expect("bus open");
+    assert_eq!(
+        asked.command_id(),
+        "water",
+        "the id travels with the command"
+    );
+
+    let mut got = Vec::new();
+    for _ in 0..6 {
+        let msg = tokio::time::timeout(PATIENCE, outcomes.recv())
+            .await
+            .expect("an outcome")
+            .expect("bus open");
+        let o = v1::CommandOutcome::decode(msg.payload.as_slice()).expect("decode");
+        got.push((o.command_id, o.ok, o.reason.unwrap_or_default()));
+    }
+    let refused = |id: &str, why: &str| (id.to_owned(), false, why.to_owned());
+    assert_eq!(
+        got,
+        [
+            refused("water-unknown", "unknown_zone"),
+            refused("water-too-long", "invalid"),
+            ("mode".to_owned(), true, String::new()),
+            refused("mode-unknown", "unknown_zone"),
+            refused("approve-unknown", "unknown_zone"),
+            refused("config-bad", "invalid"),
+        ]
     );
 }
