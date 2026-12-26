@@ -112,6 +112,11 @@ pub struct Zone {
     pub heat_boost_at_c: f32,
     pub heat_boost_pct: f32,
     pub fallback: bool,
+    /// The sensors whose readings this zone waters by, for the app's chart
+    /// (APP-007). Read-only: the hub takes sensor N for zone N until the
+    /// zone wizard (APP-005) can assign them.
+    #[serde(default)]
+    pub sensor_ids: Vec<u32>,
     pub state: ZoneStateView,
 }
 
@@ -134,6 +139,7 @@ impl Zone {
             heat_boost_at_c: config.heat_boost_at_c,
             heat_boost_pct: config.heat_boost_pct,
             fallback: config.fallback,
+            sensor_ids: vec![u32::from(config.id.0)],
             state: ZoneStateView::new(state, config.stale_after_s, now),
         }
     }
