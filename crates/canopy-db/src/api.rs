@@ -46,6 +46,7 @@ pub struct ZoneRow {
     pub heat_boost_at_c: f64,
     pub heat_boost_pct: f64,
     pub fallback: bool,
+    pub sensor_ids: Vec<i32>,
     /// What the hub last said. Read by [`zones`] only.
     #[sqlx(default)]
     pub state: Option<Value>,
@@ -295,7 +296,7 @@ pub async fn zones(pool: &PgPool, site: Uuid) -> Result<Vec<ZoneRow>, DbError> {
     Ok(sqlx::query_as(
         "select hub_zone_id, name, profile_key, valve_output, mode, outdoor, windows,
                 pulse_s, soak_s, max_daily_s, expected_lpm, stale_after_s,
-                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, state
+                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, sensor_ids, state
          from zone where site_id = $1 order by hub_zone_id",
     )
     .bind(site)
@@ -359,7 +360,7 @@ pub async fn zone(pool: &PgPool, site: Uuid, hub_zone_id: i32) -> Result<Option<
     Ok(sqlx::query_as(
         "select hub_zone_id, name, profile_key, valve_output, mode, outdoor, windows,
                 pulse_s, soak_s, max_daily_s, expected_lpm, stale_after_s,
-                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback
+                rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, sensor_ids
          from zone where site_id = $1 and hub_zone_id = $2",
     )
     .bind(site)
@@ -424,8 +425,8 @@ pub async fn create_zone(
 ) -> Result<(), DbError> {
     sqlx::query(
         "insert into zone (site_id, hub_zone_id, name, profile_key, valve_output, mode,
-                           pulse_s, soak_s, max_daily_s)
-         values ($1,$2,$3,$4,$5,'watch',60,600,1800)",
+                           pulse_s, soak_s, max_daily_s, sensor_ids)
+         values ($1,$2,$3,$4,$5,'watch',60,600,1800,array[$2])",
     )
     .bind(site)
     .bind(hub_zone_id)

@@ -237,9 +237,25 @@ fn zone_view(z: &api::ZoneRow) -> wire::Zone {
         heat_boost_at_c: z.heat_boost_at_c as f32,
         heat_boost_pct: z.heat_boost_pct as f32,
         fallback: z.fallback,
+        sensor_ids: sensor_ids(z),
         // Configuration only, which is all a command to the hub may carry;
         // [`live_zone`] adds the rest.
         state: wire::ZoneStateView::default(),
+    }
+}
+
+/// A zone made before Canopy recorded sensors has none on file; its hub
+/// reads it from the sensor of the same number.
+fn sensor_ids(z: &api::ZoneRow) -> Vec<u32> {
+    let ids: Vec<u32> = z
+        .sensor_ids
+        .iter()
+        .filter_map(|&s| u32::try_from(s).ok())
+        .collect();
+    if ids.is_empty() {
+        u32::try_from(z.hub_zone_id).into_iter().collect()
+    } else {
+        ids
     }
 }
 

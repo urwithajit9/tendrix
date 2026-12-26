@@ -134,6 +134,55 @@ async fn a_site_comes_with_its_zones_devices_and_safety_state() {
     assert!(body["safety"].is_object(), "no safety state: {body}");
 }
 
+/// APP-007's chart needs to know whose readings to draw. Until the zone
+/// wizard (APP-005) assigns sensors, the hub feeds a zone from the sensor of
+/// the same number, and Canopy must say exactly that, not an empty list.
+#[tokio::test]
+async fn a_zone_names_the_sensor_its_hub_reads_it_from() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 2, "Basil").await;
+    // As a zone made before Canopy recorded sensors has it.
+    sqlx::query("update zone set sensor_ids = '{}' where site_id = $1")
+        .bind(g.site)
+        .execute(&api.pool)
+        .await
+        .expect("clear sensors");
+    let (status, body, _) = api
+        .post_as(
+            &format!("/v1/sites/{}/zones", g.site),
+            json!({ "id": 3, "name": "Aloe", "profile_key": "basil", "valve": 3 }),
+            &g.owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, body, _) = api.get_as(&format!("/v1/sites/{}", g.site), &g.owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["zones"][0]["sensor_ids"], json!([2]), "{body}");
+    assert_eq!(body["zones"][1]["sensor_ids"], json!([3]), "{body}");
+}
+
+/// A zone whose sensors are recorded (the demo site's are 11–13) reports
+/// those, so the chart and the hub's readings agree.
+#[tokio::test]
+async fn a_zone_with_recorded_sensors_reports_them() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    api.a_zone(g.site, 1, "Tomatoes").await;
+    sqlx::query("update zone set sensor_ids = '{11}' where site_id = $1")
+        .bind(g.site)
+        .execute(&api.pool)
+        .await
+        .expect("set sensors");
+
+    let (status, body, _) = api
+        .get_as(&format!("/v1/sites/{}/zones", g.site), &g.owner)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["sensor_ids"], json!([11]), "{body}");
+}
+
 /// What the hub last said, as the app's home screen needs it (APP-006).
 #[tokio::test]
 async fn a_site_shows_what_its_hub_last_said() {
