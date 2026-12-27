@@ -21,10 +21,11 @@ then in real homes.
 - **Do:** `nursery/` Python package in a new `tendrix-lab` repository (DEC-021): `pytest` fixtures for the hub (MQTT), relays and a reference scale; tests for every row in 10 §10.3; nightly GitHub Actions job on a self-hosted runner attached to the rig.
 - **Done when:** [ ] all HIL tests implemented and green
 
-### P5-T03 — Almanac to 30+ profiles 👤🤖 ⬜
+### P5-T03 — Almanac to 30+ profiles 👤🤖 🔄 (drafted; the review is 👤)
 - **Spec:** PRD-016 · **Depends on:** — · **Size:** M
 - **Do:** 🤖 draft profiles with sources; 👤 horticulture review; per-profile notes (substrate assumptions).
-- **Done when:** [ ] ≥ 30 profiles validated; [ ] sources listed in `crates/seed/ALMANAC.md`
+- **Done when:** [ ] ≥ 30 profiles validated; [x] sources listed in `crates/seed/ALMANAC.md`
+- **Progress (24 Dec):** 40 profiles, each with a source; a test fails for one without. The sources give watering in words, so every VWC range is our translation and waits for the review. Also fixed: Canopy's `GET /v1/almanac` read a table that only the demo data filled, so a real Canopy offered no plants; it now serves Seed's own table. The demo's zone 3 used `fern`, which no hub knows; it is `boston_fern`.
 
 ### P5-T04 — OTA end-to-end ⬜
 - **Spec:** FW-005, FW-006, SEC-004 · **Depends on:** P2-T04, P3-T06 · **Size:** L · 🤖

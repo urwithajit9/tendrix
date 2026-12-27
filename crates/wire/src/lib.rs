@@ -357,6 +357,17 @@ impl From<&tendrix_seed::almanac::PlantProfile> for Profile {
     }
 }
 
+impl Profile {
+    /// Every built-in profile, from the same table the hub decides with.
+    #[must_use]
+    pub fn builtin() -> Vec<Self> {
+        tendrix_seed::Almanac::builtin()
+            .iter()
+            .map(Self::from)
+            .collect()
+    }
+}
+
 /// CLD-031: a command is a request, not a result. Heartwood decides, and what
 /// it decided arrives as an `Action` — so the response carries an id to look
 /// the outcome up with rather than pretending the valve is open.

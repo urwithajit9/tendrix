@@ -66,7 +66,7 @@ zone(id, site_id, hub_zone_id, name, profile_key, valve_output, sensor_ids[], mo
      outdoor, windows jsonb, pulse_s, soak_s, max_daily_s, expected_lpm,
      stale_after_s, rain_skip_mm, heat_boost_at_c, heat_boost_pct, fallback, updated_at)
 plant_profile(id, key, site_id?, name, moisture_low, moisture_high, temp_min_c,
-              temp_max_c, humidity_min, humidity_max)  -- site_id NULL = built-in Almanac
+              temp_max_c, humidity_min, humidity_max)  -- a site's own; the built-ins are served from Seed
 reading_kind(code, name)                             -- the hub's codes, written down
 reading(time, site_id, sensor_id, kind, value)       -- hypertable, 1-day chunks
 reading_hourly(bucket, site_id, sensor_id, kind, avg_value, min_value, max_value, n)

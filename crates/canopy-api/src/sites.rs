@@ -561,14 +561,11 @@ pub async fn remove_member(
 }
 
 /// `GET /v1/almanac` — anybody signed in.
-pub async fn almanac(
-    State(state): State<AppState>,
-    _caller: Caller,
-) -> Result<Json<Vec<wire::Profile>>, Problem> {
-    let rows = api::profiles(&state.pool, None)
-        .await
-        .map_err(|e| failed("cannot read the almanac", &e))?;
-    Ok(Json(rows.iter().map(profile_view).collect()))
+///
+/// From the code, not the database: a table has to be filled by somebody, and
+/// a profile the hub does not know is a zone it refuses.
+pub async fn almanac(_caller: Caller) -> Json<Vec<wire::Profile>> {
+    Json(wire::Profile::builtin())
 }
 
 /// `POST /v1/sites/{id}/profiles` — owner.
@@ -602,19 +599,6 @@ pub async fn upsert_profile(
     )
     .await;
     Ok(StatusCode::CREATED)
-}
-
-fn profile_view(p: &api::ProfileRow) -> wire::Profile {
-    wire::Profile {
-        key: p.key.clone(),
-        name: p.name.clone(),
-        moisture_low: p.moisture_low as f32,
-        moisture_high: p.moisture_high as f32,
-        temp_min_c: p.temp_min_c.unwrap_or(0.0) as f32,
-        temp_max_c: p.temp_max_c.unwrap_or(0.0) as f32,
-        humidity_min: p.humidity_min.unwrap_or(0.0) as f32,
-        humidity_max: p.humidity_max.unwrap_or(0.0) as f32,
-    }
 }
 
 // --- shared ---------------------------------------------------------------

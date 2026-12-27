@@ -38,7 +38,7 @@ const SAMPLE_EVERY_MIN: i64 = 15;
 const ZONES: &[(i32, &str, &str, i32, i32, &str)] = &[
     (1, "Tomatoes", "tomato", 1, 11, "auto"),
     (2, "Basil", "basil", 2, 12, "ask"),
-    (3, "Ferns", "fern", 3, 13, "watch"),
+    (3, "Ferns", "boston_fern", 3, 13, "watch"),
 ];
 
 /// Devices: `(kind, name)`.
@@ -84,25 +84,6 @@ pub async fn demo(pool: &PgPool) -> Result<Uuid, DbError> {
     .bind(DEMO_ACCOUNT_ID)
     .execute(pool)
     .await?;
-
-    for (key, name, low, high) in [
-        ("tomato", "Tomato", 35.0, 65.0),
-        ("basil", "Basil", 40.0, 70.0),
-        ("fern", "Fern", 50.0, 80.0),
-    ] {
-        sqlx::query(
-            "insert into plant_profile (key, site_id, name, moisture_low, moisture_high)
-             values ($1, null, $2, $3, $4)
-             on conflict (key) where site_id is null
-             do update set name = excluded.name",
-        )
-        .bind(key)
-        .bind(name)
-        .bind(low)
-        .bind(high)
-        .execute(pool)
-        .await?;
-    }
 
     for (hub_id, name, profile, valve, sensor, mode) in ZONES {
         sqlx::query(

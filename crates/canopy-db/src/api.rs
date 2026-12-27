@@ -79,18 +79,6 @@ pub struct PointRow {
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub struct ProfileRow {
-    pub key: String,
-    pub name: String,
-    pub moisture_low: f64,
-    pub moisture_high: f64,
-    pub temp_min_c: Option<f64>,
-    pub temp_max_c: Option<f64>,
-    pub humidity_min: Option<f64>,
-    pub humidity_max: Option<f64>,
-}
-
-#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CommandRow {
     pub id: Uuid,
     pub created_at: OffsetDateTime,
@@ -574,26 +562,6 @@ pub async fn audit(
 }
 
 // --- profiles -------------------------------------------------------------
-
-/// The Almanac: built-in profiles, plus this site's own where it has
-/// overridden one.
-///
-/// # Errors
-/// If the query fails.
-pub async fn profiles(pool: &PgPool, site: Option<Uuid>) -> Result<Vec<ProfileRow>, DbError> {
-    Ok(sqlx::query_as(
-        "select distinct on (key)
-                key, name, moisture_low, moisture_high, temp_min_c, temp_max_c,
-                humidity_min, humidity_max
-         from plant_profile
-         where site_id is null or site_id = $1
-         -- a site's own profile wins over the built-in of the same key
-         order by key, (site_id is null)",
-    )
-    .bind(site)
-    .fetch_all(pool)
-    .await?)
-}
 
 /// # Errors
 /// If the write fails.
