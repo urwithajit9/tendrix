@@ -54,6 +54,8 @@ pub const PATHS: &[(&str, &str, &str)] = &[
     ("delete", "/v1/sites/{id}/members/{account}", "owner"),
     ("get", "/v1/almanac", "any"),
     ("get", "/v1/commands/{id}", "issuer"),
+    ("put", "/v1/push-tokens", "any"),
+    ("delete", "/v1/push-tokens", "any"),
     ("get", "/v1/openapi.json", "—"),
 ];
 
@@ -78,6 +80,8 @@ pub const PATHS: &[(&str, &str, &str)] = &[
     wire::ModeRequest,
     wire::HoldRequest,
     wire::ResetRequest,
+    wire::PushPlatform,
+    wire::PushTokenRequest,
 )))]
 struct Schemas;
 

@@ -48,6 +48,7 @@ async fn the_migrations_apply_to_an_empty_database() {
         "device",
         "event",
         "plant_profile",
+        "push",
         "push_token",
         "reading",
         "reading_kind",

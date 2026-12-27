@@ -1,8 +1,7 @@
 //! Canopy's background workers (spec 07 §7.1).
 //!
-//! Today: the downlink (P3-T07) and the weather sweep (P3-T09). Push
-//! notifications are P3-T10, daily summaries and the retention sweep
-//! later.
+//! Today: the downlink (P3-T07), the weather sweep (P3-T09) and push
+//! notifications (P3-T10). Daily summaries and the retention sweep later.
 
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use tendrix_canopy_common::service;
 use tendrix_canopy_common::sitekeys::SiteKeys;
 use tendrix_canopy_db as db;
 use tendrix_canopy_workers::downlink::{self, Broker};
-use tendrix_canopy_workers::{rotation, weather};
+use tendrix_canopy_workers::{push, rotation, weather};
 use time::OffsetDateTime;
 
 /// How often to look for commands to send.
@@ -65,6 +64,25 @@ async fn main() -> anyhow::Result<()> {
                 .user_agent(concat!("tendrix-canopy/", env!("CARGO_PKG_VERSION")))
                 .build()?;
             let mut outlooks = weather::Cache::default();
+
+            // Its own task: a push service that is slow to answer must not
+            // hold up a command somebody is waiting for.
+            let mut sender = push::Sender::from_env(http.clone())?;
+            tokio::spawn({
+                let pool = pool.clone();
+                async move {
+                    let mut tick = tokio::time::interval(EVERY);
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        tick.tick().await;
+                        match push::send_due(&pool, &mut sender, OffsetDateTime::now_utc()).await {
+                            Ok(0) => {}
+                            Ok(n) => tracing::info!(n, "notifications sent"),
+                            Err(e) => tracing::error!(error = %e, "the push pass failed"),
+                        }
+                    }
+                }
+            });
 
             let mut tick = tokio::time::interval(EVERY);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

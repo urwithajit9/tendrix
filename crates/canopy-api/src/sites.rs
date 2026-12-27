@@ -638,7 +638,7 @@ pub async fn audit(
     }
 }
 
-fn failed(context: &str, e: &impl std::fmt::Display) -> Problem {
+pub(crate) fn failed(context: &str, e: &impl std::fmt::Display) -> Problem {
     tracing::error!(error = %e, "{context}");
     Problem::internal()
 }

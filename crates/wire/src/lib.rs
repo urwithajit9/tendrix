@@ -414,6 +414,23 @@ pub struct HoldRequest {
     pub until: Option<u64>,
 }
 
+/// Which service delivers to a phone (CLD-005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PushPlatform {
+    /// Firebase Cloud Messaging: Android.
+    Fcm,
+    /// Apple Push Notification service: iOS.
+    Apns,
+}
+
+/// One installation of the app, as its push service names it.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct PushTokenRequest {
+    pub platform: PushPlatform,
+    pub token: String,
+}
+
 /// SAF-021: a lockout clears only when a person has been to look.
 #[derive(Debug, Clone, Copy, Default, Deserialize, ToSchema)]
 pub struct ResetRequest {

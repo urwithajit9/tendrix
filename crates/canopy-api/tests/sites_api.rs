@@ -873,3 +873,76 @@ async fn the_document_is_served_without_authentication() {
         "a client cannot discover the API without already knowing how to log in"
     );
 }
+
+// --- push tokens (P3-T10) ---------------------------------------------------
+
+async fn phones(api: &Api) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "select a.email, t.token from push_token t join account a on a.id = t.account_id
+         order by a.email, t.token",
+    )
+    .fetch_all(&api.pool)
+    .await
+    .expect("tokens")
+}
+
+/// Two people, one phone: it follows whoever signed in last, and signing out
+/// of an account does not silence somebody else's phone.
+#[tokio::test]
+async fn a_phone_belongs_to_whoever_signed_in_last() {
+    let api = Api::new().await;
+    let first = api.account("first@example.com", PW).await;
+    let second = api.account("second@example.com", PW).await;
+    let phone = json!({ "platform": "fcm", "token": "abc:DEF-1_2" });
+
+    for session in [&first, &first, &second] {
+        let (status, body, _) = api
+            .call_as("PUT", "/v1/push-tokens", phone.clone(), session)
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    let expected = vec![("second@example.com".to_owned(), "abc:DEF-1_2".to_owned())];
+    assert_eq!(phones(&api).await, expected);
+
+    api.call_as("DELETE", "/v1/push-tokens", phone.clone(), &first)
+        .await;
+    assert_eq!(phones(&api).await, expected, "a stranger silenced a phone");
+    api.call_as("DELETE", "/v1/push-tokens", phone, &second)
+        .await;
+    assert_eq!(phones(&api).await, vec![]);
+}
+
+#[tokio::test]
+async fn an_account_keeps_only_its_newest_phones() {
+    let api = Api::new().await;
+    let me = api.account("me@example.com", PW).await;
+    for n in 0..22 {
+        api.clock.advance(time::Duration::seconds(1));
+        let phone = json!({ "platform": "fcm", "token": format!("phone-{n:02}") });
+        api.call_as("PUT", "/v1/push-tokens", phone, &me).await;
+    }
+    let phones = phones(&api).await;
+    assert_eq!(phones.len(), 20);
+    assert_eq!(phones[0].1, "phone-02");
+}
+
+/// Apple's token becomes part of a URL.
+#[tokio::test]
+async fn what_is_not_a_push_token_is_refused() {
+    let api = Api::new().await;
+    let me = api.account("me@example.com", PW).await;
+    for (platform, token) in [
+        ("apns", "../../1/other"),
+        ("apns", ""),
+        ("fcm", ""),
+        ("fcm", "a b"),
+    ] {
+        let phone = json!({ "platform": platform, "token": token });
+        let (status, _, _) = api.call_as("PUT", "/v1/push-tokens", phone, &me).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{platform} {token:?}");
+    }
+    let (status, _, _) = api
+        .call_as("PUT", "/v1/push-tokens", json!({}), &json!({}))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

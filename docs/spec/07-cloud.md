@@ -74,7 +74,9 @@ reading_hourly(bucket, site_id, sensor_id, kind, avg_value, min_value, max_value
 event(time, site_id, kind, zone_id?, account_id?, body jsonb)
                                                      -- hypertable: actions, alarms, notifications
 command(id, site_id, account_id, body jsonb, created_at, sent_at, result, result_at)
-push_token(account_id, platform, token, updated_at)
+push_token(account_id, platform, token, updated_at)  -- one account per token
+push(id, site_id, platform, token, kind, zone?, at, next_at, expires_at)
+                                                     -- waiting to be sent, one row per phone
 ```
 
 Four columns and one table are not in the original sketch; each is a line
@@ -136,6 +138,7 @@ token; site access is checked against `site_member`.
 | `POST /sites/{id}/members` `{email, role, expires_at?}` | Invite | owner |
 | `GET /sites/{id}/members`, `DELETE /sites/{id}/members/{account}` | List / remove; the last owner cannot be removed (`409`) | owner |
 | `GET /commands/{id}` | Result of a remote command | issuer |
+| `PUT /push-tokens`, `DELETE /push-tokens` `{platform, token}` | Notify this phone / stop, on signing out | any |
 
 | ID | Requirement | Pri |
 |---|---|---|

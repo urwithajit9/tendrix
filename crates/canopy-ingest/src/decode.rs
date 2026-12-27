@@ -106,6 +106,10 @@ pub struct Decoded {
     pub events: Vec<Event>,
     pub outcomes: Vec<Outcome>,
     pub device: Option<DeviceUpdate>,
+    /// Whether `events` holds something a person is to be told, rather than
+    /// a record of what happened. Their kinds overlap: a cleared lockout is
+    /// both, and must reach a phone once.
+    pub notify: bool,
     /// Items dropped individually, for the counter. Always 0 from
     /// [`decode`], which refuses the whole message instead.
     pub rejected: u64,
@@ -296,6 +300,7 @@ fn event(payload: &[u8]) -> Result<Decoded, DecodeError> {
         return Err(DecodeError::Empty);
     };
 
+    let notify = matches!(event, pb::cloud_event::Event::Notification(_));
     let (at, kind, body) = match event {
         pb::cloud_event::Event::Action(a) => {
             let (kind, body) = action_body(a.kind.as_ref())?;
@@ -345,6 +350,7 @@ fn event(payload: &[u8]) -> Result<Decoded, DecodeError> {
 
     Ok(Decoded {
         events: vec![Event { at, kind, body }],
+        notify,
         ..Decoded::default()
     })
 }
