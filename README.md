@@ -105,3 +105,13 @@ This is the main repository (Rust + all docs). The others, split by
 toolchain (DEC-021): `tendrix-firmware` (ESP32-C6), `tendrix-app` (Flutter),
 `tendrix-console` (React), `tendrix-ha` (Home Assistant). They use the shared
 crates through the `core-vX.Y.Z` tags of this repository.
+
+## License
+
+* The hub, Canopy and everything not named below: GNU Affero General Public
+  License 3.0 only, see [LICENSE](LICENSE).
+* The shared crates (`seed`, `cambium`, `heartwood`, `genome`, `wire`,
+  `command`) and the schema in `genome/`: Apache License 2.0, see
+  [LICENSE-APACHE](LICENSE-APACHE).
+
+The licenses cover the code, not the name Tendrix. Why these two: DEC-032.

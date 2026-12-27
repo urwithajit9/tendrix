@@ -4,7 +4,7 @@ description = "Tendrix rules and scheduling engine."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 # Consumed by git tag (DEC-021), never pushed to a registry.
 publish = false
 

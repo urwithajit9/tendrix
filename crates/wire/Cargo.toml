@@ -4,7 +4,7 @@ description = "The JSON resource model the hub and Canopy both serve (spec 07 §
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

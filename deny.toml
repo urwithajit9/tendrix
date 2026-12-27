@@ -44,6 +44,8 @@ allow = [
     "Unicode-DFS-2016",
     "Zlib",
     "CC0-1.0",
+    # BSD without even the attribution condition (lettre's quoted_printable).
+    "0BSD",
 ]
 confidence-threshold = 0.93
 # The list above is deliberately pre-approved rather than trimmed to whatever the
@@ -51,10 +53,9 @@ confidence-threshold = 0.93
 # require a licence review round. Don't warn about entries nothing uses yet.
 unused-allowed-license = "allow"
 
-# Tendrix's own crates are `license = "Proprietary"`, which is not an SPDX
-# identifier. They are never published to a registry (`publish = false`); other
-# repositories consume them by git tag (DEC-021), so skipping them here is
-# correct rather than a workaround.
+# Tendrix's own crates are not checked here. They are never published to a
+# registry (`publish = false`); other repositories consume them by git tag
+# (DEC-021).
 [licenses.private]
 ignore = true
 
