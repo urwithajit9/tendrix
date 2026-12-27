@@ -22,12 +22,12 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
 
 ---
 
-### P2-T01 — Firmware workspace and CI 🔄 (builds; CI needs a token, flashing needs a board)
+### P2-T01 — Firmware workspace and CI 🔄 (flashing needs a board)
 - **Spec:** 04 §4.1 · **Depends on:** — · **Size:** M · 🤖
 - **Do:** in repository `tendrix-firmware`: Cargo workspace (`riscv32imac-unknown-none-elf`), `esp-hal` + `embassy`, `probe-rs` runner config, `defmt` logging, one binary per device, CI build job (build only, no hardware); depend on `tendrix-seed`/`heartwood`/`cambium` via git tag `core-v0.1.0` with `default-features = false` (this also closes P1-T04's RISC-V check).
 - **Done when:** [x] all firmware binaries build — five images link for
-  `riscv32imac-unknown-none-elf`, workflow in `tendrix-firmware`; [ ] CI
-  actually runs it (needs the `CORE_REPO_TOKEN` secret, 👤); [ ] `cargo run`
+  `riscv32imac-unknown-none-elf`, workflow in `tendrix-firmware`; [x] CI
+  runs it; [ ] `cargo run`
   flashes a dev board (👤, needs hardware)
 - **Result:** `tendrix-firmware` at `65dd664`. `fw-common` plus one binary per
   device on `esp-hal` 1.x, `embassy`, `defmt`, `probe-rs`. `fw-stem` takes all
@@ -108,12 +108,19 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
   and `fw-common::wire` encodes the `ClimateReading`, host-tested. Open: the
   I2C drivers and the image.
 
-### P2-T09 — `fw-stem` ⬜
+### P2-T09 — `fw-stem` 🔄 (logic done; the image and the bench need a board)
 - **Spec:** FW-050…058, HW-031…037, PRO-020…023 · **Depends on:** P2-T04 · **Size:** XL · 🤖 + 👤 bench
 - **Do:** output driver with safe defaults, lease table, 20-min absolute cap, external watchdog kick from the supervisor task only, pump interlock, current-sense faults, PCNT flow counting, tank ADC, local Hold, MQTT/TLS client to Vein.
 - **Done when:**
-  - [ ] Host-side unit tests for the lease table (renewal, expiry, replayed `seq`)
+  - [x] Host-side unit tests for the lease table (renewal, expiry, replayed `seq`)
   - [ ] 👤 bench: unplug the hub mid-run → valve closes within the lease; firmware hang command → watchdog reset, outputs off < 2 s
+- **Progress (27 Dec):** everything that needs no pin is in `fw-common` and
+  host-tested. `lease` (26 tests): leases, the 20-minute cap, pump interlock,
+  Hold, and when the watchdog may be fed. `stem` (11 tests): flow from meter
+  pulses, tank level, and coil faults from the current. A flow average never
+  spans a closing valve, which would have looked like a leak (SAF-022). The
+  current limits are estimates until a real valve is measured. Open: the
+  drivers, the MQTT client and the bench test.
 
 ### P2-T10 — `fw-radio` + hub radio driver 🔄 (hub's decoding done; the serial service and the radio need a board)
 - **Spec:** FW-070…072, PRO-042 · **Depends on:** P2-T05, P1-T06 · **Size:** L · 🤖

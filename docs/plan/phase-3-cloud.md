@@ -79,9 +79,8 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     from a library. `jsonwebtoken`'s pure-Rust backend pulls in `rsa`, which
     carries an unresolved advisory `cargo deny` refuses — and a verifier that
     knows only EdDSA cannot be talked into `alg: none`.
-  - **SMTP is not implemented.** Links are written to `canopy-api`'s log, and
-    a *set* `CANOPY_SMTP_URL` makes the service refuse to start rather than
-    quietly log what it was asked to send. P3-T12 gives it a real one.
+  - **SMTP** (27 Dec): links go through the server in `CANOPY_SMTP_URL`, over
+    TLS only. Empty still means the log, for a laptop.
   - **CLD-012 (TOTP, priority S) is not done.** It is not in this task's
     "Do" list and wants a settled login flow first.
   - A per-account rate limit is itself a way to lock one account out for a
@@ -165,8 +164,8 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     `seed::ZoneConfig`. HUB-063 says a client cannot tell the hub and
     Canopy apart, and without them Canopy could only have served invented
     constants. Spec 07 §7.3 updated.
-  - **Left for later, deliberately**: `Site.utc_offset_s` is 0 until P3-T09
-    brings a timezone database in; `Safety` and `ZoneStateView` are the
+  - **Left for later, deliberately**: `Site.utc_offset_s` was 0 until 27 Dec,
+    when migration 0008 took it from the site's time zone; `Safety` and `ZoneStateView` are the
     "nothing known" defaults until a hub has sent state (P3-T08); and
     `wire::Event.body_b64` carries base64 of **JSON** from Canopy where the
     hub puts protobuf — a real gap in HUB-063, recorded in
@@ -440,8 +439,9 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
 - **Notes (9 Dec):** a `backup` compose service takes a daily `pg_dump` plus the CA directory (`root.key` excluded: it is meant to live off the machine), encrypts both with `BACKUP_PASSPHRASE`, copies them to any rclone destination (`BACKUP_OFFSITE`, vendor-neutral) and keeps 30 days; its healthcheck fails after 25 h without a backup. `make canopy-restore-test` restores the newest backup, from off-site when set, into a throwaway database and compares table and hypertable counts with the live one; it is also a phase of `make canopy-check` (77/77). The optional `monitoring` profile (`make canopy-monitoring`) runs Prometheus and Grafana, bound to 127.0.0.1, with an overview dashboard. Off-site was tested with rclone to a local directory only; the real target (S3/SFTP) is the owner's choice in P3-T12. An existing `.env` needs `BACKUP_PASSPHRASE` and `GRAFANA_ADMIN_PASSWORD` added. `openssl enc` catches corruption but not tampering (`shortcut:` in `backup.sh`, move to `age`).
 
 ### P3-T12 — Deploy to a VPS 👤 ⬜
-- **Also:** SMTP delivery, deferred from P3-T03 — `canopy-api` refuses to
-  start with `CANOPY_SMTP_URL` set until there is an implementation behind it.
+- **Also:** set `CANOPY_SMTP_URL` and `CANOPY_MAIL_FROM`, and check that a
+  verification mail reaches a real inbox. Delivery is built and tested against
+  a local SMTP server only.
 - **Also:** P3-T05's throughput box. Run `cargo test --release -p
   tendrix-canopy-ingest --test throughput -- --ignored --nocapture` on the
   reference VPS and record the figure; that is the measurement CLD-032 asks

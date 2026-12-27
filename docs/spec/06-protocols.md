@@ -25,7 +25,7 @@ Prefix: `tendrix/<site_id>/`. QoS 1 unless noted. Payload: Genome protobuf.
 | `dev/<stem_id>/ack` | Stem | Heartwood | `ValveAck` | no |
 | `hub/cmd` | Cambium, hub-api, Pollen | Heartwood | `Command` | no |
 | `hub/action` | **Heartwood only** | Cambium, Rings, Pollen, hub-api | `Action` | no |
-| `hub/outcome` | Heartwood, Cambium | Pollen | `CommandOutcome`, for a command that came with a `command_id` | no |
+| `hub/outcome` | Heartwood, Cambium | Pollen, hub-api | `CommandOutcome`, for a command that came with a `command_id` | no |
 | `hub/cambium/cmd` | hub-api, Pollen, Graft | Cambium | `CambiumCommand` | no |
 | `hub/cambium/heartbeat` | Cambium | Heartwood | `Heartbeat` (QoS 0) | no |
 | `hub/zone/<zone_id>/state` | Cambium | hub-api, Pollen | `ZoneState` | yes |
@@ -99,7 +99,10 @@ restricts each certificate to its own site prefix.
 | `up/state` | device → cloud | `ZoneState` snapshots (retained per zone) |
 | `down/cmd` | cloud → device | `SignedCommand { command_id, command, not_after, target, sig }` (Ed25519, Canopy key; the signature covers every other field, DEC-030) |
 | `down/weather` | cloud → device | `WeatherOutlook` (retained) |
-| `down/config` | cloud → device | `SiteConfigUpdate` (zones, profiles), signed |
+
+Settings (zones, modes, plant profiles, Away) also travel on `down/cmd`, and
+Canopy sends each again until the hub confirms it (DEC-031). A request to act is
+sent once.
 
 A `CommandOutcome` is `ok` only when the command was carried out; being passed
 on is not an outcome. Its `reason` is one of:

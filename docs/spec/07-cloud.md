@@ -131,6 +131,7 @@ token; site access is checked against `site_member`.
 | `POST /sites/{id}/zones/{zid}/approve` | Approve an Ask-mode proposal | guest+ |
 | `PUT /sites/{id}/zones/{zid}/mode` `{mode}` | Watch / Ask / Auto | member+ |
 | `POST /sites/{id}/hold` `{until?}`, `DELETE /sites/{id}/hold` | Hold / resume | guest+ |
+| `PUT /sites/{id}/away` `{away}` | Away mode (PRD-018) | member+ |
 | `POST /sites/{id}/safety/reset` `{checklist_confirmed: true}` | Clear lockout and valve faults | member+ |
 | `GET /sites/{id}/readings?sensor=&from=&to=&res=raw|hour` | History | guest+ |
 | `GET /sites/{id}/events?from=&to=&kind=` | Watering, alarms, notifications | guest+ |

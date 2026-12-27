@@ -13,12 +13,12 @@ adds or modifies a safety test.
 | SAF-004 Max concurrent valves | `heartwood::tests::concurrent_valves_are_limited`; invariants | ✅ |
 | SAF-005 Supply ordering | `heartwood::tests::opens_with_supply_first_and_closes_it_last`, `close_verification_waits_for_flow_to_stop`; invariants | ✅ |
 | SAF-006 Outputs off on reset/power loss | HIL (P5-T02), Stem bench (P2-T09) | ⬜ |
-| SAF-007 Stem leases and 20-min cap | `fw-stem` lease unit tests (P2-T09); HIL | ⬜ |
+| SAF-007 Stem leases and 20-min cap | `tendrix-firmware/fw-common/tests/lease.rs`; HIL | ✅ / ⬜ HIL |
 | SAF-008 Stem hardware watchdog | HIL (P5-T02) | ⬜ |
 | SAF-009 Engine watchdog | `heartwood::tests::silent_engine_closes_valves` | ✅ |
 | SAF-010 Persistent safety state | `heartwood::tests::snapshot_restore_keeps_lockout_faults_and_budget`, `restore_closes_and_charges_valves_that_were_open`, `lost_state_starts_locked_out`; invariants with restarts; heartwood-svc file persistence (P1-T08) | ✅ library / ⬜ svc |
 | SAF-020 Leak shut-off and lockout | `heartwood::tests::leak_closes_everything_and_locks_out_until_dry_and_reset`, `safety_close_shuts_supply_without_waiting`; `terrarium::injected_faults_are_caught` | ✅ |
-| SAF-021 Lockout cleared only when dry + confirmed | same leak test; `hub-api::a_lockout_reset_requires_the_checklist` (the API refuses a reset without `checklist_confirmed`); `vein::acl::trowel_may_ask_cambium_and_nothing_else` (the CLI cannot write `hub/cmd` at all); app checklist test (P4-T06) | ✅ / ⬜ app |
+| SAF-021 Lockout cleared only when dry + confirmed | same leak test; `hub-api::a_lockout_reset_requires_the_checklist` (the API refuses a reset without `checklist_confirmed`); `vein::acl::trowel_may_ask_cambium_and_nothing_else` (the CLI cannot write `hub/cmd` at all); `tendrix-app/test/screens_test.dart`: "cannot be cleared until every item is ticked" | ✅ |
 | SAF-022 Unexpected flow | `heartwood::tests::unexpected_flow_shuts_supply_and_locks_out` | ✅ |
 | SAF-023 Stuck valve via close verification | `heartwood::tests::stuck_valve_is_detected_by_close_verification`; `terrarium::injected_faults_are_caught` | ✅ |
 | SAF-024 No flow latch | `heartwood::tests::no_flow_closes_valves_and_alarms` | ✅ |

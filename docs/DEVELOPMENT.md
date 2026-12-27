@@ -763,6 +763,26 @@ choices:
     row. The two meet in untyped JSON, so
     `canopy-workers/tests/downlink.rs` now starts from the type the API stores
     and ends at what the hub decodes. A new command needs a test there.
+63. **A mode changed in the app came undone.** (2026-12-27, found while making
+    zone windows editable.) `PUT …/mode` sent a command and never updated the
+    `zone` row. The next edit of that zone in the Console sent the whole row,
+    old mode included, so a zone set to Watch could go back to Auto. Canopy
+    now stores the mode, and puts it into any zone command still on its way.
+64. **Hold and Away never showed in Canopy.** (2026-12-27, found while building
+    the app's settings.) `GET /sites/{id}` always answered `hold_until: null`
+    and `away: false`. Both now come from the newest such command the hub
+    confirmed. **Still open:** one set at the hub itself, by the app on the
+    home network, is not reported to Canopy.
+65. **On the hub's own API no command ever ended.** (2026-12-27, found by
+    running the app's client against `make dev`.) hub-api sent every command
+    without an id and did not listen on `hub/outcome`, so `GET /commands/{id}`
+    stayed `pending`, except for a valve opening, which it guessed by valve
+    number. Unit tests of both sides passed. It now sends the id, is allowed to
+    read the topic, and repeats what Heartwood or Cambium answered.
+66. **The longest radio frame allowed was refused.** (2026-12-27, found by the
+    `radio` fuzz target.) The 512-byte limit is on the decoded frame and was
+    applied to the COBS-encoded one, which is up to 3 bytes longer. No real
+    frame is that long.
 
 ### Known simplifications
 
@@ -1120,11 +1140,7 @@ and if every ordinary logout produced one the real ones would be buried — so
 the gap was in the tests, not the code. There is now one that says logging
 out leaves no live row in the family.
 
-Deferred, and said out loud rather than quietly: **SMTP is not
-implemented**. Links go to `canopy-api`'s log, and a *set* `CANOPY_SMTP_URL`
-makes the service refuse to start, because a VPS whose operator believes
-mail is being sent while every reset link lands in a container log is worse
-than one that will not start. **CLD-012 (TOTP) is priority S** and is not in
+SMTP was deferred here and came on 27 Dec (`mail::SmtpMailer`). **CLD-012 (TOTP) is priority S** and is not in
 this task's list.
 
 ### P3-T04 (done)
@@ -1290,9 +1306,8 @@ strict. Four people are four clients, and the harness gives each its own.
 Three things are deliberately unfinished and will look like bugs if
 nobody knows:
 
-* `Site.utc_offset_s` is `0`. The hub knows its own offset; Canopy stores
-  an IANA zone and would have to resolve it per request. P3-T09 brings a
-  timezone database in for the weather worker.
+* `Site.utc_offset_s` was `0` until 27 Dec. PostgreSQL knows the time zones,
+  so migration 0008 works the offset out when a site is read.
 * `Safety` and `ZoneStateView` are the "nothing known" defaults until a hub
   has sent some (`up/event` and `up/state`, finding 61). `ZoneStateView::default()` has
   `moisture_stale: true`, not false — a zone Canopy has never had a reading
