@@ -461,6 +461,9 @@ message CambiumCommand {
     HoldSite hold_site = 14;
     Resume resume = 15;
     SetAwayMode set_away_mode = 16;
+    // A site's own version of a plant profile (PRD-016). Replaces the built-in
+    // one with the same key, or adds a new one.
+    PlantProfile set_profile = 17;
   }
 }
 

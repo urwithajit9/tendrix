@@ -29,6 +29,7 @@
 use serde::{Deserialize, Serialize};
 use tendrix_seed::msg::Alarm;
 use tendrix_seed::zone::{Mode, WateringWindow, ZoneConfig, ZoneState};
+use tendrix_seed::{ValveId, ZoneId};
 use utoipa::ToSchema;
 
 /// A site, with everything a client needs to draw its main screen in one
@@ -142,6 +143,29 @@ impl Zone {
             sensor_ids: vec![u32::from(config.id.0)],
             state: ZoneStateView::new(state, config.stale_after_s, now),
         }
+    }
+}
+
+/// The configuration in a zone, without checking it: Cambium does that.
+impl From<&Zone> for ZoneConfig {
+    fn from(z: &Zone) -> Self {
+        let mut c = Self::new(ZoneId(z.id), &z.name, &z.profile_key, ValveId(z.valve));
+        c.mode = z.mode.into();
+        c.outdoor = z.outdoor;
+        c.windows = z
+            .windows
+            .iter()
+            .map(|w| WateringWindow::new(w.start_hour, w.end_hour))
+            .collect();
+        c.pulse_s = z.pulse_s;
+        c.soak_s = z.soak_s;
+        c.max_daily_s = z.max_daily_s;
+        c.stale_after_s = z.stale_after_s;
+        c.rain_skip_mm = z.rain_skip_mm;
+        c.heat_boost_at_c = z.heat_boost_at_c;
+        c.heat_boost_pct = z.heat_boost_pct;
+        c.fallback = z.fallback;
+        c
     }
 }
 
@@ -353,6 +377,21 @@ impl From<&tendrix_seed::almanac::PlantProfile> for Profile {
         Self {
             key: p.key.to_string(),
             name: p.name.to_string(),
+            moisture_low: p.moisture_low,
+            moisture_high: p.moisture_high,
+            temp_min_c: p.temp_min_c,
+            temp_max_c: p.temp_max_c,
+            humidity_min: p.humidity_min,
+            humidity_max: p.humidity_max,
+        }
+    }
+}
+
+impl From<&Profile> for tendrix_seed::PlantProfile {
+    fn from(p: &Profile) -> Self {
+        Self {
+            key: p.key.clone().into(),
+            name: p.name.clone().into(),
             moisture_low: p.moisture_low,
             moisture_high: p.moisture_high,
             temp_min_c: p.temp_min_c,

@@ -697,6 +697,70 @@ async fn the_almanac_is_readable_by_anybody_signed_in() {
     assert!(profiles.iter().any(|p| p["key"] == "snake_plant"));
 }
 
+// APP-043 / PRD-016: a site's own profile takes the built-in one's place for
+// that site alone, and goes to the hub, which is what decides with it.
+#[tokio::test]
+async fn a_sites_own_profile_is_served_and_sent_to_the_hub() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let path = format!("/v1/sites/{}/profiles", g.site);
+    let basil = json!({
+        "key": "basil", "name": "Basil, clay pot", "moisture_low": 32.5,
+        "moisture_high": 48.0, "temp_min_c": 10.0, "temp_max_c": 32.0,
+        "humidity_min": 40.0, "humidity_max": 70.0,
+    });
+
+    let (_, almanac, _) = api.get_as("/v1/almanac", &g.owner).await;
+    let (status, before, _) = api.get_as(&path, &g.guest).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert_eq!(before, almanac, "a site starts with the Almanac");
+
+    let (status, body, _) = api.post_as(&path, basil.clone(), &g.owner).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (_, after, _) = api.get_as(&path, &g.guest).await;
+    let after = after.as_array().expect("a list");
+    assert_eq!(after.len(), almanac.as_array().expect("a list").len());
+    assert!(after.contains(&basil), "{after:?}");
+    let (_, unchanged, _) = api.get_as("/v1/almanac", &g.owner).await;
+    assert_eq!(unchanged, almanac, "one site changed everybody's Almanac");
+
+    let sent = commands_sent(&api, g.site).await;
+    assert_eq!(sent, [json!({ "kind": "set_profile", "detail": basil })]);
+}
+
+#[tokio::test]
+async fn a_profile_nobody_may_save_or_the_hub_would_refuse_is_not_stored() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let path = format!("/v1/sites/{}/profiles", g.site);
+    let good = json!({
+        "key": "basil", "name": "Basil", "moisture_low": 30.0,
+        "moisture_high": 45.0, "temp_min_c": 10.0, "temp_max_c": 32.0,
+        "humidity_min": 40.0, "humidity_max": 70.0,
+    });
+
+    let (status, _, _) = api.post_as(&path, good.clone(), &g.member).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member saved a profile");
+    let (status, _, _) = api.get_as(&path, &g.stranger).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    for (field, value) in [
+        ("key", json!("Basil!")),
+        ("name", json!("  ")),
+        ("moisture_low", json!(45.0)),
+        ("moisture_high", json!(101.0)),
+        ("temp_min_c", json!(40.0)),
+        ("humidity_max", json!(10.0)),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = value;
+        let (status, body, _) = api.post_as(&path, bad, &g.owner).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {body}");
+    }
+    assert!(commands_sent(&api, g.site).await.is_empty());
+}
+
 #[tokio::test]
 async fn only_the_owner_may_invite_somebody() {
     let api = Api::new().await;

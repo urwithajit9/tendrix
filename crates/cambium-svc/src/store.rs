@@ -19,7 +19,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row as _, SqlitePool};
 use tendrix_seed::time::{Secs, Ts, HOUR};
 use tendrix_seed::zone::{ZoneConfig, ZoneState};
-use tendrix_seed::ZoneId;
+use tendrix_seed::{Almanac, PlantProfile, ZoneId};
 
 /// HUB-026: how long a person's approval stands.
 pub const APPROVAL_TTL_S: Secs = 12 * HOUR;
@@ -40,6 +40,8 @@ pub enum StoreError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("stored plant profile is invalid: {0}")]
+    Profile(String),
 }
 
 /// Cambium's own database.
@@ -83,6 +85,10 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS zone (
                  id     INTEGER PRIMARY KEY,
                  config TEXT NOT NULL
+             )",
+            "CREATE TABLE IF NOT EXISTS profile (
+                 key     TEXT PRIMARY KEY,
+                 profile TEXT NOT NULL
              )",
             "CREATE TABLE IF NOT EXISTS zone_state (
                  id    INTEGER PRIMARY KEY,
@@ -153,6 +159,46 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    // --- plant profiles (PRD-016) -----------------------------------------
+
+    /// # Errors
+    /// If the profile cannot be encoded or written.
+    pub async fn save_profile(&self, profile: &PlantProfile) -> Result<(), StoreError> {
+        let json = serde_json::to_string(profile).map_err(|source| StoreError::Corrupt {
+            what: "plant profile",
+            source,
+        })?;
+        sqlx::query(
+            "INSERT INTO profile (key, profile) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET profile = excluded.profile",
+        )
+        .bind(profile.key.as_ref())
+        .bind(json)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The built-in profiles with this site's own in place of them.
+    ///
+    /// # Errors
+    /// If a stored profile cannot be read back.
+    pub async fn almanac(&self) -> Result<Almanac, StoreError> {
+        let mut almanac = Almanac::builtin();
+        for row in sqlx::query("SELECT profile FROM profile ORDER BY key")
+            .fetch_all(&self.pool)
+            .await?
+        {
+            let json: String = row.try_get("profile")?;
+            let profile = serde_json::from_str(&json).map_err(|source| StoreError::Corrupt {
+                what: "plant profile",
+                source,
+            })?;
+            almanac.upsert(profile).map_err(StoreError::Profile)?;
+        }
+        Ok(almanac)
     }
 
     // --- zone state -------------------------------------------------------

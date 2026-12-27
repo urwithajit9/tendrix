@@ -339,6 +339,15 @@ impl Service {
                 self.store.save_zone(&cfg).await?;
                 self.publish_zone_state(bus, zone).await;
             }
+            SiteCommand::SetProfile(profile) => {
+                // Checked before stored, for the same reason.
+                if let Err(why) = self.cambium.set_profile((*profile).clone()) {
+                    warn!(%why, "plant profile refused");
+                    return Ok(Settled::Refused("invalid"));
+                }
+                info!(key = %profile.key, "plant profile changed");
+                self.store.save_profile(&profile).await?;
+            }
             SiteCommand::SetMode { zone, .. } | SiteCommand::Approve { zone }
                 if self.cambium.zone_state(zone).is_none() =>
             {

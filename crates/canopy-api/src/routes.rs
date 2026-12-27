@@ -136,7 +136,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/sites/{id}/safety/reset", post(commands::safety_reset))
         .route("/v1/sites/{id}/readings", get(history::readings))
         .route("/v1/sites/{id}/events", get(history::events))
-        .route("/v1/sites/{id}/profiles", post(sites::upsert_profile))
+        .route(
+            "/v1/sites/{id}/profiles",
+            get(sites::profiles).post(sites::upsert_profile),
+        )
         .route(
             "/v1/sites/{id}/members",
             get(sites::members).post(sites::invite),

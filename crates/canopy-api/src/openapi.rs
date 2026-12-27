@@ -48,6 +48,7 @@ pub const PATHS: &[(&str, &str, &str)] = &[
     ("post", "/v1/sites/{id}/safety/reset", "member+"),
     ("get", "/v1/sites/{id}/readings", "guest+"),
     ("get", "/v1/sites/{id}/events", "guest+"),
+    ("get", "/v1/sites/{id}/profiles", "guest+"),
     ("post", "/v1/sites/{id}/profiles", "owner"),
     ("get", "/v1/sites/{id}/members", "owner"),
     ("post", "/v1/sites/{id}/members", "owner"),

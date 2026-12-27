@@ -69,14 +69,6 @@ pub struct Member {
     pub expires_at: Option<i64>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct NewProfile {
-    pub key: String,
-    pub name: String,
-    pub moisture_low: f64,
-    pub moisture_high: f64,
-}
-
 // --- sites ----------------------------------------------------------------
 
 /// `GET /v1/sites` — the sites this account belongs to, and no others.
@@ -584,28 +576,72 @@ pub async fn almanac(_caller: Caller) -> Json<Vec<wire::Profile>> {
     Json(wire::Profile::builtin())
 }
 
-/// `POST /v1/sites/{id}/profiles` — owner.
+/// `GET /v1/sites/{id}/profiles` — guest+: the Almanac as this site's hub
+/// has it, with the site's own profiles in place of the built-in ones.
+pub async fn profiles(
+    State(state): State<AppState>,
+    site: SiteRole,
+) -> Result<Json<Vec<wire::Profile>>, Problem> {
+    let own = api::site_profiles(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read the profiles", &e))?;
+    let mut all = wire::Profile::builtin();
+    for row in own {
+        let own = profile_view(row);
+        match all.iter_mut().find(|p| p.key == own.key) {
+            Some(builtin) => *builtin = own,
+            None => all.push(own),
+        }
+    }
+    Ok(Json(all))
+}
+
+/// `POST /v1/sites/{id}/profiles` — owner. The site's own version of a plant
+/// profile, sent on to the hub that decides with it (PRD-016, APP-043).
 pub async fn upsert_profile(
     State(state): State<AppState>,
     site: SiteRole,
-    Json(body): Json<NewProfile>,
+    Json(mut body): Json<wire::Profile>,
 ) -> Result<StatusCode, Problem> {
     let site = site.require_owner()?;
-    if body.moisture_low >= body.moisture_high {
+    if body.key.is_empty()
+        || body.key.len() > 64
+        || !body
+            .key
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+    {
         return Err(Problem::bad_request(
-            "moisture_low is not below moisture_high",
+            "key is up to 64 lowercase letters, digits and underscores",
         ));
     }
-    api::upsert_profile(
-        &state.pool,
-        site.site,
-        &body.key,
-        &body.name,
-        body.moisture_low,
-        body.moisture_high,
-    )
-    .await
-    .map_err(|e| failed("cannot save a profile", &e))?;
+    body.name = body.name.trim().to_owned();
+    if body.name.is_empty() || body.name.len() > 100 {
+        return Err(Problem::bad_request("a profile needs a name"));
+    }
+    // The hub's own check, so it cannot refuse what is stored here.
+    tendrix_seed::PlantProfile::from(&body)
+        .validate()
+        .map_err(Problem::bad_request)?;
+
+    let row = api::ProfileRow {
+        key: body.key.clone(),
+        name: body.name.clone(),
+        moisture_low: body.moisture_low.into(),
+        moisture_high: body.moisture_high.into(),
+        temp_min_c: body.temp_min_c.into(),
+        temp_max_c: body.temp_max_c.into(),
+        humidity_min: body.humidity_min.into(),
+        humidity_max: body.humidity_max.into(),
+    };
+    api::upsert_profile(&state.pool, site.site, &row)
+        .await
+        .map_err(|e| failed("cannot save a profile", &e))?;
+    // shortcut: lost if the hub is offline, like `send_zone_config`.
+    let command = json!({ "kind": "set_profile", "detail": body });
+    api::create_command(&state.pool, site.site, site.caller.account, &command)
+        .await
+        .map_err(|e| failed("cannot send the profile to the hub", &e))?;
     audit(
         &state,
         site.site,
@@ -615,6 +651,19 @@ pub async fn upsert_profile(
     )
     .await;
     Ok(StatusCode::CREATED)
+}
+
+fn profile_view(p: api::ProfileRow) -> wire::Profile {
+    wire::Profile {
+        key: p.key,
+        name: p.name,
+        moisture_low: p.moisture_low as f32,
+        moisture_high: p.moisture_high as f32,
+        temp_min_c: p.temp_min_c as f32,
+        temp_max_c: p.temp_max_c as f32,
+        humidity_min: p.humidity_min as f32,
+        humidity_max: p.humidity_max as f32,
+    }
 }
 
 // --- shared ---------------------------------------------------------------

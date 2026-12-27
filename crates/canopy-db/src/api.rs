@@ -564,29 +564,64 @@ pub async fn audit(
 
 // --- profiles -------------------------------------------------------------
 
+/// A site's own plant profile (PRD-016).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ProfileRow {
+    pub key: String,
+    pub name: String,
+    pub moisture_low: f64,
+    pub moisture_high: f64,
+    pub temp_min_c: f64,
+    pub temp_max_c: f64,
+    pub humidity_min: f64,
+    pub humidity_max: f64,
+}
+
+/// The profiles a site has made its own. The built-ins are Seed's.
+///
+/// # Errors
+/// If the query fails.
+pub async fn site_profiles(pool: &PgPool, site: Uuid) -> Result<Vec<ProfileRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select key, name, moisture_low, moisture_high, temp_min_c, temp_max_c,
+                humidity_min, humidity_max
+         from plant_profile
+         where site_id = $1
+           -- A row without these is from before profiles were sent to the
+           -- hub, so no hub decides with it.
+           and num_nulls(temp_min_c, temp_max_c, humidity_min, humidity_max) = 0
+         order by key",
+    )
+    .bind(site)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// # Errors
 /// If the write fails.
-pub async fn upsert_profile(
-    pool: &PgPool,
-    site: Uuid,
-    key: &str,
-    name: &str,
-    moisture_low: f64,
-    moisture_high: f64,
-) -> Result<(), DbError> {
+pub async fn upsert_profile(pool: &PgPool, site: Uuid, p: &ProfileRow) -> Result<(), DbError> {
     sqlx::query(
-        "insert into plant_profile (key, site_id, name, moisture_low, moisture_high)
-         values ($1,$2,$3,$4,$5)
+        "insert into plant_profile (key, site_id, name, moisture_low, moisture_high,
+                                    temp_min_c, temp_max_c, humidity_min, humidity_max)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          on conflict (site_id, key) where site_id is not null
          do update set name = excluded.name,
                        moisture_low = excluded.moisture_low,
-                       moisture_high = excluded.moisture_high",
+                       moisture_high = excluded.moisture_high,
+                       temp_min_c = excluded.temp_min_c,
+                       temp_max_c = excluded.temp_max_c,
+                       humidity_min = excluded.humidity_min,
+                       humidity_max = excluded.humidity_max",
     )
-    .bind(key)
+    .bind(&p.key)
     .bind(site)
-    .bind(name)
-    .bind(moisture_low)
-    .bind(moisture_high)
+    .bind(&p.name)
+    .bind(p.moisture_low)
+    .bind(p.moisture_high)
+    .bind(p.temp_min_c)
+    .bind(p.temp_max_c)
+    .bind(p.humidity_min)
+    .bind(p.humidity_max)
     .execute(pool)
     .await?;
     Ok(())
