@@ -133,6 +133,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/sites/{id}/hold",
             post(commands::hold).delete(commands::resume),
         )
+        .route("/v1/sites/{id}/away", put(commands::set_away))
         .route("/v1/sites/{id}/safety/reset", post(commands::safety_reset))
         .route("/v1/sites/{id}/readings", get(history::readings))
         .route("/v1/sites/{id}/events", get(history::events))

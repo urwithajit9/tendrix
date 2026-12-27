@@ -36,6 +36,11 @@ use prost::Message as _;
 /// commands for one garden is a person tapping impatiently, not a queue.
 const BATCH: i64 = 64;
 
+/// How long a setting may stay unconfirmed before it is sent again
+/// (DEC-031). Longer than the two minutes a hub remembers a command id for,
+/// or it would refuse the second copy as a replay.
+pub const RESEND_AFTER: time::Duration = time::Duration::minutes(5);
+
 #[derive(Debug, thiserror::Error)]
 pub enum DownlinkError {
     #[error(transparent)]
@@ -132,7 +137,8 @@ pub async fn send_pending(
     keys: &SiteKeys,
     now: OffsetDateTime,
 ) -> Result<u64, DownlinkError> {
-    let waiting = api::pending_commands(pool, BATCH).await?;
+    let mut waiting = api::pending_commands(pool, BATCH).await?;
+    waiting.extend(api::unconfirmed_settings(pool, now - RESEND_AFTER, BATCH).await?);
     let mut sent = 0;
 
     for command in waiting {
@@ -248,6 +254,9 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
             until: detail.get("until").and_then(Value::as_u64),
         }),
         "resume" => Kind::Resume(pb::cambium_command::Resume {}),
+        "set_away" => Kind::SetAwayMode(pb::cambium_command::SetAwayMode {
+            away: detail.get("away")?.as_bool()?,
+        }),
         // Pollen's own (P6-T09): re-pin the command key. Not a
         // CambiumCommand, and never opens anything.
         crate::rotation::KIND => {

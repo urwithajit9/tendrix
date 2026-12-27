@@ -17,6 +17,7 @@ mod harness;
 use axum::http::StatusCode;
 use harness::Api;
 use serde_json::json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 const PW: &str = "a long enough password";
@@ -1058,4 +1059,191 @@ async fn what_is_not_a_push_token_is_refused() {
         .call_as("PUT", "/v1/push-tokens", json!({}), &json!({}))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// --- windows, weather rules and the site's own time --------------------------
+
+#[tokio::test]
+async fn windows_and_weather_rules_can_be_changed_and_reach_the_hub() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+    let change = json!({
+        "outdoor": true,
+        "windows": [{ "start_hour": 5, "end_hour": 9 }, { "start_hour": 22, "end_hour": 4 }],
+        "rain_skip_mm": 6.5, "heat_boost_at_c": 34.0, "heat_boost_pct": 7.5,
+    });
+
+    let (status, body, _) = api.patch_as(&path, change.clone(), &g.owner).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = commands_sent(&api, g.site).await;
+    for (key, value) in change.as_object().expect("an object") {
+        assert_eq!(&body[key], value, "{key} was not saved");
+        assert_eq!(&sent[0]["detail"][key], value, "{key} was not sent");
+    }
+
+    // Absent leaves them alone; empty means any time.
+    let (_, body, _) = api
+        .patch_as(&path, json!({ "name": "Beans" }), &g.owner)
+        .await;
+    assert_eq!(body["windows"], change["windows"]);
+    let (_, body, _) = api
+        .patch_as(&path, json!({ "windows": [] }), &g.owner)
+        .await;
+    assert_eq!(body["windows"], json!([]));
+}
+
+#[tokio::test]
+async fn a_window_or_weather_rule_that_makes_no_sense_is_refused() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+    for bad in [
+        json!({ "windows": [{ "start_hour": 6, "end_hour": 6 }] }),
+        json!({ "windows": [{ "start_hour": 24, "end_hour": 3 }] }),
+        json!({ "windows": [{ "start_hour": 6, "end_hour": 25 }] }),
+        json!({ "rain_skip_mm": -1 }),
+        json!({ "heat_boost_at_c": 99 }),
+        json!({ "heat_boost_pct": 31 }),
+    ] {
+        let (status, body, _) = api.patch_as(&path, bad.clone(), &g.owner).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} → {body}");
+    }
+    assert!(commands_sent(&api, g.site).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_site_knows_its_own_offset_from_utc() {
+    let api = Api::new().await;
+    let me = api.account("new@example.com", PW).await;
+    let mut site = json!({ "name": "Home", "lat": 1.0, "lon": 2.0, "tz": "Asia/Kolkata",
+                           "topology": "hub" });
+    let (status, body, _) = api.post_as("/v1/sites", site.clone(), &me).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["utc_offset_s"], json!(19_800));
+    let id = body["id"].as_str().expect("an id").to_owned();
+
+    site["tz"] = json!("Asia/Atlantis");
+    let (status, body, _) = api.post_as("/v1/sites", site, &me).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // A name stored before it was checked must not make the site unreadable.
+    sqlx::query("update site set tz = 'Asia/Atlantis'")
+        .execute(&api.pool)
+        .await
+        .expect("update");
+    let (status, body, _) = api.get_as(&format!("/v1/sites/{id}"), &me).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["utc_offset_s"], json!(0));
+}
+
+/// The app sets the mode with a command. Canopy has to remember it, or
+/// renaming the zone a week later would send the old mode with the new name
+/// and put a zone somebody had set to Watch back into Auto.
+#[tokio::test]
+async fn an_edit_after_a_mode_change_keeps_the_new_mode() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let zone = api.a_zone(g.site, 1, "Tomatoes").await;
+    let path = format!("/v1/sites/{}/zones/{zone}", g.site);
+    // Still unconfirmed when the mode changes.
+    api.patch_as(&path, json!({ "mode": "auto" }), &g.owner)
+        .await;
+
+    let (status, body, _) = api
+        .call_as(
+            "PUT",
+            &format!("{path}/mode"),
+            json!({ "mode": "watch" }),
+            &g.owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let (_, body, _) = api
+        .patch_as(&path, json!({ "name": "Beans" }), &g.owner)
+        .await;
+    assert_eq!(body["mode"], json!("watch"));
+
+    for cmd in commands_sent(&api, g.site).await {
+        assert_eq!(cmd["detail"]["mode"], json!("watch"), "{cmd}");
+    }
+}
+
+/// The app's banner and its Resume button go by these two (APP-006).
+#[tokio::test]
+async fn hold_and_away_are_shown_once_the_hub_has_carried_them_out() {
+    let api = Api::new().await;
+    let g = garden(&api).await;
+    let site = format!("/v1/sites/{}", g.site);
+    let now = u64::try_from(OffsetDateTime::now_utc().unix_timestamp()).unwrap();
+
+    for (method, path, body, ok, hold, away) in [
+        ("POST", "hold", json!({}), None, json!(null), false),
+        ("POST", "hold", json!({}), Some(true), json!(0), false),
+        ("DELETE", "hold", json!({}), Some(false), json!(0), false),
+        ("DELETE", "hold", json!({}), Some(true), json!(null), false),
+        (
+            "POST",
+            "hold",
+            json!({ "until": now + 3600 }),
+            Some(true),
+            json!(now + 3600),
+            false,
+        ),
+        (
+            "POST",
+            "hold",
+            json!({ "until": now - 60 }),
+            Some(true),
+            json!(null),
+            false,
+        ),
+        (
+            "PUT",
+            "away",
+            json!({ "away": true }),
+            None,
+            json!(null),
+            false,
+        ),
+        (
+            "PUT",
+            "away",
+            json!({ "away": true }),
+            Some(true),
+            json!(null),
+            true,
+        ),
+        (
+            "PUT",
+            "away",
+            json!({ "away": false }),
+            Some(true),
+            json!(null),
+            false,
+        ),
+    ] {
+        let (status, answer, _) = api
+            .call_as(method, &format!("{site}/{path}"), body.clone(), &g.owner)
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        if let Some(ok) = ok {
+            let id = answer["command_id"].as_str().unwrap().parse().unwrap();
+            tendrix_canopy_db::api::record_outcome(
+                &api.pool,
+                g.site,
+                id,
+                ok,
+                None,
+                OffsetDateTime::now_utc(),
+            )
+            .await
+            .unwrap();
+        }
+        let (_, seen, _) = api.get_as(&site, &g.owner).await;
+        assert_eq!(seen["hold_until"], hold, "{method} {path} {body} {ok:?}");
+        assert_eq!(seen["away"], json!(away), "{method} {path} {body} {ok:?}");
+    }
 }

@@ -45,6 +45,7 @@ pub const PATHS: &[(&str, &str, &str)] = &[
     ("put", "/v1/sites/{id}/zones/{zid}/mode", "member+"),
     ("post", "/v1/sites/{id}/hold", "guest+"),
     ("delete", "/v1/sites/{id}/hold", "guest+"),
+    ("put", "/v1/sites/{id}/away", "member+"),
     ("post", "/v1/sites/{id}/safety/reset", "member+"),
     ("get", "/v1/sites/{id}/readings", "guest+"),
     ("get", "/v1/sites/{id}/events", "guest+"),

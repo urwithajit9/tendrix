@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::caller::{Caller, SiteRole};
 use crate::problem::Problem;
 use crate::routes::AppState;
-use crate::sites::{audit, mode_name};
+use crate::sites::{audit, failed, mode_name};
 
 /// The longest a single "water now" may ask for. Heartwood has its own,
 /// lower limits and is the thing that enforces them; this is only here so
@@ -76,11 +76,15 @@ pub async fn set_mode(
     Json(body): Json<wire::ModeRequest>,
 ) -> Result<(StatusCode, Json<wire::CommandAccepted>), Problem> {
     let site = site.require_member()?;
+    let mode = mode_name(body.mode);
+    api::set_zone_mode(&state.pool, site.site, zid, mode)
+        .await
+        .map_err(|e| failed("cannot save a zone's mode", &e))?;
     accept(
         &state,
         site,
         "set_mode",
-        json!({ "zone": zid, "mode": mode_name(body.mode) }),
+        json!({ "zone": zid, "mode": mode }),
     )
     .await
 }
@@ -103,6 +107,16 @@ pub async fn resume(
     site: SiteRole,
 ) -> Result<(StatusCode, Json<wire::CommandAccepted>), Problem> {
     accept(&state, site, "resume", json!({})).await
+}
+
+/// `PUT /v1/sites/{id}/away` — member+ (PRD-018).
+pub async fn set_away(
+    State(state): State<AppState>,
+    site: SiteRole,
+    Json(body): Json<wire::AwayRequest>,
+) -> Result<(StatusCode, Json<wire::CommandAccepted>), Problem> {
+    let site = site.require_member()?;
+    accept(&state, site, "set_away", json!({ "away": body.away })).await
 }
 
 /// `POST /v1/sites/{id}/safety/reset` — member+.
