@@ -139,9 +139,10 @@ check "the device MQTT listener accepts a connection on :${MQTT_PORT}" \
 
 # The inverse, and the one worth having: a port mapping copied from a laptop
 # setup is how a VPS ends up with PostgreSQL on the public internet.
-if timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432' 2>/dev/null; then
+# Docker is asked, not port 5432: another project's database may hold that.
+if contains '->' "${COMPOSE[@]}" ps postgres; then
     no "PostgreSQL is NOT published to the host"
-    note "something is listening on 5432 — if it is this stack, take the mapping out"
+    note "take the port mapping out of the compose file"
 else
     ok "PostgreSQL is NOT published to the host"
 fi
@@ -235,7 +236,8 @@ else
     no "grafana-role.sql applies"
 fi
 as_grafana() { psql_q "set role canopy_grafana; $1" 2>&1; }
-if [ "$(as_grafana 'select count(*) > 0 from site' | tr -d '\r')" = "t" ]; then
+# Without stderr: Compose warns there about settings an older .env lacks.
+if [ "$(psql_q 'set role canopy_grafana; select count(*) > 0 from site' 2>/dev/null | tr -d '\r')" = "t" ]; then
     ok "it can read the sites"
 else
     no "it can read the sites"
