@@ -33,7 +33,13 @@ time = "0.3"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 tracing = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls-native-roots",
+  # APNs answers nothing else (P3-T10).
+  "http2",
+] }
+# Signs the tokens FCM and APNs ask for. Already in the tree under rustls.
+ring = "0.17"
 
 [dev-dependencies]
 # The hub's real downlink, for the tests that a command signed for one site
@@ -41,6 +47,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # (P6-T09). The hub half of the system under test, not a stand-in for it.
 tendrix-pollen = { path = "../pollen" }
 tempfile = "3"
+# Stands in for Google and Apple in the push tests.
+axum = "0.8"
 
 [lints]
 workspace = true

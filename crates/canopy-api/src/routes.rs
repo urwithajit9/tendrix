@@ -34,6 +34,7 @@ use crate::history;
 use crate::mail::{self, Mailer};
 use crate::password;
 use crate::problem::Problem;
+use crate::push;
 use crate::ratelimit::RateLimiter;
 use crate::reset_page;
 use crate::sites;
@@ -146,6 +147,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/almanac", get(sites::almanac))
         .route("/v1/commands/{id}", get(commands::result))
+        .route(
+            "/v1/push-tokens",
+            put(push::register).delete(push::unregister),
+        )
         // CLD-030. Unauthenticated on purpose: a client that cannot read
         // the document cannot discover how to authenticate.
         .route("/v1/openapi.json", get(crate::openapi::document))

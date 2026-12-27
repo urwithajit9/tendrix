@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod push;
 pub mod seed;
 
 use std::time::Duration;

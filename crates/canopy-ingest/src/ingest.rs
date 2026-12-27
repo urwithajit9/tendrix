@@ -33,6 +33,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::decode::{self, Stream};
+use crate::push;
 
 /// The counters CLD-006 asks for, and the ones the Done-when asks for.
 #[derive(Debug, Clone)]
@@ -263,6 +264,25 @@ async fn write(
         tendrix_canopy_db::insert_event(&state.pool, site, event.at, &event.kind, &event.body)
             .await
             .map_err(|e| transient(&e))?;
+        if !decoded.notify {
+            continue;
+        }
+        let now = state.now();
+        if let Some(until) = push::worth_sending_until(&event.kind, event.at, now) {
+            let zone = event.body.get("zone").and_then(serde_json::Value::as_i64);
+            let zone = zone.and_then(|z| i32::try_from(z).ok());
+            tendrix_canopy_db::push::enqueue(
+                &state.pool,
+                site,
+                &event.kind,
+                zone,
+                event.at,
+                now,
+                until,
+            )
+            .await
+            .map_err(|e| transient(&e))?;
+        }
     }
     for outcome in &decoded.outcomes {
         let Ok(id) = outcome.command_id.parse() else {

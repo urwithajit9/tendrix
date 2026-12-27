@@ -39,6 +39,11 @@ x-canopy-service: &canopy-service
     CANOPY_EMQX_API: ${CANOPY_EMQX_API}
     EMQX_API_USER: ${EMQX_API_USER}
     EMQX_API_SECRET: ${EMQX_API_SECRET:?set EMQX_API_SECRET in .env}
+    CANOPY_PUSH_DIR: /push
+    CANOPY_APNS_KEY_ID: ${CANOPY_APNS_KEY_ID}
+    CANOPY_APNS_TEAM_ID: ${CANOPY_APNS_TEAM_ID}
+    CANOPY_APNS_TOPIC: ${CANOPY_APNS_TOPIC}
+    CANOPY_APNS_URL: ${CANOPY_APNS_URL}
     RUST_LOG: ${CANOPY_LOG}
 
 services:
@@ -124,6 +129,11 @@ services:
   canopy-workers:
     <<: *canopy-service
     command: ["canopy-workers"]
+    volumes:
+      - canopy-ca:/canopy-ca
+      # fcm.json and apns.p8 (docs/operations/push-notifications.md). Only
+      # this service sends, so only this one can read them.
+      - ./push:/push:ro
     healthcheck:
       <<: *canopy-healthcheck
       test: ["CMD", "canopy-workers", "health"]

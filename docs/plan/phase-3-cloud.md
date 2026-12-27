@@ -417,11 +417,22 @@ accounts, remote control, weather and push notifications; Pollen syncs the hub.
     service up?" rather than "what did we break?". 👤 worth moving to
     the nightly job if it ever flaps.
 
-### P3-T10 — Push notifications 👤🤖 ⬜
+### P3-T10 — Push notifications 👤🤖 🔄 (sender done; the keys and a real phone are 👤)
 - **Spec:** CLD-005, PRD-017 · **Depends on:** P3-T06 · **Size:** M
 - **Do:** 🤖 FCM + APNs sender, token registration, quiet-hours aware; 👤 create Firebase project and Apple developer keys.
 - **Done when:** [ ] test push reaches an Android and an iOS device
-- **Note (13 Dec):** not started. Both halves wait for the Firebase project and the Apple keys (👤).
+- **Progress (23 Dec):** Canopy's half. `PUT`/`DELETE /v1/push-tokens`; a
+  `push` queue with one row per phone, filled by `canopy-ingest`; and
+  `canopy-workers` sends through FCM's HTTP v1 API and APNs, in a task of its
+  own so that a slow push service cannot delay a command. Quiet hours stay
+  the hub's (HUB-025). Canopy adds only what a hub cannot know: a routine
+  notification that reaches it more than 4 hours late is not sent, a safety
+  alarm always is. Tested against stand-ins for Google and Apple, signatures
+  included. How to turn it on: `docs/operations/push-notifications.md`.
+- **Open:** 👤 the Firebase project and the Apple key; 🤖 the app's half
+  (asking permission, registering its token, the two Android channels, opening
+  the right screen), which needs the Firebase project's config file and is
+  part of P4-T06; then the box above.
 
 ### P3-T11 — Backups and monitoring ✅
 - **Spec:** 07 §7.1 · **Depends on:** P3-T01 · **Size:** M · 🤖

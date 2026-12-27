@@ -18,6 +18,7 @@ pub mod mail;
 pub mod openapi;
 pub mod password;
 pub mod problem;
+pub mod push;
 pub mod ratelimit;
 pub mod reset_page;
 pub mod routes;
