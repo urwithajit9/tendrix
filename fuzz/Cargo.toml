@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 prost = "0.13"
 tendrix-command = { path = "../crates/command" }
 tendrix-genome = { path = "../crates/genome" }
+tendrix-hub-common = { path = "../crates/hub-common" }
 tendrix-pollen = { path = "../crates/pollen" }
 tendrix-seed = { path = "../crates/seed" }
 
@@ -25,6 +26,13 @@ bench = false
 [[bin]]
 name = "downlink"
 path = "fuzz_targets/downlink.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "radio"
+path = "fuzz_targets/radio.rs"
 test = false
 doc = false
 bench = false

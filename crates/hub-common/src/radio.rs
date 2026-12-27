@@ -29,6 +29,9 @@ pub const BAUD: u32 = 921_600;
 /// radio that never sends a delimiter can make the hub hold.
 pub const MAX_FRAME: usize = 512;
 
+/// The same once COBS-encoded: one byte more for each 254, and one for the rest.
+const MAX_ENCODED: usize = MAX_FRAME + MAX_FRAME / 254 + 1;
+
 /// Why a frame was not passed on. Each is a reason to log, never to guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Dropped {
@@ -106,7 +109,7 @@ impl CobsDecoder {
     /// first so the hub can find the start of the next one.
     pub fn push(&mut self, byte: u8) -> Option<Result<Vec<u8>, Dropped>> {
         if byte != 0 {
-            if self.buf.len() > MAX_FRAME {
+            if self.buf.len() >= MAX_ENCODED {
                 self.overflow = true;
             } else {
                 self.buf.push(byte);
