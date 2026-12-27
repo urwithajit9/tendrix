@@ -756,6 +756,13 @@ choices:
     in place, because a hub repeats it every minute and `event` is never
     trimmed. How old it is gets judged when somebody asks. In Pollen a state
     waits behind alarms, and only the newest per zone is kept.
+62. **No zone edit made in Canopy had ever reached a hub.** (2026-12-26, found
+    while building APP-043.) `canopy-api` stored a `set_zone_config` command
+    from 9 December on, and `canopy-workers` had no case for that name, so it
+    failed every one. Both sides had tests; the API's stopped at the stored
+    row. The two meet in untyped JSON, so
+    `canopy-workers/tests/downlink.rs` now starts from the type the API stores
+    and ends at what the hub decodes. A new command needs a test there.
 
 ### Known simplifications
 

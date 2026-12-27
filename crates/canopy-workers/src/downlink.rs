@@ -19,6 +19,7 @@
 
 use std::time::Duration;
 
+use serde::Deserialize as _;
 use serde_json::Value;
 use sqlx::PgPool;
 use tendrix_canopy_common::admin::http_post_json;
@@ -220,6 +221,15 @@ fn encode(body: &Value, at: u64) -> Option<(pb::signed_command::Target, Vec<u8>)
     };
 
     let kind = match kind {
+        // The two that `canopy-api` stores as the resource itself.
+        "set_zone_config" => {
+            let zone = tendrix_wire::Zone::deserialize(detail).ok()?;
+            Kind::SetZoneConfig(tendrix_seed::zone::ZoneConfig::from(&zone).into())
+        }
+        "set_profile" => {
+            let profile = tendrix_wire::Profile::deserialize(detail).ok()?;
+            Kind::SetProfile(tendrix_seed::PlantProfile::from(&profile).into())
+        }
         "water" => Kind::WaterNow(pb::cambium_command::WaterNow {
             zone: zone(),
             duration_s: detail.get("duration_s")?.as_u64()?,

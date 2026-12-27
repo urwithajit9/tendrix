@@ -43,7 +43,6 @@ use std::sync::Arc;
 use tendrix_cambium_svc::Store;
 use tendrix_hub_common::{Clock, SystemClock, Topics};
 use tendrix_rings::Rings;
-use tendrix_seed::almanac::Almanac;
 use tokio::sync::RwLock;
 
 pub use auth::Tokens;
@@ -89,7 +88,6 @@ struct Inner {
     topics: Topics,
     store: Store,
     rings: Rings,
-    almanac: RwLock<Almanac>,
     tokens: RwLock<Tokens>,
     /// Where the table lives, when it came from a file. `trowel pair` writes
     /// to it while this process is running — that is the only order the
@@ -138,7 +136,6 @@ impl ApiState {
             topics,
             store,
             rings,
-            almanac: RwLock::new(Almanac::builtin()),
             tokens: RwLock::new(tokens),
             tokens_path: None,
             tokens_reloaded: tokio::sync::Mutex::new(std::time::Instant::now() - RELOAD_EVERY),
@@ -239,10 +236,6 @@ impl ApiState {
 
     pub async fn tokens_mut(&self) -> tokio::sync::RwLockWriteGuard<'_, Tokens> {
         self.0.tokens.write().await
-    }
-
-    pub async fn almanac(&self) -> tokio::sync::RwLockReadGuard<'_, Almanac> {
-        self.0.almanac.read().await
     }
 
     pub async fn live(&self) -> tokio::sync::RwLockReadGuard<'_, live::Live> {

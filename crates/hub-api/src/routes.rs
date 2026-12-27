@@ -379,30 +379,13 @@ async fn delete_zone(
 }
 
 fn zone_config_from(z: &dto::Zone) -> ApiResult<tendrix_seed::zone::ZoneConfig> {
-    use tendrix_seed::zone::{WateringWindow, ZoneConfig};
     if z.id == 0 {
         return Err(ApiError::bad_request("id must be greater than zero"));
     }
     if z.name.trim().is_empty() {
         return Err(ApiError::bad_request("name must not be empty"));
     }
-    let mut c = ZoneConfig::new(ZoneId(z.id), &z.name, &z.profile_key, ValveId(z.valve));
-    c.mode = z.mode.into();
-    c.outdoor = z.outdoor;
-    c.windows = z
-        .windows
-        .iter()
-        .map(|w| WateringWindow::new(w.start_hour, w.end_hour))
-        .collect();
-    c.pulse_s = z.pulse_s;
-    c.soak_s = z.soak_s;
-    c.max_daily_s = z.max_daily_s;
-    c.stale_after_s = z.stale_after_s;
-    c.rain_skip_mm = z.rain_skip_mm;
-    c.heat_boost_at_c = z.heat_boost_at_c;
-    c.heat_boost_pct = z.heat_boost_pct;
-    c.fallback = z.fallback;
-    Ok(c)
+    Ok(z.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -800,19 +783,13 @@ async fn events(
     ))
 }
 
-/// The plant profiles this hub knows (PRD-016).
+/// The plant profiles this hub decides with, the site's own included (PRD-016).
 #[utoipa::path(
     get, path = "/almanac", tag = "site",
     responses((status = 200, body = Vec<crate::dto::Profile>), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
-async fn almanac(State(state): State<ApiState>) -> Json<Vec<dto::Profile>> {
-    Json(
-        state
-            .almanac()
-            .await
-            .iter()
-            .map(dto::Profile::from)
-            .collect(),
-    )
+async fn almanac(State(state): State<ApiState>) -> ApiResult<Json<Vec<dto::Profile>>> {
+    let almanac = state.store().almanac().await?;
+    Ok(Json(almanac.iter().map(dto::Profile::from).collect()))
 }

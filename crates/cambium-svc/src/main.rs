@@ -17,7 +17,6 @@ use tendrix_cambium_svc::store::Store;
 use tendrix_hub_common::bus::{Bus, BusConfig, Qos};
 use tendrix_hub_common::clock::{Clock as _, SystemClock};
 use tendrix_hub_common::{config, shutdown, telemetry, watchdog, Topics};
-use tendrix_seed::Almanac;
 use tracing::{error, info, warn};
 
 #[tokio::main]
@@ -52,6 +51,7 @@ async fn run() -> anyhow::Result<()> {
         .await
         .context("opening cambium.db")?;
     let zones = store.zones().await.context("loading zones")?;
+    let almanac = store.almanac().await.context("loading plant profiles")?;
     if zones.is_empty() {
         warn!("no zones configured yet; nothing will be watered until some are added");
     }
@@ -61,7 +61,7 @@ async fn run() -> anyhow::Result<()> {
             utc_offset_s: site.utc_offset_s,
             ..CambiumSite::default()
         },
-        Almanac::builtin(),
+        almanac,
         zones,
     )
     .map_err(|e| anyhow::anyhow!("{e}"))

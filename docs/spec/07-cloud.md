@@ -134,7 +134,8 @@ token; site access is checked against `site_member`.
 | `POST /sites/{id}/safety/reset` `{checklist_confirmed: true}` | Clear lockout and valve faults | member+ |
 | `GET /sites/{id}/readings?sensor=&from=&to=&res=raw|hour` | History | guest+ |
 | `GET /sites/{id}/events?from=&to=&kind=` | Watering, alarms, notifications | guest+ |
-| `GET /almanac`, `POST /sites/{id}/profiles` | Plant profiles | any / owner |
+| `GET /almanac` | Built-in plant profiles | any |
+| `GET /sites/{id}/profiles`, `POST /sites/{id}/profiles` | The Almanac with the site's own profiles in place of the built-in ones; save one and send it to the hub | guest+ / owner |
 | `POST /sites/{id}/members` `{email, role, expires_at?}` | Invite | owner |
 | `GET /sites/{id}/members`, `DELETE /sites/{id}/members/{account}` | List / remove; the last owner cannot be removed (`409`) | owner |
 | `GET /commands/{id}` | Result of a remote command | issuer |

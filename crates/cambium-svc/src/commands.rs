@@ -14,12 +14,14 @@
 use tendrix_genome::{v1, DecodeError};
 use tendrix_seed::time::{Secs, Ts};
 use tendrix_seed::zone::{Mode, ZoneConfig};
-use tendrix_seed::ZoneId;
+use tendrix_seed::{PlantProfile, ZoneId};
 
 /// A request to Cambium.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SiteCommand {
     SetZoneConfig(Box<ZoneConfig>),
+    /// PRD-016: the site's own version of a plant profile.
+    SetProfile(Box<PlantProfile>),
     SetMode {
         zone: ZoneId,
         mode: Mode,
@@ -60,6 +62,7 @@ impl TryFrom<v1::CambiumCommand> for SiteCommand {
         })?;
         Ok(match kind {
             Kind::SetZoneConfig(z) => Self::SetZoneConfig(Box::new(ZoneConfig::try_from(z)?)),
+            Kind::SetProfile(p) => Self::SetProfile(Box::new(p.into())),
             Kind::SetMode(m) => Self::SetMode {
                 zone: need_zone(m.zone, "SetMode")?,
                 mode: decode_mode(m.mode)?,

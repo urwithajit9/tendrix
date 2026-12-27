@@ -64,6 +64,18 @@ impl PlantProfile {
                 self.key
             ));
         }
+        // NaN compares false with everything, so it would pass the checks below.
+        if ![
+            self.temp_min_c,
+            self.temp_max_c,
+            self.humidity_min,
+            self.humidity_max,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        {
+            return Err(format!("{}: every limit must be a number", self.key));
+        }
         if self.temp_min_c >= self.temp_max_c {
             return Err(format!("{}: temp_min_c must be below temp_max_c", self.key));
         }
@@ -229,5 +241,12 @@ mod tests {
         basil.moisture_low = 32.0;
         a.upsert(basil).unwrap();
         assert!((a.get("basil").unwrap().moisture_low - 32.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_is_refused() {
+        let mut p = Almanac::builtin().get("basil").unwrap().clone();
+        p.humidity_max = f32::NAN;
+        assert!(p.validate().is_err());
     }
 }

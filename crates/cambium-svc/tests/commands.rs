@@ -17,11 +17,12 @@ use prost::Message as _;
 use tendrix_cambium::{Cambium, SiteConfig};
 use tendrix_cambium_svc::commands::SiteCommand;
 use tendrix_cambium_svc::quiet::{NotificationQueue, QuietHours};
-use tendrix_cambium_svc::service::Service;
+use tendrix_cambium_svc::service::{Service, Settled};
 use tendrix_cambium_svc::store::Store;
 use tendrix_genome::v1;
 use tendrix_hub_common::bus::{Bus, BusConfig, Inbox, Incoming, Qos};
 use tendrix_hub_common::Topics;
+use tendrix_seed::decide::Decision;
 use tendrix_seed::msg::{Command, CommandSource};
 use tendrix_seed::time::Ts;
 use tendrix_seed::zone::{Mode, ZoneConfig};
@@ -230,6 +231,61 @@ async fn a_config_cambium_refuses_is_not_stored() {
     let zones = svc.store.zones().await.expect("zones");
     Cambium::new(SiteConfig::default(), Almanac::builtin(), zones)
         .expect("what is stored must still start Cambium");
+}
+
+/// PRD-016: the site's own range decides now and after a restart, and one
+/// that makes no sense changes neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sites_own_profile_decides_and_survives_a_restart() {
+    let port = broker::start().await;
+    let topics = Topics::new(SITE).expect("site");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let b = bus(port, "cambium-4c").await;
+    let mut svc = service(dir.path(), &topics).await;
+    let decision = |c: &mut Cambium| {
+        c.record_moisture(ZoneId(1), 35.0, Ts(1_000));
+        let out = c.tick(Ts(1_000), &Default::default());
+        let one = out.decisions.into_iter().find(|(z, _)| *z == ZoneId(1));
+        one.expect("zone 1").1
+    };
+    assert!(
+        matches!(decision(&mut svc.cambium), Decision::Hold { .. }),
+        "35 % is enough for the built-in basil"
+    );
+
+    let mut basil = Almanac::builtin().get("basil").expect("basil").clone();
+    basil.moisture_low = 40.0;
+    basil.moisture_high = 60.0;
+    let settled = svc
+        .apply(&b, Ts(0), SiteCommand::SetProfile(Box::new(basil.clone())))
+        .await
+        .expect("set profile");
+    assert_eq!(settled, Settled::Done);
+    assert!(
+        matches!(decision(&mut svc.cambium), Decision::Suggest { .. }),
+        "stored but not used until a restart"
+    );
+
+    let mut bad = basil.clone();
+    bad.moisture_low = 90.0;
+    let settled = svc
+        .apply(&b, Ts(1), SiteCommand::SetProfile(Box::new(bad)))
+        .await
+        .expect("a refused profile is not a store failure");
+    assert_eq!(settled, Settled::Refused("invalid"));
+
+    let restarted = Store::open(&dir.path().join("cambium.db"))
+        .await
+        .expect("store")
+        .almanac()
+        .await
+        .expect("what is stored must still load");
+    assert_eq!(restarted.get("basil"), Some(&basil));
+    assert_eq!(
+        restarted.get("tomato"),
+        Almanac::builtin().get("tomato"),
+        "another plant changed too"
+    );
 }
 
 /// PRD-012: Hold stops watering now, and does it the only way Cambium can —

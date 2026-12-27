@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 tendrix-canopy-common = { path = "../canopy-common" }
 tendrix-canopy-db = { path = "../canopy-db" }
+tendrix-seed = { path = "../seed" }
 tendrix-wire = { path = "../wire" }
 # CLD-030: the OpenAPI document is generated from the handlers and the
 # shared wire types, so it cannot drift from either.

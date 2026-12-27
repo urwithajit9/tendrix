@@ -27,7 +27,9 @@ use tendrix_seed::time::{Secs, Ts, DAY, HOUR};
 
 /// How long to wait for Heartwood to answer a command before re-evaluating.
 pub const HEARTWOOD_REPLY_TIMEOUT_S: Secs = 60;
-use tendrix_seed::{Almanac, Mode, MoistureReading, ValveId, ZoneConfig, ZoneId, ZoneState};
+use tendrix_seed::{
+    Almanac, Mode, MoistureReading, PlantProfile, ValveId, ZoneConfig, ZoneId, ZoneState,
+};
 
 /// Site-wide settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +221,21 @@ impl Cambium {
                 z.state.approved = false;
             }
             None => self.zones.push(Zone::new(cfg)),
+        }
+        Ok(())
+    }
+
+    /// Uses a site's own version of a plant profile from now on (PRD-016).
+    /// An approval was given for the old range, so the zones that grow this
+    /// plant lose theirs, as in [`Cambium::set_zone_config`].
+    ///
+    /// # Errors
+    /// A profile that fails `PlantProfile::validate` changes nothing.
+    pub fn set_profile(&mut self, profile: PlantProfile) -> Result<(), String> {
+        let key = profile.key.clone();
+        self.almanac.upsert(profile)?;
+        for z in self.zones.iter_mut().filter(|z| z.cfg.profile_key == key) {
+            z.state.approved = false;
         }
         Ok(())
     }
@@ -754,5 +771,16 @@ mod tests {
             Command::OpenValve { valve: V2, .. }
         ));
         assert!(retry.notifications.is_empty(), "no repeat notification");
+    }
+
+    #[test]
+    fn a_new_profile_withdraws_the_approval_given_for_the_old_one() {
+        let mut c = engine(Mode::Ask);
+        c.approve(ZoneId(1));
+        let key = c.zone_configs().next().unwrap().profile_key.clone();
+        let mut p = Almanac::builtin().get(&key).unwrap().clone();
+        p.moisture_high += 1.0;
+        c.set_profile(p).unwrap();
+        assert!(!c.zone_state(ZoneId(1)).unwrap().approved);
     }
 }

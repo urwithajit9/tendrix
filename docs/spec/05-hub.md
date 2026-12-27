@@ -67,7 +67,7 @@ output = 7
 | HUB-020 | Library behaviour: decisions, notifications, dedupe | M | ✅ |
 | HUB-021 | Tick every 60 s and immediately after a new soil reading | M | ⬜ |
 | HUB-022 | Subscribes `dev/+/telemetry` (soil), `hub/action`, `hub/weather`, `hub/cambium/cmd`; publishes `hub/cmd`, `hub/notify`, `hub/cambium/heartbeat` (10 s), `hub/zone/<id>/state` (retained) | M | ⬜ |
-| HUB-023 | `hub/cambium/cmd` accepts: set zone config, set mode, approve, water now (converted to `OpenValve` with `source: User`), hold / resume, away mode | M | ⬜ |
+| HUB-023 | `hub/cambium/cmd` accepts: set zone config, set plant profile (the site's own version, PRD-016), set mode, approve, water now (converted to `OpenValve` with `source: User`), hold / resume, away mode | M | ⬜ |
 | HUB-024 | Stale-sensor fallback (PRD-010, DEC-011): in Auto mode, a zone with a stale reading waters `pulse_s` once per window, at most 50 % of `max_daily_s`, and notifies; implemented in Seed as `Decision::Water { fallback: true, .. }` | M | ⬜ |
 | HUB-025 | Quiet hours: non-safety notifications during quiet hours are held and delivered as one summary at the end of quiet hours | M | ⬜ |
 | HUB-026 | Zone state survives restarts (`cambium.db`); approvals expire after 12 h | M | ⬜ |
