@@ -685,16 +685,16 @@ async fn a_history_query_is_capped() {
 async fn the_almanac_is_readable_by_anybody_signed_in() {
     let api = Api::new().await;
     let g = garden(&api).await;
-    tendrix_canopy_db::seed::demo(&api.pool)
-        .await
-        .expect("seed");
 
+    // No demo data: a new Canopy has to offer what the hub knows (PRD-016).
     let (status, body, _) = api.get_as("/v1/almanac", &g.stranger).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let profiles = body.as_array().expect("a list");
     assert!(
-        body.as_array().map(Vec::len).unwrap_or(0) >= 3,
+        profiles.len() >= 30,
         "the built-in profiles are missing: {body}"
     );
+    assert!(profiles.iter().any(|p| p["key"] == "snake_plant"));
 }
 
 #[tokio::test]

@@ -54,7 +54,7 @@ Tendrix **Pro** (commercial) is out of scope for v1.
 | PRD-013 | Leak detection with automatic shut-off and lockout | M | ✅ core |
 | PRD-014 | Stuck-valve and no-flow detection (Garden, when a flow meter is fitted) | M | ✅ core |
 | PRD-015 | Tank level monitoring and pump dry-run protection (pump sites) | M | ✅ core |
-| PRD-016 | Almanac with ≥ 30 built-in profiles at launch (11 today); user-editable copies | M | 🟡 |
+| PRD-016 | Almanac with ≥ 30 built-in profiles at launch (40 today, awaiting horticulture review); user-editable copies | M | 🟡 |
 | PRD-017 | Notifications with quiet hours (default 22:00–07:00, safety alarms always delivered) | M | ⬜ |
 | PRD-018 | Away mode: repeat unresolved alerts every 2 h instead of 6 h; daily summary | S | ⬜ |
 | PRD-019 | History: moisture, watering and alarms for 1 year (hourly after 7 days) | M | ⬜ |

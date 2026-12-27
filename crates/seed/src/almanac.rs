@@ -133,7 +133,8 @@ macro_rules! profile {
     };
 }
 
-/// Starting defaults. Horticulture lead to review before release.
+/// Starting defaults, with their sources in `ALMANAC.md`. Horticulture lead to
+/// review before release.
 const BUILTIN: &[PlantProfile] = &[
     // Herbs & vegetables
     profile!("basil", "Basil", moisture 30.0..45.0, temp 10.0..32.0, rh 40.0..70.0),
@@ -149,6 +150,39 @@ const BUILTIN: &[PlantProfile] = &[
     profile!("boston_fern", "Boston fern", moisture 40.0..55.0, temp 13.0..29.0, rh 60.0..90.0),
     profile!("pothos", "Pothos", moisture 20.0..35.0, temp 12.0..32.0, rh 40.0..70.0),
     profile!("succulent", "Succulents & cacti", moisture 8.0..20.0, temp 5.0..38.0, rh 20.0..50.0),
+    // Herbs & vegetables
+    profile!("mint", "Mint", moisture 35.0..50.0, temp -20.0..30.0, rh 40.0..70.0),
+    profile!("parsley", "Parsley", moisture 30.0..45.0, temp -5.0..28.0, rh 40.0..70.0),
+    profile!("coriander", "Coriander (cilantro)", moisture 30.0..45.0, temp 0.0..27.0, rh 40.0..70.0),
+    profile!("chives", "Chives", moisture 25.0..40.0, temp -20.0..30.0, rh 40.0..70.0),
+    profile!("thyme", "Thyme", moisture 15.0..30.0, temp -15.0..35.0, rh 30.0..60.0),
+    profile!("oregano", "Oregano", moisture 15.0..30.0, temp -20.0..35.0, rh 30.0..60.0),
+    profile!("sage", "Sage", moisture 15.0..30.0, temp -20.0..35.0, rh 30.0..60.0),
+    profile!("chilli", "Chilli & sweet pepper", moisture 30.0..45.0, temp 10.0..35.0, rh 40.0..70.0),
+    profile!("cucumber", "Cucumber", moisture 35.0..50.0, temp 12.0..32.0, rh 50.0..80.0),
+    profile!("spinach", "Spinach", moisture 35.0..50.0, temp -6.0..24.0, rh 40.0..70.0),
+    // Fruit, shrubs & flowers
+    profile!("blueberry", "Blueberry", moisture 30.0..45.0, temp -25.0..30.0, rh 40.0..70.0),
+    profile!("hydrangea", "Hydrangea", moisture 35.0..50.0, temp -10.0..30.0, rh 40.0..75.0),
+    profile!("hibiscus", "Hibiscus (Chinese)", moisture 30.0..45.0, temp 5.0..35.0, rh 50.0..80.0),
+    // Houseplants that dry out between waterings
+    profile!("zz_plant", "ZZ plant", moisture 8.0..20.0, temp 15.0..32.0, rh 30.0..60.0),
+    profile!("snake_plant", "Snake plant", moisture 10.0..25.0, temp 10.0..32.0, rh 20.0..60.0),
+    profile!("aloe", "Aloe vera", moisture 8.0..20.0, temp 10.0..35.0, rh 20.0..50.0),
+    profile!("jade_plant", "Jade plant", moisture 10.0..25.0, temp 10.0..30.0, rh 20.0..50.0),
+    profile!("ponytail_palm", "Ponytail palm", moisture 10.0..25.0, temp 10.0..35.0, rh 20.0..50.0),
+    profile!("rubber_plant", "Rubber plant", moisture 20.0..35.0, temp 13.0..30.0, rh 40.0..70.0),
+    // Houseplants that stay moist
+    profile!("peace_lily", "Peace lily", moisture 30.0..45.0, temp 15.0..29.0, rh 50.0..80.0),
+    profile!("spider_plant", "Spider plant", moisture 25.0..40.0, temp 7.0..30.0, rh 40.0..70.0),
+    profile!("philodendron", "Heartleaf philodendron", moisture 25.0..40.0, temp 15.0..30.0, rh 40.0..70.0),
+    profile!("fiddle_leaf_fig", "Fiddle-leaf fig", moisture 25.0..40.0, temp 13.0..30.0, rh 40.0..70.0),
+    profile!("calathea", "Calathea", moisture 35.0..50.0, temp 18.0..24.0, rh 60.0..90.0),
+    profile!("corn_plant", "Corn plant (Dracaena)", moisture 25.0..40.0, temp 10.0..27.0, rh 40.0..70.0),
+    profile!("african_violet", "African violet", moisture 25.0..40.0, temp 16.0..27.0, rh 50.0..80.0),
+    profile!("english_ivy", "English ivy", moisture 25.0..40.0, temp -20.0..27.0, rh 40.0..70.0),
+    profile!("anthurium", "Anthurium", moisture 25.0..40.0, temp 18.0..27.0, rh 60.0..80.0),
+    profile!("areca_palm", "Areca palm", moisture 30.0..45.0, temp 13.0..30.0, rh 50.0..80.0),
 ];
 
 #[cfg(test)]
@@ -166,6 +200,23 @@ mod tests {
         let n = keys.len();
         keys.dedup();
         assert_eq!(n, keys.len(), "duplicate profile keys");
+    }
+
+    /// PRD-016: at least 30 at launch, and each one says where it comes from.
+    #[test]
+    fn there_are_thirty_profiles_and_each_has_a_source() {
+        let sources = include_str!("../ALMANAC.md");
+        let a = Almanac::builtin();
+        assert!(a.iter().count() >= 30, "{} profiles", a.iter().count());
+        for p in a.iter() {
+            let row = format!("| `{}` | {} |", p.key, p.name);
+            let line = sources.lines().find(|l| l.starts_with(&row));
+            assert!(
+                line.is_some_and(|l| l.contains("https://")),
+                "{} has no source in ALMANAC.md",
+                p.key
+            );
+        }
     }
 
     #[test]

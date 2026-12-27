@@ -89,10 +89,11 @@ Joulescope), a probe (ESP32-C6 has built-in USB-JTAG).
   shared files, which DEC-021 forbids. Either way it changes a shared crate
   and needs a new `core-` tag.
 
-### P2-T06 — `fw-root` ⬜
+### P2-T06 — `fw-root` 🔄 (logic done; pins and the weighing test are 👤)
 - **Spec:** FW-030…032, HW-002, HW-003, HW-008 · **Depends on:** P2-T05 · **Size:** M · 🤖 + 👤 calibration
 - **Do:** probe power switching, median sampling, two-point calibration flow (air / water) via button + app later, VWC conversion.
 - **Done when:** [ ] 👤 readings in a pot track a reference (weighing method) within ±3 VWC points over a wet–dry cycle
+- **Progress (24 Dec):** `fw-common::root`, host-tested: the measuring sequence (the probe is off afterwards even when the ADC fails), adaptive reporting, and calibration by three quick presses, then a press in air and a press in water. **Open:** the medium curve is a straight line until the weighing test gives its numbers; measuring every 2 min is a guess until P2-T02 measures the current; battery voltage is not in `wire::telemetry` yet (FW-004, all battery nodes).
 
 ### P2-T07 — `fw-guard` 🔄 (logic done; the image needs a board)
 - **Spec:** FW-040…042, HW-021…023 · **Depends on:** P2-T05 · **Size:** M · 🤖

@@ -30,7 +30,7 @@ ESP-IDF) for the radio layer only.
 | FW-006 | OTA for ESP-NOW nodes is relayed by the coordinator in chunks; nodes accept OTA only when battery > 2.9 V | S |
 | FW-007 | Secure Boot v2 and flash encryption enabled in production builds | M |
 | FW-008 | Device identity: unique device ID and a per-device key generated at first boot; public key registered at provisioning | M |
-| FW-009 | Button: short press = send now / identify; 5 s = pairing mode; 15 s = factory reset | M |
+| FW-009 | Button: short press = send now / identify; 5 s = pairing mode; 15 s = factory reset; on a Root, three short presses within 3 s = calibrate (HW-008) | M |
 | FW-010 | LED: green blink = sent OK; amber = no coordinator; red = fault; blue = pairing | M |
 
 ## 4.3 Pairing and radio (`fw-common`)
