@@ -260,28 +260,20 @@ impl ApiState {
         self.resolve_commands(topic, payload).await;
     }
 
-    /// Lets `GET /commands/{id}` answer, by watching what Heartwood did.
+    /// Lets `GET /commands/{id}` answer (CLD-031).
     async fn resolve_commands(&self, topic: &str, payload: &[u8]) {
         use prost::Message as _;
-        if topic != self.0.topics.hub_action() {
+        if topic != self.0.topics.outcome() {
             return;
         }
-        let Ok(wire) = tendrix_genome::v1::Action::decode(payload) else {
-            return;
-        };
-        let Ok(action) = tendrix_seed::msg::Action::try_from(wire) else {
-            return;
-        };
-        use dto::CommandStatus;
-        use tendrix_seed::msg::Action;
-        let mut log = self.0.commands.write().await;
-        match action {
-            Action::OpenValve { valve, .. } => log.resolve(valve, CommandStatus::Done, None),
-            Action::Rejected {
-                valve: Some(valve),
-                reason,
-            } => log.resolve(valve, CommandStatus::Rejected, Some(format!("{reason:?}"))),
-            _ => {}
+        match tendrix_genome::v1::CommandOutcome::decode(payload) {
+            Ok(o) => self
+                .0
+                .commands
+                .write()
+                .await
+                .resolve(&o.command_id, o.ok, o.reason),
+            Err(e) => tracing::warn!(error = %e, "undecodable command outcome"),
         }
     }
 

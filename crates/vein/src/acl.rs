@@ -215,6 +215,7 @@ impl Acl {
                 Rule::write(t.cambium_cmd()),
                 Rule::read(any_dev("info")),
                 Rule::read(any_dev("telemetry")),
+                Rule::read(t.outcome()),
                 Rule::read(t.hub_action()),
                 Rule::read(t.any_zone_state()),
                 Rule::read(t.notify()),

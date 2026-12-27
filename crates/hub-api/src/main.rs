@@ -111,7 +111,7 @@ async fn run() -> anyhow::Result<()> {
                 topics.safety_state(),
                 topics.any_zone_state(),
                 topics.any_device_info(),
-                topics.hub_action(),
+                topics.outcome(),
             ],
             Qos::AtLeastOnce,
         )

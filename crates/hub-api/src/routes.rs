@@ -25,7 +25,7 @@ use tendrix_cambium_svc::commands::{MANUAL_MAX_S, MANUAL_MIN_S};
 use tendrix_genome::v1;
 use tendrix_rings::{ReadingKind, Resolution};
 use tendrix_seed::time::Ts;
-use tendrix_seed::{SensorId, ValveId, ZoneId};
+use tendrix_seed::{SensorId, ZoneId};
 use utoipa::OpenApi as _;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -312,7 +312,7 @@ async fn zone(
 #[utoipa::path(
     post, path = "/sites/{site}/zones", tag = "site",
     params(("site" = String, Path, description = "This hub's site id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn put_zone(
@@ -329,7 +329,7 @@ async fn put_zone(
     patch, path = "/sites/{site}/zones/{zone}", tag = "site",
     params(("site" = String, Path, description = "This hub's site id"), ("zone" = u16, Path, description = "Zone id")),
     responses(
-        (status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted),
+        (status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted),
         (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem),
         (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem)
     ),
@@ -355,7 +355,6 @@ async fn save_zone(state: ApiState, site: &str, config: dto::Zone) -> ApiResult<
         &state,
         v1::cambium_command::Kind::SetZoneConfig(wire),
         "set_zone_config",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -393,22 +392,19 @@ fn zone_config_from(z: &dto::Zone) -> ApiResult<tendrix_seed::zone::ZoneConfig> 
 // ---------------------------------------------------------------------------
 
 /// Queues a `CambiumCommand` and records it so `GET /commands/{id}` can answer.
-async fn publish_cambium(
-    state: &ApiState,
-    kind: v1::cambium_command::Kind,
-    label: &str,
-    valve: Option<ValveId>,
-) -> String {
+async fn publish_cambium(state: &ApiState, kind: v1::cambium_command::Kind, label: &str) -> String {
     let now = state.now();
+    // Known before it is sent, so the answer cannot come too early to match.
+    let command_id = state.commands_mut().await.accept(now.0, label);
     let msg = v1::CambiumCommand {
         at: now.0,
-        command_id: String::new(),
+        command_id: command_id.clone(),
         kind: Some(kind),
     };
     state
         .outbox()
         .send(state.topics().cambium_cmd(), msg.encode_to_vec());
-    state.commands_mut().await.accept(now.0, label, valve)
+    command_id
 }
 
 fn accepted(state: &ApiState, command_id: String) -> Response {
@@ -429,7 +425,7 @@ fn accepted(state: &ApiState, command_id: String) -> Response {
 #[utoipa::path(
     post, path = "/sites/{site}/zones/{zone}/water", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id"), ("zone" = u16, Path, description = "Zone id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn water(
@@ -438,7 +434,7 @@ async fn water(
     Body(req): Body<dto::WaterRequest>,
 ) -> ApiResult<Response> {
     check_site(&state, &site)?;
-    let config = find_zone(&state, id).await?;
+    find_zone(&state, id).await?;
     if !(MANUAL_MIN_S..=MANUAL_MAX_S).contains(&req.duration_s) {
         return Err(ApiError::bad_request(format!(
             "duration_s must be between {MANUAL_MIN_S} and {MANUAL_MAX_S} seconds, not {}",
@@ -454,7 +450,6 @@ async fn water(
             duration_s: req.duration_s,
         }),
         "water_now",
-        Some(config.valve),
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -464,7 +459,7 @@ async fn water(
 #[utoipa::path(
     post, path = "/sites/{site}/zones/{zone}/approve", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id"), ("zone" = u16, Path, description = "Zone id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn approve(
@@ -481,7 +476,6 @@ async fn approve(
             }),
         }),
         "approve",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -491,7 +485,7 @@ async fn approve(
 #[utoipa::path(
     put, path = "/sites/{site}/zones/{zone}/mode", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id"), ("zone" = u16, Path, description = "Zone id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn set_mode(
@@ -515,7 +509,6 @@ async fn set_mode(
             mode: wire as i32,
         }),
         "set_mode",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -526,7 +519,7 @@ async fn set_mode(
 #[utoipa::path(
     post, path = "/sites/{site}/hold", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn hold(
@@ -540,7 +533,6 @@ async fn hold(
         &state,
         v1::cambium_command::Kind::HoldSite(v1::cambium_command::HoldSite { until }),
         "hold",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -550,7 +542,7 @@ async fn hold(
 #[utoipa::path(
     delete, path = "/sites/{site}/hold", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn resume(State(state): State<ApiState>, Path(site): Path<String>) -> ApiResult<Response> {
@@ -559,7 +551,6 @@ async fn resume(State(state): State<ApiState>, Path(site): Path<String>) -> ApiR
         &state,
         v1::cambium_command::Kind::Resume(v1::cambium_command::Resume {}),
         "resume",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -569,7 +560,7 @@ async fn resume(State(state): State<ApiState>, Path(site): Path<String>) -> ApiR
 #[utoipa::path(
     put, path = "/sites/{site}/away", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn set_away(
@@ -582,7 +573,6 @@ async fn set_away(
         &state,
         v1::cambium_command::Kind::SetAwayMode(v1::cambium_command::SetAwayMode { away: req.away }),
         "set_away",
-        None,
     )
     .await;
     Ok(accepted(&state, command_id))
@@ -601,7 +591,7 @@ async fn set_away(
 #[utoipa::path(
     post, path = "/sites/{site}/safety/reset", tag = "commands",
     params(("site" = String, Path, description = "This hub's site id")),
-    responses((status = 202, description = "Queued; the outcome arrives as an Action (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
+    responses((status = 202, description = "Queued; ask GET /commands/{id} for the outcome (CLD-031)", body = crate::dto::CommandAccepted), (status = 401, description = "Missing or unknown bearer token", body = crate::problem::Problem), (status = 400, description = "The request cannot be honoured", body = crate::problem::Problem), (status = 404, description = "No such site or zone", body = crate::problem::Problem)),
     security(("bearer" = []))
 )]
 async fn reset_lockout(
@@ -617,19 +607,16 @@ async fn reset_lockout(
         ));
     }
     let now = state.now();
+    let command_id = state.commands_mut().await.accept(now.0, "reset_lockout");
     let msg = v1::Command {
         at: now.0,
-        command_id: String::new(),
+        command_id: command_id.clone(),
         kind: Some(v1::command::Kind::ResetLockout(v1::ResetLockout {})),
     };
     state
         .outbox()
         .send(state.topics().hub_cmd(), msg.encode_to_vec());
     tracing::info!("a lockout reset was requested through the local API");
-    let command_id = state
-        .commands_mut()
-        .await
-        .accept(now.0, "reset_lockout", None);
     Ok(accepted(&state, command_id))
 }
 

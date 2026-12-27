@@ -13,7 +13,6 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use tendrix_seed::ValveId;
 use tokio::sync::mpsc;
 
 use crate::dto::{CommandResult, CommandStatus};
@@ -73,23 +72,16 @@ impl OutboxRx {
 /// paired client could make the hub use.
 pub const MAX_COMMANDS: usize = 1000;
 
-#[derive(Debug, Clone)]
-struct Pending {
-    result: CommandResult,
-    /// Set for commands that should resolve when this valve moves.
-    valve: Option<ValveId>,
-}
-
 /// `GET /commands/{id}` (CLD-031): what happened to a command that was accepted.
 #[derive(Debug, Default)]
 pub struct CommandLog {
-    by_id: BTreeMap<String, Pending>,
+    by_id: BTreeMap<String, CommandResult>,
     order: VecDeque<String>,
 }
 
 impl CommandLog {
     /// Records an accepted command and returns its id.
-    pub fn accept(&mut self, at: u64, kind: &str, valve: Option<ValveId>) -> String {
+    pub fn accept(&mut self, at: u64, kind: &str) -> String {
         let id = crate::auth::Tokens::generate();
         let result = CommandResult {
             command_id: id.clone(),
@@ -98,7 +90,7 @@ impl CommandLog {
             status: CommandStatus::Pending,
             detail: None,
         };
-        self.by_id.insert(id.clone(), Pending { result, valve });
+        self.by_id.insert(id.clone(), result);
         self.order.push_back(id.clone());
         while self.order.len() > MAX_COMMANDS {
             if let Some(old) = self.order.pop_front() {
@@ -110,26 +102,19 @@ impl CommandLog {
 
     #[must_use]
     pub fn get(&self, id: &str) -> Option<CommandResult> {
-        self.by_id.get(id).map(|p| p.result.clone())
+        self.by_id.get(id).cloned()
     }
 
-    /// Resolves the oldest pending command for this valve.
-    ///
-    /// Heartwood's `Action`s carry no command id — they are statements about
-    /// the garden, not replies — so a valve moving is matched to the oldest
-    /// pending request for it. With at most a handful of manual commands in
-    /// flight that is unambiguous, and being wrong only mislabels a look-up;
-    /// nothing acts on it.
-    pub fn resolve(&mut self, valve: ValveId, status: CommandStatus, detail: Option<String>) {
-        for id in &self.order {
-            let Some(p) = self.by_id.get_mut(id) else {
-                continue;
+    /// Records what Heartwood or Cambium said became of a command. An id that
+    /// is not here is Canopy's, or one too old to be remembered.
+    pub fn resolve(&mut self, id: &str, ok: bool, reason: Option<String>) {
+        if let Some(result) = self.by_id.get_mut(id) {
+            result.status = if ok {
+                CommandStatus::Done
+            } else {
+                CommandStatus::Rejected
             };
-            if p.valve == Some(valve) && p.result.status == CommandStatus::Pending {
-                p.result.status = status;
-                p.result.detail = detail;
-                return;
-            }
+            result.detail = reason;
         }
     }
 
