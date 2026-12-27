@@ -41,6 +41,12 @@ pub struct ZonePatch {
     pub pulse_s: Option<i32>,
     pub soak_s: Option<i32>,
     pub max_daily_s: Option<i32>,
+    pub outdoor: Option<bool>,
+    /// Empty means any time.
+    pub windows: Option<Vec<wire::Window>>,
+    pub rain_skip_mm: Option<f64>,
+    pub heat_boost_at_c: Option<f64>,
+    pub heat_boost_pct: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +106,14 @@ pub async fn create(
     }
     if !(-90.0..=90.0).contains(&body.lat) || !(-180.0..=180.0).contains(&body.lon) {
         return Err(Problem::bad_request("that is not a place on Earth"));
+    }
+    if !api::is_time_zone(&state.pool, &body.tz)
+        .await
+        .map_err(|e| failed("cannot check a time zone", &e))?
+    {
+        return Err(Problem::bad_request(
+            "tz is a time zone name such as `Asia/Kolkata`",
+        ));
     }
 
     let id = api::create_site(
@@ -164,6 +178,14 @@ pub async fn get(
     let mut out = summary(&row);
     out.zones = zones.iter().map(|z| live_zone(z, now)).collect();
     out.devices = devices.iter().map(|d| device_view(d, now)).collect();
+    let (hold, away) = api::site_switches(&state.pool, site.site)
+        .await
+        .map_err(|e| failed("cannot read hold and away", &e))?;
+    // 0 is "until a person resumes" (`wire::Site`).
+    out.hold_until = hold
+        .map(|until| until.unwrap_or(0).unsigned_abs())
+        .filter(|&until| until == 0 || until > now);
+    out.away = away;
     // Safety state belongs to the hub and reaches Canopy over `up/event`.
     // Until a hub has sent one, or if what is stored cannot be read, the
     // honest answer is the default: `at: null`, which clients show as unknown.
@@ -181,10 +203,7 @@ fn summary(r: &api::SiteRow) -> wire::Site {
         name: r.name.clone(),
         lat: r.lat,
         lon: r.lon,
-        // The hub knows its own offset; Canopy stores an IANA zone and
-        // would have to resolve it per request. P3-T09 brings a timezone
-        // database in for the weather worker, and this becomes real then.
-        utc_offset_s: 0,
+        utc_offset_s: r.utc_offset_s,
         hold_until: None,
         away: false,
         zones: Vec::new(),
@@ -366,18 +385,50 @@ pub async fn patch_zone(
     if body.soak_s.is_some_and(|v| v < 0) {
         return Err(Problem::bad_request("soak_s is not negative"));
     }
-    let mode = body.mode.map(mode_name);
+    if let Some(windows) = &body.windows {
+        // A window that starts when it ends contains no hour at all, so the
+        // zone would only ever get its emergency water.
+        if windows.len() > 24
+            || windows
+                .iter()
+                .any(|w| w.start_hour > 23 || w.end_hour > 24 || w.start_hour == w.end_hour)
+        {
+            return Err(Problem::bad_request(
+                "a window starts at 0 to 23 and ends at another hour, up to 24",
+            ));
+        }
+    }
+    for (what, value, range) in [
+        ("rain_skip_mm", body.rain_skip_mm, 0.0..=500.0),
+        ("heat_boost_at_c", body.heat_boost_at_c, -20.0..=60.0),
+        ("heat_boost_pct", body.heat_boost_pct, 0.0..=30.0),
+    ] {
+        if value.is_some_and(|v| !range.contains(&v)) {
+            return Err(Problem::bad_request(format!(
+                "{what} is between {} and {}",
+                range.start(),
+                range.end()
+            )));
+        }
+    }
 
     let changed = api::update_zone(
         &state.pool,
         site.site,
         zid,
-        body.name.as_deref(),
-        body.profile_key.as_deref(),
-        mode,
-        body.pulse_s,
-        body.soak_s,
-        body.max_daily_s,
+        &api::ZoneChange {
+            name: body.name.as_deref(),
+            profile_key: body.profile_key.as_deref(),
+            mode: body.mode.map(mode_name),
+            pulse_s: body.pulse_s,
+            soak_s: body.soak_s,
+            max_daily_s: body.max_daily_s,
+            outdoor: body.outdoor,
+            windows: body.windows.map(|w| json!(w)),
+            rain_skip_mm: body.rain_skip_mm,
+            heat_boost_at_c: body.heat_boost_at_c,
+            heat_boost_pct: body.heat_boost_pct,
+        },
     )
     .await
     .map_err(|e| failed("cannot update a zone", &e))?;
@@ -448,9 +499,7 @@ pub fn mode_name(mode: wire::ZoneMode) -> &'static str {
 /// APP-041 / HUB-023: the hub decides with Canopy's zone config, so every
 /// change is sent down as a `set_zone_config` command. The hub still checks
 /// it (Cambium) and Heartwood's own limits still bound it.
-// shortcut: a one-off command, so an edit made while the hub is offline is
-// lost and the two disagree until the next edit; move to the retained
-// `down/config` SiteConfigUpdate of spec 06 §6.7 when that is built.
+/// `canopy-workers` sends it again until the hub confirms it (DEC-031).
 async fn send_zone_config(
     state: &AppState,
     site: &SiteRole,
@@ -637,7 +686,6 @@ pub async fn upsert_profile(
     api::upsert_profile(&state.pool, site.site, &row)
         .await
         .map_err(|e| failed("cannot save a profile", &e))?;
-    // shortcut: lost if the hub is offline, like `send_zone_config`.
     let command = json!({ "kind": "set_profile", "detail": body });
     api::create_command(&state.pool, site.site, site.caller.account, &command)
         .await

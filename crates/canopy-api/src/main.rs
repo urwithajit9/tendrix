@@ -12,7 +12,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tendrix_canopy_api::mail::{LogMailer, Mailer};
+use tendrix_canopy_api::mail::{LogMailer, Mailer, SmtpMailer};
 use tendrix_canopy_api::{castore, router, ApiConfig, AppState};
 use tendrix_canopy_common::service;
 use tendrix_canopy_db as db;
@@ -152,25 +152,18 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How the verification and reset links get to people.
-///
-/// There is exactly one implementation today, and it writes the message to
-/// the log. A configured `CANOPY_SMTP_URL` is therefore refused rather than
-/// ignored: a VPS whose operator believes mail is being sent, while every
-/// password-reset link goes to the container log instead, is a worse
-/// outcome than a service that will not start and says why.
+/// How the verification and reset links get to people. A `CANOPY_SMTP_URL`
+/// that cannot be used stops the service: running on, with every
+/// password-reset link lost, would be the worse outcome.
 fn mailer(config: &ApiConfig) -> Result<Arc<dyn Mailer>, Box<dyn Error + Send + Sync>> {
-    if config.smtp_url.is_some() {
-        return Err(
-            "CANOPY_SMTP_URL is set, but SMTP delivery is not implemented yet (P3-T12). \
-             Leave it empty: verification and reset links are written to this \
-             service's log, where only an operator can read them."
-                .into(),
-        );
+    if let Some(url) = &config.smtp_url {
+        let mailer = SmtpMailer::new(url.expose(), &config.mail_from)?;
+        tracing::info!("mail is sent through the configured SMTP server");
+        return Ok(Arc::new(mailer));
     }
     tracing::warn!(
         "no SMTP server configured: verification and password-reset links \
-         will be written to this log instead of being sent (P3-T12)"
+         will be written to this log instead of being sent"
     );
     Ok(Arc::new(LogMailer))
 }

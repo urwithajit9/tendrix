@@ -475,3 +475,77 @@ async fn the_almanac_is_served() {
         assert!(profiles[0].get(field).is_some(), "missing {field:?}");
     }
 }
+
+/// CLD-031. Every command carries an id of its own to the service that carries
+/// it out, and that service's answer is the one a client is given.
+#[tokio::test]
+async fn a_command_ends_with_what_the_hub_says_became_of_it() {
+    use prost::Message as _;
+    use tendrix_genome::v1;
+
+    let (state, _dir) = state().await;
+    let topics = state.topics().clone();
+    let result = |id: String| {
+        let state = state.clone();
+        async move {
+            let path = format!("/local/v1/commands/{id}");
+            send(&state, Method::GET, &path, Some(TOKEN), None).await.1
+        }
+    };
+
+    for (path, body, ok, reason) in [
+        ("hold", json!({}), true, None),
+        (
+            "safety/reset",
+            json!({ "checklist_confirmed": true }),
+            false,
+            Some("lockout"),
+        ),
+    ] {
+        let (status, accepted) = send(
+            &state,
+            Method::POST,
+            &format!("/local/v1/sites/{SITE}/{path}"),
+            Some(TOKEN),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+        let id = accepted["command_id"].as_str().expect("an id").to_owned();
+
+        let sent = state
+            .published()
+            .await
+            .and_then(|mut p| p.pop())
+            .expect("a message");
+        let carried = if sent.topic == topics.hub_cmd() {
+            v1::Command::decode(&*sent.payload)
+                .expect("a command")
+                .command_id
+        } else {
+            v1::CambiumCommand::decode(&*sent.payload)
+                .expect("a command")
+                .command_id
+        };
+        assert_eq!(carried, id, "{path}: nobody could answer this");
+        assert_eq!(result(id.clone()).await["status"], json!("pending"));
+
+        let answer = |command_id: &str| v1::CommandOutcome {
+            command_id: command_id.to_owned(),
+            at: 1,
+            ok,
+            reason: reason.map(str::to_owned),
+        };
+        // Canopy's commands are answered on the same topic.
+        state
+            .observe(&topics.outcome(), &answer("somebody-elses").encode_to_vec())
+            .await;
+        assert_eq!(result(id.clone()).await["status"], json!("pending"));
+        state
+            .observe(&topics.outcome(), &answer(&id).encode_to_vec())
+            .await;
+        let seen = result(id).await;
+        assert_eq!(seen["status"], json!(if ok { "done" } else { "rejected" }));
+        assert_eq!(seen["detail"], json!(reason));
+    }
+}

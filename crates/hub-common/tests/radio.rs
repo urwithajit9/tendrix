@@ -108,7 +108,8 @@ fn an_overlong_frame_is_dropped_without_growing_without_bound() {
     }
     assert!(got.is_empty(), "a frame was produced before its delimiter");
     assert!(
-        dec.buffered() <= MAX_FRAME + 1,
+        // COBS adds three bytes to the longest frame.
+        dec.buffered() <= MAX_FRAME + 3,
         "held {} bytes",
         dec.buffered()
     );
@@ -184,4 +185,18 @@ fn fields_this_build_does_not_know_survive_the_hub() {
         bytes.starts_with(&payload),
         "the node's bytes were rewritten, not passed on"
     );
+}
+
+/// Found by fuzzing: the limit is on the decoded frame, and was applied to the
+/// encoded one, which is up to three bytes longer.
+#[test]
+fn the_longest_frame_allowed_is_accepted_and_one_byte_more_is_not() {
+    let decode = |len: usize| {
+        let mut decoder = CobsDecoder::new();
+        cobs_encode(&vec![7; len])
+            .into_iter()
+            .find_map(|b| decoder.push(b))
+    };
+    assert_eq!(decode(MAX_FRAME), Some(Ok(vec![7; MAX_FRAME])));
+    assert_eq!(decode(MAX_FRAME + 1), Some(Err(Dropped::TooLong)));
 }

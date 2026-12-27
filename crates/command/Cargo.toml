@@ -4,7 +4,7 @@ description = "Signing and checking the commands Canopy sends a hub (CLD-003, SE
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

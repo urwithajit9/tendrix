@@ -25,7 +25,25 @@ pub struct SiteRow {
     pub lat: f64,
     pub lon: f64,
     pub tz: String,
+    /// Now, daylight saving included.
+    pub utc_offset_s: i32,
     pub topology: String,
+}
+
+/// What a PATCH changes in a zone. `None` leaves the field as it is.
+#[derive(Debug, Clone, Default)]
+pub struct ZoneChange<'a> {
+    pub name: Option<&'a str>,
+    pub profile_key: Option<&'a str>,
+    pub mode: Option<&'a str>,
+    pub pulse_s: Option<i32>,
+    pub soak_s: Option<i32>,
+    pub max_daily_s: Option<i32>,
+    pub outdoor: Option<bool>,
+    pub windows: Option<Value>,
+    pub rain_skip_mm: Option<f64>,
+    pub heat_boost_at_c: Option<f64>,
+    pub heat_boost_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -100,7 +118,7 @@ pub async fn sites_for(
     now: OffsetDateTime,
 ) -> Result<Vec<SiteRow>, DbError> {
     Ok(sqlx::query_as(
-        "select s.id, s.name, s.lat, s.lon, s.tz, s.topology
+        "select s.id, s.name, s.lat, s.lon, s.tz, utc_offset_s(s.tz) as utc_offset_s, s.topology
          from site s join site_member m on m.site_id = s.id
          where m.account_id = $1 and (m.expires_at is null or m.expires_at > $2)
          order by s.created_at",
@@ -122,17 +140,32 @@ pub async fn sites_for(
 /// If the query fails.
 pub async fn all_sites(pool: &PgPool) -> Result<Vec<SiteRow>, DbError> {
     Ok(sqlx::query_as::<_, SiteRow>(
-        "select id, name, lat, lon, tz, topology from site order by id",
+        "select id, name, lat, lon, tz, utc_offset_s(tz) as utc_offset_s, topology
+         from site order by id",
     )
     .fetch_all(pool)
     .await?)
 }
 
 pub async fn site(pool: &PgPool, site: Uuid) -> Result<Option<SiteRow>, DbError> {
+    Ok(sqlx::query_as(
+        "select id, name, lat, lon, tz, utc_offset_s(tz) as utc_offset_s, topology
+         from site where id = $1",
+    )
+    .bind(site)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Whether PostgreSQL knows this IANA time zone name.
+///
+/// # Errors
+/// If the query fails.
+pub async fn is_time_zone(pool: &PgPool, tz: &str) -> Result<bool, DbError> {
     Ok(
-        sqlx::query_as("select id, name, lat, lon, tz, topology from site where id = $1")
-            .bind(site)
-            .fetch_optional(pool)
+        sqlx::query_scalar("select exists(select from pg_timezone_names where name = $1)")
+            .bind(tz)
+            .fetch_one(pool)
             .await?,
     )
 }
@@ -330,6 +363,40 @@ pub async fn set_site_safety(pool: &PgPool, site: Uuid, safety: &Value) -> Resul
     Ok(())
 }
 
+/// Whether the site is on hold, and since when away: the newest of each that
+/// the hub said it carried out. The first is the hold's `until`, `null`
+/// inside for one without an end; `None` when nothing holds the site.
+///
+/// shortcut: a hold or Away set at the hub itself, by the app on the home
+/// network, is not seen here. The hub has to report both in `up/event`.
+///
+/// # Errors
+/// If the query fails.
+pub async fn site_switches(
+    pool: &PgPool,
+    site: Uuid,
+) -> Result<(Option<Option<i64>>, bool), DbError> {
+    let newest = |kinds: &'static [&'static str]| {
+        sqlx::query_scalar::<_, Value>(
+            "select body from command
+             where site_id = $1 and body->>'kind' = any($2)
+               and result->>'ok' = 'true'
+             order by created_at desc limit 1",
+        )
+        .bind(site)
+        .bind(kinds)
+        .fetch_optional(pool)
+    };
+    let hold = newest(&["hold", "resume"]).await?;
+    let away = newest(&["set_away"]).await?;
+    Ok((
+        hold.filter(|b| b.get("kind").and_then(Value::as_str) == Some("hold"))
+            .map(|b| b.pointer("/detail/until").and_then(Value::as_i64)),
+        away.and_then(|b| b.pointer("/detail/away").and_then(Value::as_bool))
+            .unwrap_or(false),
+    ))
+}
+
 /// # Errors
 /// If the query fails.
 pub async fn site_safety(pool: &PgPool, site: Uuid) -> Result<Option<Value>, DbError> {
@@ -365,17 +432,11 @@ pub async fn zone(pool: &PgPool, site: Uuid, hub_zone_id: i32) -> Result<Option<
 ///
 /// # Errors
 /// If the write fails.
-#[allow(clippy::too_many_arguments)]
 pub async fn update_zone(
     pool: &PgPool,
     site: Uuid,
     hub_zone_id: i32,
-    name: Option<&str>,
-    profile_key: Option<&str>,
-    mode: Option<&str>,
-    pulse_s: Option<i32>,
-    soak_s: Option<i32>,
-    max_daily_s: Option<i32>,
+    change: &ZoneChange<'_>,
 ) -> Result<bool, DbError> {
     let affected = sqlx::query(
         "update zone set name = coalesce($3, name),
@@ -384,21 +445,63 @@ pub async fn update_zone(
                          pulse_s = coalesce($6, pulse_s),
                          soak_s = coalesce($7, soak_s),
                          max_daily_s = coalesce($8, max_daily_s),
+                         outdoor = coalesce($9, outdoor),
+                         windows = coalesce($10, windows),
+                         rain_skip_mm = coalesce($11, rain_skip_mm),
+                         heat_boost_at_c = coalesce($12, heat_boost_at_c),
+                         heat_boost_pct = coalesce($13, heat_boost_pct),
                          updated_at = now()
          where site_id = $1 and hub_zone_id = $2",
     )
     .bind(site)
     .bind(hub_zone_id)
-    .bind(name)
-    .bind(profile_key)
-    .bind(mode)
-    .bind(pulse_s)
-    .bind(soak_s)
-    .bind(max_daily_s)
+    .bind(change.name)
+    .bind(change.profile_key)
+    .bind(change.mode)
+    .bind(change.pulse_s)
+    .bind(change.soak_s)
+    .bind(change.max_daily_s)
+    .bind(change.outdoor)
+    .bind(&change.windows)
+    .bind(change.rain_skip_mm)
+    .bind(change.heat_boost_at_c)
+    .bind(change.heat_boost_pct)
     .execute(pool)
     .await?
     .rows_affected();
     Ok(affected > 0)
+}
+
+/// Records a mode set with a command, so that the next edit of the zone does
+/// not send the old one back. An edit still on its way carries it too.
+///
+/// # Errors
+/// If a write fails.
+pub async fn set_zone_mode(
+    pool: &PgPool,
+    site: Uuid,
+    hub_zone_id: i32,
+    mode: &str,
+) -> Result<(), DbError> {
+    let change = ZoneChange {
+        mode: Some(mode),
+        ..ZoneChange::default()
+    };
+    // A deleted zone stays in Watch on the hub.
+    if update_zone(pool, site, hub_zone_id, &change).await? {
+        sqlx::query(
+            "update command set body = jsonb_set(body, '{detail,mode}', to_jsonb($3::text))
+             where site_id = $1 and body->>'kind' = 'set_zone_config'
+               and body->'detail'->>'id' = $2::text
+               and (result is null or result->>'ok' = 'false')",
+        )
+        .bind(site)
+        .bind(hub_zone_id.to_string())
+        .bind(mode)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 /// # Errors
@@ -741,10 +844,49 @@ pub async fn pending_commands(pool: &PgPool, limit: i64) -> Result<Vec<PendingCo
     .await?)
 }
 
+/// Settings sent before `before` that the hub has not confirmed, oldest first
+/// (DEC-031). Only the newest for each zone or plant: an older one would undo
+/// it. A hub that answered `invalid` or `unknown_zone` is not asked again.
+///
+/// # Errors
+/// If the query fails.
+pub async fn unconfirmed_settings(
+    pool: &PgPool,
+    before: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<PendingCommand>, DbError> {
+    Ok(sqlx::query_as(
+        "select c.id, c.site_id, c.body from command c
+         where c.body->>'kind' in ('set_zone_config', 'set_mode', 'set_profile', 'set_away')
+           and c.sent_at < $1
+           and (c.result is null or c.result->>'reason' in
+                ('no_answer', 'not_delivered', 'not_persisted', 'not_stored', 'expired'))
+           and not exists (
+               select from command newer
+               where newer.site_id = c.site_id
+                 and newer.body->>'kind' = c.body->>'kind'
+                 and newer.body->>'kind' in ('set_zone_config', 'set_mode', 'set_profile', 'set_away')
+                 and newer.created_at > c.created_at
+                 and coalesce(newer.body->'detail'->'id', newer.body->'detail'->'zone',
+                              newer.body->'detail'->'key')
+                   is not distinct from coalesce(c.body->'detail'->'id', c.body->'detail'->'zone',
+                              c.body->'detail'->'key'))
+         order by c.created_at
+         limit $2
+         for update of c skip locked",
+    )
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Forgets an earlier answer too: a command sent again is waiting again.
+///
 /// # Errors
 /// If the write fails.
 pub async fn mark_sent(pool: &PgPool, id: Uuid, at: OffsetDateTime) -> Result<(), DbError> {
-    sqlx::query("update command set sent_at = $2 where id = $1")
+    sqlx::query("update command set sent_at = $2, result = null, result_at = null where id = $1")
         .bind(id)
         .bind(at)
         .execute(pool)

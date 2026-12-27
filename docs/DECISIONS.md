@@ -35,6 +35,8 @@ To change a decision, add a new entry that supersedes the old one.
 | DEC-028 | 2026-12-08 | **Site 1 is built from Wi-Fi boards on `esp-idf-svc`, not from the Phase 2 device set.** Sensor boards publish straight to Vein over mTLS, leak pads are wired to the Stem, and every board is USB-tethered to the Pi. Takes the `esp-idf-svc` fallback DEC-016 left open, for site 1 only; DEC-016 stays open for the battery devices | Accepted (owner) |
 | DEC-029 | 2026-12-08 | **A Stem carries out a close whatever its `seq`; only opens must be newer than the last command (PRO-021 amended).** A close can only stop water. Refusing a stale one bought nothing and cost a valve held open until its lease ran out when the hub retried an unacked close (same `seq`) or startup closes arrived out of order. A stale close never lowers the Stem's last `seq`, so replayed opens stay refused | Accepted (owner) |
 | DEC-030 | 2026-12-13 | **A command's signature also covers `target`** (signing domain `tendrix-command-v2`). The target says which service reads the command, and the same bytes mean different things to each: field 13 is `water_now` to Cambium and `reset_lockout` to Heartwood. Left unsigned, whoever controls the broker could turn a genuine "water now" into a lockout reset nobody confirmed (SAF-021, SEC-005) | **Proposed, for the owner's review** |
+| DEC-031 | 2026-12-27 | **Canopy sends a setting again until the hub confirms it.** Every 5 minutes `canopy-workers` repeats the newest unconfirmed zone, mode, plant profile or Away setting. A request to act (water, approve, hold, resume, lockout reset) is never repeated. Replaces the retained `down/config` topic of spec 06 §6.7, which was never built | **Proposed, for the owner's review** |
+| DEC-032 | 2026-12-27 | **AGPL-3.0 for the hub, Canopy, Console and firmware; Apache-2.0 for the app, the Home Assistant integration and the shared crates** | **Proposed, for the owner's review** |
 
 ## Interactive session record — 2026-09-26
 
@@ -348,3 +350,52 @@ Both halves change together: a hub with the old code refuses commands from a
 new Canopy, and the reverse. No hub is deployed, so nothing needs a migration.
 Tests: `a_signed_command_cannot_be_redirected_to_another_service` (Pollen) and
 `changing_the_target_changes_the_signature` (`tendrix-command`).
+
+### DEC-031 — settings are repeated, actions are not
+
+A setting changed in Canopy went to the hub as one command. If the hub was
+offline the command expired after its window, and the hub kept the old setting
+while Canopy showed the new one.
+
+Spec 06 planned a retained, signed `SiteConfigUpdate` on `down/config`. That is
+a new message, a new ACL entry, new code in the hub to apply and answer it, and
+a second path for something that commands already do. Repeating the command
+needs none of it: the hub already checks the signature, applies the setting and
+answers, and applying the same setting twice changes nothing.
+
+The rules, each with a test in `canopy-workers/tests/settings.rs`:
+
+* Only settings. A "water now" that arrives three days late is the one thing
+  this must never cause.
+* Only the newest for each zone, plant or site, or an old value would undo a
+  newer one.
+* Not after a refusal (`invalid`, `unknown_zone`): the hub has answered.
+* Five minutes apart, which is longer than a hub remembers a command id, so the
+  repeat is not refused as already seen.
+
+What it costs: a hub that is off for a week gets each open setting up to five
+minutes after it returns, not at once.
+
+### DEC-032 — two licences
+
+The owner asked for freedom for users and control for the owner. A public
+repository without a licence gives users no right to run the code at all.
+
+* **AGPL-3.0-only** for what makes up the product: hub, Canopy, Console,
+  firmware. Anyone may use, change and self-host it, also in a business. Who
+  distributes a changed version, or offers it to others over a network, must
+  give those users its source.
+* **Apache-2.0** for the parts meant to be built into other software: the app,
+  `tendrix-ha`, and the crates `seed`, `cambium`, `heartwood`, `genome`,
+  `wire` and `command`. The app links three of these, and the GPL family fits
+  badly with the terms of Apple's store.
+
+What the owner keeps: the copyright, so the same code can also be sold under
+other terms, and the name, which neither licence grants. That first point holds
+only for code the owner wrote. **Before merging the first outside contribution,
+agree in writing that it may be relicensed**, or that part stays AGPL for the
+owner too.
+
+Not chosen: MIT or Apache for everything (a company could sell a closed
+Tendrix), and the Business Source License (users could not rely on it as open
+source). A version once published stays available under the licence it had.

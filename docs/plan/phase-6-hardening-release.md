@@ -22,7 +22,8 @@
 ### P6-T03 — Fuzzing 🔄
 - **Spec:** SEC-010 · **Depends on:** P1-T05, P2-T05, P2-T10 · **Size:** M · 🤖
 - **Done when:** [ ] fuzz targets for Genome decoders, ESP-NOW frames, COBS; nightly job; no crashes in 24 h
-- **Progress (13 Dec):** `fuzz/` has `genome` (decoders and Seed conversions) and `downlink` (Canopy commands and weather). 90 s each: 17 M and 0.3 M runs, no crash. It led to DEC-030. `fuzz.yml` runs each for an hour by hand; its nightly schedule is commented out, as in `ci.yml`. Open: ESP-NOW frames, COBS (P2-T10), the 24 h run.
+- **Progress (13 Dec):** `fuzz/` has `genome` (decoders and Seed conversions) and `downlink` (Canopy commands and weather). 90 s each: 17 M and 0.3 M runs, no crash. It led to DEC-030. `fuzz.yml` runs each for an hour by hand; its nightly schedule is commented out, as in `ci.yml`. Open then: ESP-NOW frames, COBS (P2-T10), the 24 h run.
+- **Progress (27 Dec):** `radio` (COBS and the frames in it; it found finding 66) here, and `air` (ESP-NOW frames and valve commands) in `tendrix-firmware/fuzz`. About a minute each after the fix: 1.7 M and 12 M runs, no crash. Open: the nightly schedule and the 24 h run.
 
 ### P6-T04 — Security review 👤 ⬜
 - **Spec:** 10 §10.4 · **Depends on:** P3, P2-T14 · **Size:** L · 👤 external reviewer
@@ -36,11 +37,11 @@
 - **Spec:** NFR-001…007 · **Size:** M
 - **Done when:** [ ] all NFRs measured on target hardware and recorded
 
-### P6-T07 — Supply-chain hygiene 🔄
+### P6-T07 — Supply-chain hygiene ✅
 - **Spec:** SEC-007, SEC-009 · **Size:** S · 🤖
-- **Done when:** [ ] SBOMs generated per release; [x] `SECURITY.md` published
+- **Done when:** [x] SBOMs generated per release; [x] `SECURITY.md` published
 - **Progress (9 Dec):** `SECURITY.md` (private reporting through GitHub security advisories, supported versions, scope, Heartwood as the only path to a valve). A `sbom` job in `ci.yml` builds a CycloneDX SBOM of the workspace on every CI run and uploads it beside the `.deb`.
-- **Progress (12 Dec):** `release.yml` runs on a `core-v*` tag: it checks the tag against the workspace version, then publishes a GitHub release with the SBOM attached. Open: no tag has run it yet; `core-v0.2.0` will be the first, and the box is ticked when that release shows the SBOM.
+- **Progress (12 Dec):** `release.yml` runs on a `core-v*` tag: it checks the tag against the workspace version, then publishes a GitHub release with the SBOM attached. `core-v0.2.0` was the first to run it, and its release carries the SBOM.
 
 ### P6-T09 — Per-tenant device CA and command key ✅
 - **Spec:** CLD-002, CLD-003 · **Depends on:** P3-T04 · **Size:** M · 🤖

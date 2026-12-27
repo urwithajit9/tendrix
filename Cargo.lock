@@ -124,7 +124,7 @@ dependencies = [
  "asn1-rs-derive",
  "asn1-rs-impl",
  "displaydoc",
- "nom",
+ "nom 7.1.3",
  "num-traits",
  "rusticata-macros",
  "thiserror 1.0.69",
@@ -483,7 +483,7 @@ dependencies = [
  "async-trait",
  "convert_case",
  "json5",
- "nom",
+ "nom 7.1.3",
  "pathdiff",
  "ron",
  "rust-ini",
@@ -764,7 +764,7 @@ checksum = "5cd0a5c643689626bec213c4d8bd4d96acc8ffdb4ad4bb6bc16abf27d5f4b553"
 dependencies = [
  "asn1-rs",
  "displaydoc",
- "nom",
+ "nom 7.1.3",
  "num-bigint",
  "num-traits",
  "rusticata-macros",
@@ -891,6 +891,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "email-encoding"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a39e1f97267413d1585683852a5abb1dd99046e53ad175512f193565a1edc2b"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+]
+
+[[package]]
+name = "email_address"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ac312ad587ffc81c0295a636520aff8b16a5f925c2a9f6a6b2f40453c25b1bc"
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -929,7 +945,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1288,6 +1304,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostname"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-link",
+]
+
+[[package]]
 name = "http"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1639,6 +1666,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "lettre"
+version = "0.11.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e02758b223b0a40f9f399e745bd9c63a2b93efd7900bf2724e5d004ed67d1fd7"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "email-encoding",
+ "email_address",
+ "futures-io",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hostname",
+ "httpdate",
+ "idna",
+ "mime",
+ "nom 8.0.0",
+ "percent-encoding",
+ "quoted_printable",
+ "rustls",
+ "rustls-native-certs",
+ "socket2 0.6.5",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1881,12 +1936,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nom"
+version = "8.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2453,7 +2517,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2491,9 +2555,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2504,6 +2568,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "quoted_printable"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972"
 
 [[package]]
 name = "r-efi"
@@ -2837,7 +2907,7 @@ version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
 dependencies = [
- "nom",
+ "nom 7.1.3",
 ]
 
 [[package]]
@@ -2850,7 +2920,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2859,6 +2929,7 @@ version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -3547,19 +3618,19 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "tendrix-cambium"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tendrix-seed",
 ]
 
 [[package]]
 name = "tendrix-cambium-svc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3578,7 +3649,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3586,6 +3657,7 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
  "http-body-util",
+ "lettre",
  "rand 0.8.8",
  "rcgen",
  "rustls",
@@ -3603,6 +3675,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "url",
  "utoipa",
  "uuid",
  "x509-parser",
@@ -3610,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-common"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum 0.8.9",
  "rand 0.8.8",
@@ -3626,7 +3699,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3642,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-ingest"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3668,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-canopy-workers"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3696,14 +3769,14 @@ dependencies = [
 
 [[package]]
 name = "tendrix-command"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ed25519-dalek",
 ]
 
 [[package]]
 name = "tendrix-devsim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3729,7 +3802,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-genome"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "prost",
@@ -3741,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-heartwood"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "serde",
@@ -3751,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-heartwood-svc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3769,11 +3842,11 @@ dependencies = [
 
 [[package]]
 name = "tendrix-hub"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "tendrix-hub-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -3810,7 +3883,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-hub-common"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "prost",
  "rumqttc",
@@ -3831,7 +3904,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-pollen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "mqtt-protocol-core",
@@ -3853,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-pollen-svc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3872,7 +3945,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-rings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "prost",
@@ -3889,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-seed"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3897,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-terrarium"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tendrix-cambium",
  "tendrix-heartwood",
@@ -3906,7 +3979,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-trowel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3935,7 +4008,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-vein"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3955,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "tendrix-wire"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "tendrix-genome",
@@ -4825,7 +4898,7 @@ dependencies = [
  "data-encoding",
  "der-parser",
  "lazy_static",
- "nom",
+ "nom 7.1.3",
  "oid-registry",
  "ring",
  "rusticata-macros",

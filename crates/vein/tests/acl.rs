@@ -174,7 +174,9 @@ fn only_the_services_that_settle_a_command_may_report_its_outcome() {
         denied(&service(s), &t.outcome(), Access::Write);
     }
     denied(&device("stem-7c21"), &t.outcome(), Access::Write);
-    allowed(&service(Service::Pollen), &t.outcome(), Access::Read);
+    for s in [Service::Pollen, Service::HubApi] {
+        allowed(&service(s), &t.outcome(), Access::Read);
+    }
 }
 
 /// Reading them is fine and necessary: Cambium keeps its view of the garden in

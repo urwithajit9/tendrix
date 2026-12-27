@@ -287,9 +287,9 @@ for _ in $(seq 1 15); do
     sleep 1
 done
 if link_in_log; then
-    ok "the verification link is written to the log (no SMTP yet)"
+    ok "the verification link is written to the log (no SMTP server set)"
 else
-    no "the verification link is written to the log (no SMTP yet)"
+    no "the verification link is written to the log (no SMTP server set)"
     # Say why. This failed once on a CI runner, passed everywhere else,
     # and a bare FAIL sends the next person guessing at which of "the
     # mail was not sent", "the log was filtered" and "the log was not

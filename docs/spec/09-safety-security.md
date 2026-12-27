@@ -25,7 +25,7 @@ Any change touching them needs a test that fails without the change.
 | ID | Requirement | Where enforced | Status |
 |---|---|---|---|
 | SAF-020 | Wet leak sensor ⇒ close all valves and supply immediately, lockout | Heartwood | ✅ |
-| SAF-021 | Lockout clears only after every leak sensor is dry **and** a person confirms | Heartwood + app checklist | ✅ / ⬜ app |
+| SAF-021 | Lockout clears only after every leak sensor is dry **and** a person confirms | Heartwood + app checklist | ✅ |
 | SAF-022 | Flow with all valves closed (fresh reading after the last close) > threshold for the grace period ⇒ lockout | Heartwood | ✅ |
 | SAF-023 | Close verification detects a stuck valve on master-valve sites | Heartwood | ✅ |
 | SAF-024 | No flow with valves open ⇒ close, alarm, latch the valve until confirmed | Heartwood | ✅ |
